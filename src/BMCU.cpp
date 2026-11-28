@@ -1131,7 +1131,7 @@ static void update_total_switch_pause(const uint32_t now) {
         if (now - pause.started_ms < static_cast<uint32_t>(pause.timeout_s) * 1000u) return;
     } else if (now - pause.last_attempt_ms < TOTAL_SWITCH_PAUSE_RETRY_MS) return;
 
-    const bool accepted = lan_ams_enabled() ? lan_ams_request_pause() : BambuBus_request_pause_test(true);
+    const bool accepted = lan_ams_enabled() ? lan_ams_request_pause() : BambuBus_request_pause();
     pause.state = accepted ? TotalSwitchPause::submitted : TotalSwitchPause::retry;
     pause.last_attempt_ms = now;
     LOG_MAIN("[switch] 五通总微动持续压下超时，打印暂停请求%s", accepted ? "已提交" : "未受理，等待重试");

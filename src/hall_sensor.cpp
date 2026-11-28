@@ -167,10 +167,10 @@ namespace {
             now - detector.reference_ms >= config.timeout_s * 1000u) {
             detector.state = DetectionState::timeout;
             publish_detection_event("timeout");
-            const bool requested = BambuBus_request_pause_test(true);
+            const bool requested = BambuBus_request_pause();
             LOG_MAIN("[hall] 通道 %d 已连续 %lu 秒未检测到移动，%s", channel + 1,
                      static_cast<unsigned long>(config.timeout_s),
-                     requested ? "已提交总线暂停请求" : "总线暂停请求未接受，请检查暂停实验状态和有线总线连接");
+                     requested ? "已提交总线暂停请求" : "总线暂停请求未受理，请检查有线总线连接和当前使用通道");
         }
     }
 

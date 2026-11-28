@@ -1323,7 +1323,7 @@ static String sensor_json_value(const bool valid,const float value,const int dig
 /**
  * 生成运行状态快照，供 HTTP 与 WebSocket 共用
  * @return 完整状态 JSON；预留内存失败时为空
- * 汇总 WiFi、项目、总线、局域网换料、HA 阶段与暂停测试、有效当前通道、电机、耗材和传感器；五通压下状态、时长及暂停进度只读取主循环缓存
+ * 汇总 WiFi、项目、总线、局域网换料、HA 阶段、有效当前通道、电机、耗材和传感器；五通压下状态、时长及暂停进度只读取主循环缓存
  * mdns 保留配置名称，mdns_active 返回重名避让后的实际名称，离线或尚未读取时为空
  * filament_colors 按启用的全局通道顺序返回记录中的 #RRGGBB，供网页以不透明圆点显示
  * filament_alpha 按相同顺序返回 0-255 的 A 分量，0 为完全透明，255 为不透明
@@ -1368,14 +1368,6 @@ static String status_json() {
     const auto current = BambuBus_current_channel_status();
     j += ",\"current_channel\":" + String(current.channel) +
          R"(,"current_channel_state":")" + String(current.state) + "\"";
-    const auto pause = BambuBus_pause_test_status();
-    j += ",\"pause_test\":{\"available\":" + String(pause.available ? "true" : "false") +
-         ",\"active\":" + String(pause.active ? "true" : "false") +
-         ",\"pending\":" + String(pause.pending) + ",\"channel\":" + String(pause.channel) +
-         ",\"candidate_channel\":" + String(pause.candidate_channel) +
-         ",\"frames\":" + String(pause.frames) +
-         ",\"stop_seen\":" + String(pause.stop_seen ? "true" : "false") +
-         ",\"result\":\"" + String(pause.result) + "\"}";
     j += ",\"bus_fault\":" + String(BMCU_printer_bus_fault() ? "true" : "false");
     j += ",\"bus_rx_errors\":" + String(BambuBus_rx_error_count());
     j += ",\"bus_rx_dropped\":" + String(BambuBus_rx_dropped_count());
@@ -2660,29 +2652,6 @@ static void handle_ha_timeout() {
 }
 
 /**
- * 登记暂停打印实验或解除请求
- * 只接受 enable=0/1；回调不发送总线帧、不驱动电机，实际反馈和解除交由主循环
- */
-static void handle_pause_test() {
-    if (!server.hasArg("enable")) {
-        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"缺少测试操作\"}");
-        return;
-    }
-    const String enable = server.arg("enable");
-    if (enable != "0" && enable != "1") {
-        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"测试操作必须为 0 或 1\"}");
-        return;
-    }
-    if (!BambuBus_request_pause_test(enable == "1")) {
-        server.send(409, "application/json", "{\"ok\":false,\"msg\":\"需要有效的正在使用通道，且不能重复触发测试\"}");
-        return;
-    }
-    server.send(202, "application/json", enable == "1"
-        ? "{\"ok\":true,\"msg\":\"测试请求已提交，请观察打印机\"}"
-        : "{\"ok\":true,\"msg\":\"解除请求已提交\"}");
-}
-
-/**
  * 处理 WiFi 配网请求
  * 保留 AP 的同时尝试连接目标路由并刷新连接快闪；成功后常亮、保存凭据并重启，失败则恢复原网络或提示重试
  */
@@ -3902,7 +3871,6 @@ static void setup_routes() {
     server.on("/api/lan/cancel", HTTP_POST, handle_lan_cancel);
     server.on("/api/pcf", HTTP_POST, handle_pcf_save);
     server.on("/api/motor", HTTP_POST, handle_manual_motor);
-    server.on("/api/printer/pause-test", HTTP_POST, handle_pause_test);
     server.on("/api/scan", HTTP_GET, handle_scan);
     server.on("/api/wifi", HTTP_POST, handle_wifi_save);
     server.on("/api/mdns", HTTP_POST, handle_mdns_save);

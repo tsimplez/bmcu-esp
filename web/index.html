@@ -621,19 +621,8 @@
                 </div>
                 <div id="ha-selection-state" class="hint" role="status">当前阶段和打印状态均为必选</div>
             </form>
-            <div class="hint">HA 当前阶段和打印状态均为“打印中”且状态有效时，才检测当前使用通道的霍尔停转；超时通过 BambuBus 请求暂停打印</div>
-        </div>
-
-        <div class="card" id="pause-test-card">
-            <h2>暂停打印测试（实验）</h2>
-            <div class="row">
-                <button id="pause-test-start" class="danger" onclick="sendPauseTest(true)" disabled>测试暂停</button>
-                <button id="pause-test-clear" onclick="sendPauseTest(false)">解除测试</button>
-            </div>
-            <div id="pause-test-state" class="hint" role="status">正在读取测试状态…</div>
-            <div class="hint">
-                点击后保持堵转，目标通道进入“退料中”时设为离线，保存成功后自动解除堵转。恢复使用请在“通道参数”中改回在线或自动；重启仍保持离线。“解除测试”只解除堵转，不恢复通道模式。
-            </div>
+            <div class="hint">HA 当前阶段和打印状态均为“打印中”且状态有效时，才检测当前使用通道的霍尔停转；超时通过有线 BambuBus 请求暂停打印</div>
+            <div class="hint">有线暂停保护会在目标通道进入退料时将其设为离线，保存后自动解除堵转反馈；恢复使用时请在“通道参数”中改回在线或自动</div>
         </div>
     </div>
 
@@ -945,7 +934,7 @@
    * 应用状态快照并刷新页面
    * @param {Object} d 设备的完整状态
    * @param {number} requestedAt 本帧采样对应的浏览器时间下界，用于隔离操作前状态和估算退料截止
-   * 同步电机、局域网配对、HA、传感器、暂停实验、项目和 mDNS，首次成功时自动检查更新
+   * 同步电机、局域网配对、HA、传感器、项目和 mDNS，首次成功时自动检查更新
    */
   const applyStatusPacket = (d, requestedAt) => {
     if (!d || !Array.isArray(d.motors) || !Number.isInteger(d.channels)) throw Error('状态数据格式不完整')
@@ -997,7 +986,6 @@
     $('b0').classList.toggle('on', d.buslog == 0)
     renderMotorControls()
     renderChannelStatus()
-    renderPauseTest()
     renderHomeAssistant()
     updateBusLabels()
     updateChannelStateText(true)
@@ -1018,7 +1006,6 @@
     $('printer').style.color = 'var(--warn)'
     renderMotorControls()
     renderChannelStatus()
-    renderPauseTest()
     renderHomeAssistant()
     updateBusLabels()
   }
@@ -1497,83 +1484,6 @@
   $('ha-form').addEventListener('submit', saveHomeAssistant)
   $('ha-form').addEventListener('input', markHomeAssistantDirty)
   $('ha-selection-form').addEventListener('submit', saveHomeAssistantSelection)
-
-  // 暂停实验请求只在浏览器内防重，实际状态由固件主循环返回。
-  let pauseTestPending = false
-  /**
-   * 刷新暂停实验按钮和观察结果
-   * 状态过期时禁止触发并保留解除入口；显示等待退料、离线保存和恢复方式，停止供料只作为观察结果
-   */
-  const renderPauseTest = () => {
-    const fresh = statusAt && performance.now() - statusAt < 3000, t = S.pause_test
-    $('pause-test-start').disabled = pauseTestPending || !fresh || !t?.available
-    $('pause-test-clear').disabled = pauseTestPending
-    const el = $('pause-test-state')
-    if (!fresh) {
-      el.textContent = '设备状态未更新，可尝试解除测试';
-      return
-    }
-    if (!t) {
-      el.textContent = '当前固件未提供暂停测试状态';
-      return
-    }
-    if (pauseTestPending || t.pending) {
-      el.textContent = t.pending < 0 ? '等待主循环解除测试…' : '请求处理中…';
-      return
-    }
-    const channel = t.channel >= 0 ? 'AMS ' + (Math.floor(t.channel / 4) + 1) + ' · 通道 ' + (t.channel + 1) + ' · ' : ''
-    if (t.result === 'saving_offline' || t.result === 'save_failed') {
-      el.textContent = channel + (t.result === 'save_failed' ? '离线设置保存失败，将自动重试' : '已进入退料中，通道已离线，等待保存') +
-              (t.active ? ' · 堵转持续保持' : ' · 堵转已手动解除')
-      return
-    }
-    if (t.active) {
-      el.textContent = channel + (t.frames ? '已发送测试反馈' : '等待发送测试反馈') + ' ' + t.frames + ' 帧 · ' +
-              (t.stop_seen ? '已收到停止供料 · ' : '') + '堵转持续保持，等待退料中后离线'
-      return
-    }
-    const mode = S.cm?.[t.channel]
-    const results = {
-      cleared: '已解除测试，通道模式不变', target_disabled: '目标 AMS 已禁用，测试已解除',
-      rejected: '通道状态改变，本次未触发', restored: '通道模式已恢复，堵转已解除',
-      offline: mode === 1 || mode === 2 ? '通道已恢复' + CH_STATUS_NAMES[mode] + '，堵转已解除' :
-              '已保存离线并解除堵转；请在通道参数中恢复在线或自动'
-    }
-    el.textContent = results[t.result] ? channel + results[t.result] + ' · 共反馈 ' + t.frames + ' 帧' :
-            t.available ? '可测试：AMS ' + (Math.floor(t.candidate_channel / 4) + 1) + ' · 通道 ' + (t.candidate_channel + 1) :
-                    '等待有效的正在使用通道；进料准备和空闲时不能触发'
-  }
-  /**
-   * 提交暂停实验或解除请求
-   * @param {boolean} enable true 触发测试，false 解除测试
-   * @return {Promise<void>} 请求及状态刷新完成的 Promise
-   * 设置 3 秒请求超时、防止重复点击，失败后重新读取设备状态以判断请求是否实际生效
-   * 捕获异常时在控制台输出上下文与完整异常
-   */
-  const sendPauseTest = async (enable) => {
-    if (pauseTestPending) return
-    if (enable && (!statusAt || performance.now() - statusAt >= 3000 || !S.pause_test?.available)) return
-    pauseTestPending = true
-    renderPauseTest()
-    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 3000)
-    try {
-      const r = await apiFetch('/api/printer/pause-test', {
-        method: 'POST', signal: ac.signal,
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: 'enable=' + (enable ? 1 : 0)
-      })
-      const d = await r.json()
-      if (!r.ok || !d.ok) throw Error(d.msg || '测试请求失败')
-      toast(d.msg)
-    } catch (e) {
-      console.error('暂停实验请求失败', e);
-      toast(e.name === 'AbortError' ? '请求超时，请查看测试状态或尝试解除' : e.message || '测试请求失败')
-    } finally {
-      clearTimeout(timer)
-      pauseTestPending = false
-      await refreshStatus()
-      renderPauseTest()
-    }
-  }
 
   // 只记录正在发送的请求；运行状态和并发限制以固件为准
   // 按通道记录正在发送的手动电机命令方向，避免重复点击；0 表示停止请求
@@ -4415,7 +4325,7 @@
     {type: 'autoload', label: '自动进料', color: '#2dd4bf'},
     {type: 'bus', label: 'BambuBus', color: '#facc15'},
     {type: 'lan', label: '局域网 / MQTT', color: '#22d3ee'},
-    {type: 'pause-test', label: '暂停实验', color: '#fb7185'},
+    {type: 'pause', label: '暂停保护', color: '#fb7185'},
     {type: 'settings', label: '设置/存储', color: '#fb923c'},
     {type: 'i2c', label: 'I2C/环境', color: '#a3e635'},
     {type: 'web', label: '网页/配网', color: '#c084fc'},
@@ -5241,7 +5151,6 @@
     }
   })
   setInterval(renderMotorControls, 200)
-  setInterval(renderPauseTest, 200)
   setInterval(renderHomeAssistant, 1000)
 
 </script>
