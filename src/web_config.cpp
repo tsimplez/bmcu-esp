@@ -907,7 +907,7 @@ static void handle_ha_entities() {
 /**
  * 判断 HA 是否确认打印机正在打印
  * @return HA 已启用、配置完整且两项新鲜状态分别为 printing 和 running 时返回 true
- * 只读取加锁快照，不等待网络；WiFi 断开、读取失败或状态过期时不允许霍尔停转检测
+ * 只读取加锁快照，不等待网络；WiFi 断开、读取失败或状态过期时不允许霍尔停转和五通持续压下检测
  */
 bool web_config_ha_printing() {
     HaStatus status;
@@ -1323,7 +1323,7 @@ static String sensor_json_value(const bool valid,const float value,const int dig
 /**
  * 生成运行状态快照，供 HTTP 与 WebSocket 共用
  * @return 完整状态 JSON；预留内存失败时为空
- * 汇总 WiFi、项目、总线、局域网换料、HA 阶段与暂停测试、有效当前通道、电机、耗材和传感器；五通压下状态只读取主循环缓存
+ * 汇总 WiFi、项目、总线、局域网换料、HA 阶段与暂停测试、有效当前通道、电机、耗材和传感器；五通压下状态、时长及暂停进度只读取主循环缓存
  * mdns 保留配置名称，mdns_active 返回重名避让后的实际名称，离线或尚未读取时为空
  * filament_colors 按启用的全局通道顺序返回记录中的 #RRGGBB，供网页以不透明圆点显示
  * filament_alpha 按相同顺序返回 0-255 的 A 分量，0 为完全透明，255 为不透明
@@ -1385,9 +1385,13 @@ static String status_json() {
     j += ",\"motor_limit\":" + String(BMCU_motor_limit());
     j += ",\"clutch_enabled\":" + String(IO_CONFIG.clutch_enabled ? "true" : "false");
     j += ",\"motor_running\":" + String(BMCU_running_count());
+    const auto switch_pause = BMCU_total_switch_pause_status();
     j += R"(,"total_switch":{"pin":)" + String(IO_CONFIG.switch_pin) +
          ",\"active_level\":" + String(TOTAL_SWITCH_ACTIVE_LEVEL) +
-         ",\"pressed\":" + String(BMCU_total_switch_state()) + "}";
+         ",\"pressed\":" + String(BMCU_total_switch_state()) +
+         ",\"pressed_elapsed_s\":" + String(BMCU_total_switch_pressed_elapsed_s()) +
+         ",\"pause_elapsed_s\":" + String(switch_pause.elapsed_s) +
+         ",\"pause_timeout_s\":" + String(switch_pause.timeout_s) + "}";
     j += ",\"motors\":[";
     for (int i = 0; i < BMCU_motor_count(); i++) {
         if (i) j += ',';
@@ -2025,7 +2029,7 @@ static void websocket_init() {
 
 /**
  * 处理设置读取请求
- * 输出时长、五通压下电平、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线及可选引脚；返回已保存的访问码供设置页直接显示
+ * 输出时长、五通压下电平及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线及可选引脚；返回已保存的访问码供设置页直接显示
  */
 static void handle_settings_get() {
     String j = R"({"rs485":)" + String(RS485_MODE) + ",\"buslog\":" + String(BUS_LOG_ENABLE) +
@@ -2034,6 +2038,7 @@ static void handle_settings_get() {
                ",\"feed_stop_delay_ms\":" + String(FEED_STOP_DELAY_MS) +
                ",\"total_switch_active_level\":" + String(TOTAL_SWITCH_ACTIVE_LEVEL) +
                ",\"total_switch_feed_ms\":" + String(TOTAL_SWITCH_FEED_MS) +
+               ",\"total_switch_pause_timeout_s\":" + String(TOTAL_SWITCH_PAUSE_TIMEOUT_S) +
                ",\"motor_limit\":" + String(MOTOR_LIMIT) +
                ",\"effective_motor_limit\":" + String(BMCU_motor_limit()) +
                ",\"channels\":" + String(BMCU_motor_count()) +
@@ -2332,7 +2337,7 @@ static void handle_lan_cancel() {
 
 /**
  * 处理常规设置保存
- * 身份字段必须指定 AMS 编号；校验时长、五通压下电平、数量、并发、身份及生效模式接线，保存失败时回滚完整快照
+ * 身份字段必须指定 AMS 编号；校验时长、五通压下电平及暂停超时、数量、并发、身份及生效模式接线，保存失败时回滚完整快照
  * 拒绝未知或重复字段；接线字段出现时须完整提交生效模式的驱动、微动和霍尔字段，保留另一模式接线，配置由主循环应用
  */
 static void handle_settings_save() {
@@ -2360,6 +2365,7 @@ static void handle_settings_save() {
         bool known = key == "ams" || key == "ams_index" || key == "serial" || key == "ams_version" ||
                      key == "manual_ms" || key == "auto_ms" || key == "feed_stop_delay_ms" ||
                      key == "total_switch_active_level" || key == "total_switch_feed_ms" ||
+                     key == "total_switch_pause_timeout_s" ||
                      key == "motor_limit" || key == "buslog" || key == "otaurl" || key == "otanotify" ||
                      key.startsWith("io_") || key.startsWith("io-");
         for (int ch = 0; ch < candidate_channels; ++ch)
@@ -2377,6 +2383,7 @@ static void handle_settings_save() {
                  valid_number("feed_stop_delay_ms", 0, MAX_PULSE_MS - 1) &&
                  valid_number("total_switch_active_level", LOW, HIGH) &&
                  valid_number("total_switch_feed_ms", 1, MAX_PULSE_MS - 1) &&
+                 valid_number("total_switch_pause_timeout_s", MIN_TOTAL_SWITCH_PAUSE_TIMEOUT_S, MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S) &&
                  valid_number("io_clutch_enabled", 0, 1) &&
                  valid_number("io_clutch_active_level", LOW, HIGH) &&
                  valid_number("io_clutch_engage_ms", 0, MAX_CLUTCH_DELAY_MS) &&
@@ -2503,6 +2510,7 @@ static void handle_settings_save() {
     if (server.hasArg("feed_stop_delay_ms")) FEED_STOP_DELAY_MS = server.arg("feed_stop_delay_ms").toInt();
     if (server.hasArg("total_switch_active_level")) TOTAL_SWITCH_ACTIVE_LEVEL = server.arg("total_switch_active_level").toInt();
     if (server.hasArg("total_switch_feed_ms")) TOTAL_SWITCH_FEED_MS = server.arg("total_switch_feed_ms").toInt();
+    if (server.hasArg("total_switch_pause_timeout_s")) TOTAL_SWITCH_PAUSE_TIMEOUT_S = server.arg("total_switch_pause_timeout_s").toInt();
     if (io_requested) IO_CONFIG = candidate_io;
     for (int i = 0; i < candidate_channels; i++) {
         String kt = "to" + String(i), kc = "cm" + String(i);

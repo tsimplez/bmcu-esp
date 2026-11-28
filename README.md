@@ -48,6 +48,7 @@ BMCU 先不和打印机连接 打印机
 - 通道微动（每个通道一个，实现自吸和耗材在线检测、辅助进料）
 - 缓冲微动（设置在各电机处）辅助送料，减轻打印机压力并减少空打情况
 - 五通微动（只有一个）下压会触发微动开关并短暂启动电机
+  - 网页「状态」选项卡的「通道」标题和「设置」按钮之间显示暂停计时进度，例如 `2/5 秒` 表示已计时 2 秒、超时为 5 秒；压下但未满足打印条件时另显示实际压下时长
 
 [适配机械键盘按键轴体 模型地址 https://makerworld.com.cn/zh/models/1911184-huan-chong-wei-dong-gua-pei-ji-jie-jian-pan-an-jia](https://makerworld.com.cn/zh/models/1911184-huan-chong-wei-dong-gua-pei-ji-jie-jian-pan-an-jia)
 
@@ -276,6 +277,8 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 
 应用安装使用浏览器自身的入口，应用名称、图标和启动方式由 `web/manifest.webmanifest` 提供
 
+「状态」选项卡中，点击「通道」卡片右侧的「设置」可调整同时运行电机上限、微动辅助进料、手动进退料时间和进料停止延迟，点击「保存」统一提交修改
+
 ### Home Assistant 通道控制
 
 1. 在设备网页的「实验测试 → Home Assistant」中保存 HA 地址和令牌，勾选启用；仅需通道控制时不必选择打印机实体，也不依赖 Bambu Lab 集成或 MQTT
@@ -295,10 +298,10 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 | 接口 | 方法 | 用途 |
 |---|---|---|
 | `/manifest.webmanifest`、`/sw.js`、`/offline.html`、`/icons/*` | GET | 构建时编入固件的应用清单、Service Worker、离线说明和图标 |
-| `/api/status` | GET | 运行状态、通道与电机状态、耗材颜色与透明度、并发上限等；`mdns` 为配置名称，`mdns_active` 为实际名称（离线或待更新时为空） |
+| `/api/status` | GET | 运行状态、通道与电机状态、耗材颜色与透明度、并发上限等；`mdns` 为配置名称，`mdns_active` 为实际名称（离线或待更新时为空）；`total_switch` 中 `pressed_elapsed_s` 为持续压下秒数，`pause_elapsed_s` / `pause_timeout_s` 为暂停计时进度与对应超时，未压下或未开始对应计时的时长为 `-1` |
 | `/api/ws-token` | GET | 获取本次启动的 WebSocket 连接凭据，沿用 HTTP 同源与 localhost 跨域限制，禁止缓存 |
 | `/api/ws` | WebSocket，端口 81 | 订阅状态与霍尔增量历史，数据字段与对应 HTTP 接口一致 |
-| `/api/settings` | GET / POST | 读取 / 保存通道参数 |
+| `/api/settings` | GET / POST | 读取 / 保存通道及五通参数|
 | `/api/home-assistant` | GET | 读取 HA 配置，包含连接代次 `generation` 和是否已选两个状态实体 `selected`；令牌只返回是否已配置 |
 | `/api/home-assistant` | POST | 第一步保存连接，只提交 `enabled`、`url`、`token`；空令牌保留原值 |
 | `/api/home-assistant/selection` | POST | 第二步保存 `stage_entity`、`status_entity` 和当前连接的 `generation` |

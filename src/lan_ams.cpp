@@ -520,6 +520,16 @@ int lan_ams_active_channel() {
 }
 
 /**
+ * 从主循环向当前局域网打印机会话提交暂停命令
+ * @return 打印通道有效且暂停命令成功入队时返回 true
+ * 只在已配对、状态新鲜、正在打印且未换料时发送，不等待打印机应答
+ */
+bool lan_ams_request_pause() {
+    if (lan_ams_active_channel() < 0 || report.print_error || report.denied) return false;
+    return publish(R"({"print":{"command":"pause","sequence_id":"0"}})");
+}
+
+/**
  * 查询配对和换料状态
  * @return 供网页与有线兼容接口读取的状态快照
  */
@@ -671,6 +681,11 @@ LanAmsStatus lan_ams_status() { return {false, false, false, false, -1, -1, UINT
  * @return 始终返回 false
  */
 bool lan_ams_request_channel(int channel) { (void)channel; return false; }
+/**
+ * 拒绝非 ESP32 平台的局域网暂停请求
+ * @return 始终返回 false
+ */
+bool lan_ams_request_pause() { return false; }
 /** 忽略非 ESP32 平台局域网停止请求 */
 void lan_ams_request_cancel() {}
 /** 提供非 ESP32 平台局域网取消入口 */

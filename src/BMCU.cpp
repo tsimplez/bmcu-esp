@@ -20,11 +20,21 @@
 #include "i2c_bus.h"
 #include "BambuBus.h"
 #include "lan_ams.h"
+#include "web_config.h"
 
 namespace {
 constexpr uint32_t CHANNEL_SWITCH_DELAY_MS = 100; // 通道切换后的运动稳定期
 constexpr uint32_t MSW_DEBOUNCE_MS = 30;          // 微动开关防抖时间
+constexpr uint32_t TOTAL_SWITCH_PAUSE_RETRY_MS = 5000; // 暂停请求未受理时的重试间隔
 constexpr float ACT_TARGET_METERS = 0.0f;         // 兼容动作的目标行程
+
+// 五通总微动的单个暂停计时器，不按通道分别计时
+struct TotalSwitchPause {
+    enum State : uint8_t { idle, timing, retry, submitted } state = idle;
+    uint32_t started_ms = 0;
+    uint32_t last_attempt_ms = 0;
+    int timeout_s = 0;
+};
 
 // 单个通道的电机运行信息，停止时整体清零
 struct MotorRun {
@@ -77,6 +87,8 @@ static bool io_apply_pending = false;
 // 五通总微动上次读数；-1 表示尚未建立有效输入基线
 static int lastSwitchState = -1;
 static bool total_switch_triggered = false; // 仅当前主循环有效的压下边沿，不排队补触发
+static uint32_t total_switch_pressed_since_ms = 0; // 本次有效压下的首个采样时刻，仅在压下时读取
+static TotalSwitchPause total_switch_pause;
 
 // 等待启动的电机任务，按提交顺序执行，同一通道只保留一个目标动作
 static MotorJob motor_queue[IO_CONFIG_MAX_CHANNELS];
@@ -374,7 +386,7 @@ void BMCU_apply_io_config() {
 /**
  * 在主循环应用通道与五通总微动接线
  * 先释放所有变更输入和通道，再按接线切换控制台并绑定新引脚；离合模式、共享接线或离合接线变化时停止全部通道并清理排队，其余未变化通道保持运行
- * 总微动改线或切换压下电平时重新建立输入基线；离合新接线先保持全部断开，等待释放稳定期后才允许吸合
+ * 总微动改线或切换压下电平时重新建立输入基线并清除暂停计时；离合新接线先保持全部断开，等待释放稳定期后才允许吸合
  */
 static void apply_io_config() {
     static int applied_switch_active_level = -1;
@@ -399,6 +411,7 @@ static void apply_io_config() {
     if (switch_changed || applied_switch_active_level != TOTAL_SWITCH_ACTIVE_LEVEL) {
         lastSwitchState = -1;
         total_switch_triggered = false;
+        total_switch_pause = {};
     }
     bool changed[IO_CONFIG_MAX_CHANNELS] = {};
     if (clutch_changed) {
@@ -1027,8 +1040,8 @@ float AS5600_get_speed(const uint8_t channel) {
 // ------------------------------ 总微动(五通) start ------------------------------
 
 /**
- * 在主循环采样五通总微动，按配置的压下电平检测边沿
- * 不依赖打印机或电机状态；未配置、扩展器离线或读取失败时清除基线，首次有效读数只建立基线
+ * 在主循环采样五通总微动，按配置的压下电平检测边沿并记录持续压下的起点
+ * 不依赖打印机或电机状态；未配置、扩展器离线或读取失败时清除基线，首次有效读数不触发进料，但已压下时从该读数开始计时
  * 边沿只保留到本轮结束，避免换料或电机忙时的压下在之后补触发
  */
 static void sample_total_switch() {
@@ -1045,6 +1058,8 @@ static void sample_total_switch() {
     }
     total_switch_triggered = lastSwitchState >= 0 && lastSwitchState != switchState &&
                              switchState == TOTAL_SWITCH_ACTIVE_LEVEL;
+    if (lastSwitchState != switchState && switchState == TOTAL_SWITCH_ACTIVE_LEVEL)
+        total_switch_pressed_since_ms = millis();
     lastSwitchState = switchState;
 }
 
@@ -1060,6 +1075,30 @@ int BMCU_total_switch_state() {
 }
 
 /**
+ * 读取五通总微动本次连续压下的时长
+ * @return 自主循环首次采到本次压下起经过的整秒数；未压下或输入不可用时返回 -1
+ * 使用主循环缓存，不重读引脚，不受打印状态或暂停超时值限制
+ */
+int BMCU_total_switch_pressed_elapsed_s() {
+    if (BMCU_total_switch_state() != 1) return -1;
+    return static_cast<int>((static_cast<uint32_t>(millis()) - total_switch_pressed_since_ms) / 1000u);
+}
+
+/**
+ * 读取五通总微动的暂停保护计时进度
+ * @return 暂停保护已计时的整秒数和对应超时值；未计时返回 -1 和当前配置值
+ * 只读取实际暂停计时器；超时后进度保持在本次使用的上限，不影响暂停请求
+ */
+BMCUTotalSwitchPauseStatus BMCU_total_switch_pause_status() {
+    const auto &pause = total_switch_pause;
+    if (pause.state == TotalSwitchPause::idle || BMCU_total_switch_state() != 1)
+        return {-1, TOTAL_SWITCH_PAUSE_TIMEOUT_S};
+    if (pause.state != TotalSwitchPause::timing) return {pause.timeout_s, pause.timeout_s};
+    const int elapsed_s = static_cast<int>((static_cast<uint32_t>(millis()) - pause.started_ms) / 1000u);
+    return {min(elapsed_s, pause.timeout_s), pause.timeout_s};
+}
+
+/**
  * 在运动调度允许时响应五通总微动的压下边沿，按配置时长进料
  * 只触发当前有料且空闲的通道，保留并发和接线保护；局域网使用已确认且状态新鲜的装料通道，换料期间不触发
  * 本函数由主循环调用，不是硬件中断回调；五通动作独立于通道自吸时长
@@ -1070,6 +1109,32 @@ static void switchInterrupt() {
     const int n = lan_ams_enabled() ? lan_ams_active_channel() : get_now_filament_num();
     if (is_active_channel(n) && is_filament_online(n) && !channel_state[n].motor.direction)
         motorCmd(n, 1, MOTOR_TOTAL_SWITCH, TOTAL_SWITCH_FEED_MS);
+}
+
+/**
+ * 在主循环监测五通总微动持续压下并请求暂停打印
+ * @param now 当前毫秒时刻
+ * 只在 HA 确认打印中且有通道正在使用时计时；松开、输入不可用或打印条件失效时清零
+ * 计时期间修改超时会重新计时；同一次有效计时只提交一次被受理的请求，未受理时按间隔重试
+ */
+static void update_total_switch_pause(const uint32_t now) {
+    auto &pause = total_switch_pause;
+    if (BMCU_total_switch_state() != 1 || !web_config_ha_printing() || BambuBus_active_using_channel() < 0) {
+        pause = {};
+        return;
+    }
+    if (pause.state == TotalSwitchPause::submitted) return;
+    if (pause.state == TotalSwitchPause::idle || pause.timeout_s != TOTAL_SWITCH_PAUSE_TIMEOUT_S) {
+        pause = {TotalSwitchPause::timing, now, 0, TOTAL_SWITCH_PAUSE_TIMEOUT_S};
+    }
+    if (pause.state == TotalSwitchPause::timing) {
+        if (now - pause.started_ms < static_cast<uint32_t>(pause.timeout_s) * 1000u) return;
+    } else if (now - pause.last_attempt_ms < TOTAL_SWITCH_PAUSE_RETRY_MS) return;
+
+    const bool accepted = lan_ams_enabled() ? lan_ams_request_pause() : BambuBus_request_pause_test(true);
+    pause.state = accepted ? TotalSwitchPause::submitted : TotalSwitchPause::retry;
+    pause.last_attempt_ms = now;
+    LOG_MAIN("[switch] 五通总微动持续压下超时，打印暂停请求%s", accepted ? "已提交" : "未受理，等待重试");
 }
 
 /**
@@ -1174,7 +1239,7 @@ void BMCU_init() {
 
 /**
  * BMCU主运行逻辑
- * 先应用待处理接线并探测扩展芯片，持续采样五通状态，再处理停止请求、打印机目标和共用队列；有线总线故障取消打印机运行及排队，保留本地手动任务
+ * 先应用待处理接线并探测扩展芯片，采样五通状态并按最新打印机状态判断是否超时暂停；处理停止请求、打印机目标和共用队列，有线总线故障取消打印机运行及排队，保留本地手动任务
  * 双空接线时由局域网会话提供换料目标，跳过有线状态机，仍使用共用定时和队列保护；所有动作提交完成后推进非阻塞离合切换
  */
 void BMCU_run() {
@@ -1184,12 +1249,14 @@ void BMCU_run() {
     motor_tick();
     if (lan_ams_enabled()) {
         lan_ams_run();
+        update_total_switch_pause(millis());
         switchInterrupt();
         run_motor_queue();
         run_clutch_drive();
         return;
     }
     const int bus_stu = BambuBus_run();
+    update_total_switch_pause(millis());
     if (bus_stu < 0) {
         if (!printer_bus_fault)
             LOG_MAIN("[bus] 打印机总线超过 1 秒未收到合法帧，停止打印机动作");

@@ -27,6 +27,7 @@ extern int AUTO_LOAD_MS;           // 微动辅助进料时长（毫秒，0=关�
 extern int FEED_STOP_DELAY_MS;     // 打印机进料结束后的延迟停车时间（毫秒，0=立即停车）
 extern int TOTAL_SWITCH_ACTIVE_LEVEL; // 五通总微动压下电平（LOW/HIGH）
 extern int TOTAL_SWITCH_FEED_MS;   // 五通总微动每次压下的进料时长（毫秒）
+extern int TOTAL_SWITCH_PAUSE_TIMEOUT_S; // 打印中五通总微动持续压下的暂停超时（秒）
 extern int MOTOR_LIMIT;            // 普通模式的并发上限（1..active_channel_count()）；离合模式实际固定为 1
 extern int RS485_MODE;             // RS485 收发模式（见下方 RS485_MODE_*）
 extern int BUS_LOG_ENABLE;         // BambuBus 原始报文日志开关（0=关 1=开）
@@ -90,10 +91,11 @@ struct SettingsData {
     LanAmsConfig lan_ams;            // 局域网打印机凭据和换料参数
     int32_t total_switch_active_level; // 五通总微动压下电平（LOW/HIGH）
     int32_t total_switch_feed_ms;    // 五通总微动每次压下的进料时长（毫秒）
+    int32_t total_switch_pause_timeout_s; // 打印中五通总微动持续压下的暂停超时（秒）
 };
 
-// 当前布局增加共享电机与电磁离合；已发布布局按原长度与 CRC 校验后迁移，保留原始记录直到用户保存
-#define SETTINGS_MAGIC_NUMBER    0x53415432
+// 当前布局包含五通暂停超时；已发布布局按原长度与 CRC 校验后迁移，保留原始记录直到用户保存
+#define SETTINGS_MAGIC_NUMBER    0x53415435
 
 // 当前启用数量；数组容量使用 IO_CONFIG_MAX_CHANNELS
 /**
@@ -111,6 +113,9 @@ constexpr int DEFAULT_AMS_COUNT = 1; // 首次启动、恢复默认和无效设�
 #define DEFAULT_FEED_STOP_DELAY_MS  1000 // 进料停止延迟默认时长（毫秒）
 constexpr int DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL = LOW;
 constexpr int DEFAULT_TOTAL_SWITCH_FEED_MS = 200;
+constexpr int DEFAULT_TOTAL_SWITCH_PAUSE_TIMEOUT_S = 5;
+constexpr int MIN_TOTAL_SWITCH_PAUSE_TIMEOUT_S = 1;
+constexpr int MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S = 3600;
 
 // 旧版使用 90.00.00.00 新版使用 1.0.6.87
 #define DEFAULT_AMS_VERSION_MAJOR   90   // 默认 AMS 版本 A 段

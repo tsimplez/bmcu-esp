@@ -22,9 +22,10 @@ int MANUAL_PULSE_MS = DEFAULT_MANUAL_PULSE_MS;
 int AUTO_LOAD_MS = DEFAULT_AUTO_LOAD_MS;
 // 打印机进料结束后继续运行的时长，单位毫秒；0 表示立即停车
 int FEED_STOP_DELAY_MS = DEFAULT_FEED_STOP_DELAY_MS;
-// 五通总微动独立配置压下电平和每次触发的进料时长
+// 五通总微动独立配置压下电平、每次进料时长及持续压下暂停超时
 int TOTAL_SWITCH_ACTIVE_LEVEL = DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL;
 int TOTAL_SWITCH_FEED_MS = DEFAULT_TOTAL_SWITCH_FEED_MS;
+int TOTAL_SWITCH_PAUSE_TIMEOUT_S = DEFAULT_TOTAL_SWITCH_PAUSE_TIMEOUT_S;
 // 允许同时运行的电机数量上限，运行时由设置加载值限制到 active_channel_count()
 int MOTOR_LIMIT = 1;
 // BambuBus 的 RS485 收发模式：RS485_MODE_RXTX 或 RS485_MODE_DE
@@ -108,6 +109,11 @@ static uint32_t calculate_crc32(const SettingsData* data) {
 
 static_assert(offsetof(IoConfig, clutch_enabled) == 260, "历史 IO 基础布局发生变化");
 static_assert(sizeof(HallDetectionConfig) == 8 && sizeof(LanAmsConfig) == 68, "历史传感器或局域网布局发生变化");
+constexpr size_t LEGACY_CLUTCH_RECORD_SIZE = 980;
+constexpr size_t LEGACY_PAUSE_RECORD_SIZE = 984;
+constexpr size_t LEGACY_NAMED_RECORD_SIZE = 1116;
+static_assert(offsetof(SettingsData, checksum) == 144 && offsetof(SettingsData, total_switch_pause_timeout_s) == LEGACY_CLUTCH_RECORD_SIZE &&
+              sizeof(SettingsData) == LEGACY_PAUSE_RECORD_SIZE, "与离合版设置共用的记录前缀发生变化");
 struct LegacyFormat {
     uint32_t magic;
     size_t size;
@@ -155,20 +161,21 @@ uint32_t read_word(const uint8_t *bytes, const size_t offset) {
 }
 
 /**
- * 校验历史布局的完整长度、格式标识及原 CRC
+ * 校验设置记录的完整长度、格式标识及对应布局的 CRC
  * @param bytes 原始记录
  * @param length 实际读取长度
- * @param format 历史布局描述
+ * @param magic 预期格式标识
+ * @param size 对应布局的字节数
+ * @param checksum 校验和字段偏移
  * @param padded 是否来自没有记录长度的固定 Flash 扇区
  * @return 布局和校验均匹配时返回 true
  * Flash 允许全 0xFF 的尾部填充；NVS 必须精确匹配 blob 长度
  */
-bool matches_format(const uint8_t *bytes, const size_t length, const LegacyFormat &format, const bool padded) {
-    if (length < format.size || (!padded && length != format.size)) return false;
-    for (size_t i = format.size; i < length; ++i) if (bytes[i] != 0xFF) return false;
-    const size_t checksum = format.checksum_offset;
-    return read_word(bytes, checksum + 4) == format.magic &&
-        read_word(bytes, checksum) == calculate_record_crc32(bytes, format.size, checksum);
+bool matches_format(const uint8_t *bytes, const size_t length, const uint32_t magic, const size_t size,
+                    const size_t checksum, const bool padded) {
+    if (length < size || (!padded && length != size) || read_word(bytes, checksum + 4) != magic) return false;
+    for (size_t i = size; i < length; ++i) if (bytes[i] != 0xFF) return false;
+    return read_word(bytes, checksum) == calculate_record_crc32(bytes, size, checksum);
 }
 
 /**
@@ -246,12 +253,24 @@ void copy_legacy(const uint8_t *bytes, const LegacyFormat &format, SettingsData 
  */
 bool settings_migrate_record(const uint8_t *bytes, const size_t length, SettingsData &out, const bool padded = false) {
     if (!bytes) return false;
-    for (const LegacyFormat &format : LEGACY_FORMATS) {
-        if (!matches_format(bytes, length, format, padded)) continue;
-        copy_legacy(bytes, format, out);
-        return true;
+    // 离合版起共用同一前缀；v26.11.25 的项目名虽不使用，仍须按含项目名的原长度校验 CRC
+    constexpr size_t checksum = offsetof(SettingsData, checksum);
+    if (matches_format(bytes, length, 0x53415432, LEGACY_CLUTCH_RECORD_SIZE, checksum, padded)) {
+        memcpy(&out, bytes, LEGACY_CLUTCH_RECORD_SIZE);
+    } else if (matches_format(bytes, length, 0x53415433, LEGACY_PAUSE_RECORD_SIZE, checksum, padded) ||
+               matches_format(bytes, length, 0x53415434, LEGACY_NAMED_RECORD_SIZE, checksum, padded)) {
+        memcpy(&out, bytes, LEGACY_PAUSE_RECORD_SIZE);
+    } else {
+        for (const LegacyFormat &format : LEGACY_FORMATS) {
+            if (!matches_format(bytes, length, format.magic, format.size, format.checksum_offset, padded)) continue;
+            copy_legacy(bytes, format, out);
+            return true;
+        }
+        return false;
     }
-    return false;
+    out.magic = SETTINGS_MAGIC_NUMBER;
+    out.checksum = 0;
+    return true;
 }
 } // namespace
 
@@ -437,6 +456,9 @@ static void apply_settings_values(const SettingsData& data) {
                                     ? data.total_switch_active_level : DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL;
     TOTAL_SWITCH_FEED_MS = data.total_switch_feed_ms > 0 && data.total_switch_feed_ms < MAX_PULSE_MS
                                ? data.total_switch_feed_ms : DEFAULT_TOTAL_SWITCH_FEED_MS;
+    TOTAL_SWITCH_PAUSE_TIMEOUT_S = data.total_switch_pause_timeout_s >= MIN_TOTAL_SWITCH_PAUSE_TIMEOUT_S &&
+                                   data.total_switch_pause_timeout_s <= MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S
+                                       ? data.total_switch_pause_timeout_s : DEFAULT_TOTAL_SWITCH_PAUSE_TIMEOUT_S;
     RS485_MODE = data.rs485_mode == RS485_MODE_RXTX || data.rs485_mode == RS485_MODE_DE
                      ? data.rs485_mode : hal_default_project_preset().bus.mode;
     BUS_LOG_ENABLE = data.bus_log_enable == 0 || data.bus_log_enable == 1
@@ -534,22 +556,18 @@ static bool load_settings_record(SettingsData &data, bool &empty) {
 #if defined(ARDUINO_ARCH_RP2040)
     padded = true;
 #endif
-    if (!padded && stored_size > sizeof(SettingsData)) return false;
-    const size_t length = min(static_cast<size_t>(stored_size), sizeof(SettingsData));
-    uint8_t bytes[sizeof(SettingsData)];
+    uint8_t bytes[LEGACY_NAMED_RECORD_SIZE];
+    if (!padded && stored_size > sizeof(bytes)) return false;
+    const size_t length = min(static_cast<size_t>(stored_size), sizeof(bytes));
     hal_storage_read(HAL_REGION_SETTINGS, bytes, static_cast<uint32_t>(length));
     if (padded) {
         empty = true;
         for (size_t i = 0; i < length; ++i) if (bytes[i] != 0xFF) { empty = false; break; }
         if (empty) return false;
     }
-    if (length == sizeof(SettingsData)) {
-        SettingsData current;
-        memcpy(&current, bytes, sizeof(current));
-        if (current.magic == SETTINGS_MAGIC_NUMBER && calculate_crc32(&current) == current.checksum) {
-            data = current;
-            return true;
-        }
+    if (matches_format(bytes, length, SETTINGS_MAGIC_NUMBER, sizeof(data), offsetof(SettingsData, checksum), padded)) {
+        memcpy(&data, bytes, sizeof(data));
+        return true;
     }
     return settings_migrate_record(bytes, length, data, padded);
 }
@@ -603,6 +621,7 @@ SettingsData settings_snapshot() {
     data.feed_stop_delay_ms = FEED_STOP_DELAY_MS;
     data.total_switch_active_level = TOTAL_SWITCH_ACTIVE_LEVEL;
     data.total_switch_feed_ms = TOTAL_SWITCH_FEED_MS;
+    data.total_switch_pause_timeout_s = TOTAL_SWITCH_PAUSE_TIMEOUT_S;
     data.rs485_mode = RS485_MODE;
     data.bus_log_enable = BUS_LOG_ENABLE;
     data.ota_notify = OTA_NOTIFY;
@@ -659,7 +678,9 @@ bool settings_save_snapshot(const SettingsData &candidate) {
         (bus.sda != PIN_NONE && !io_config_i2c_validate(bus.sda, bus.scl, candidate.io_config, channels, nullptr, &bus)) ||
         !io_config_validate(candidate.io_config, channels, nullptr, &bus)) return false;
     if ((candidate.total_switch_active_level != LOW && candidate.total_switch_active_level != HIGH) ||
-        candidate.total_switch_feed_ms <= 0 || candidate.total_switch_feed_ms >= MAX_PULSE_MS) return false;
+        candidate.total_switch_feed_ms <= 0 || candidate.total_switch_feed_ms >= MAX_PULSE_MS ||
+        candidate.total_switch_pause_timeout_s < MIN_TOTAL_SWITCH_PAUSE_TIMEOUT_S ||
+        candidate.total_switch_pause_timeout_s > MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S) return false;
     if (!settings_lan_config_valid(candidate.lan_ams)) return false;
     for (const auto &config : candidate.hall_detection)
         if (!settings_hall_detection_valid(config)) return false;
@@ -677,7 +698,7 @@ bool settings_save_snapshot(const SettingsData &candidate) {
 /**
  * 恢复所有设置默认值
  * 接线和 AMS 数量复用平台默认项目；霍尔检测使用默认值，全部 AMS 使用自动序列号和默认版本，OTA 恢复默认发布目录
- * 清空局域网配对凭据并恢复默认换料参数；五通总微动恢复 LOW 压下和 200ms 进料
+ * 清空局域网配对凭据并恢复默认换料参数；五通总微动恢复 LOW 压下、200ms 进料和默认暂停超时
  * 本函数不直接写存储
  */
 void settings_reset_to_defaults() {
@@ -692,6 +713,7 @@ void settings_reset_to_defaults() {
     FEED_STOP_DELAY_MS = DEFAULT_FEED_STOP_DELAY_MS;
     TOTAL_SWITCH_ACTIVE_LEVEL = DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL;
     TOTAL_SWITCH_FEED_MS = DEFAULT_TOTAL_SWITCH_FEED_MS;
+    TOTAL_SWITCH_PAUSE_TIMEOUT_S = DEFAULT_TOTAL_SWITCH_PAUSE_TIMEOUT_S;
     MOTOR_LIMIT = 1;
     RS485_MODE = hal_default_project_preset().bus.mode;
     BUS_LOG_ENABLE = DEFAULT_BUS_LOG;
@@ -742,9 +764,9 @@ static const char *channel_mode_name(const int mode) {
  * 启动和保存设置时，把总线、各 AMS 身份、通道接线、霍尔检测、五通总微动、局域网和 OTA 等参数写入主板日志，不输出访问码
  */
 void settings_log_all() {
-    LOG_MAIN("[settings] 进料停止延迟=%dms，五通总微动=%s，压下电平=%s，进料时长=%dms", FEED_STOP_DELAY_MS,
+    LOG_MAIN("[settings] 进料停止延迟=%dms，五通总微动=%s，压下电平=%s，进料时长=%dms，暂停超时=%ds", FEED_STOP_DELAY_MS,
              io_config_pin_label(IO_CONFIG.switch_pin).c_str(),
-             TOTAL_SWITCH_ACTIVE_LEVEL == LOW ? "LOW" : "HIGH", TOTAL_SWITCH_FEED_MS);
+             TOTAL_SWITCH_ACTIVE_LEVEL == LOW ? "LOW" : "HIGH", TOTAL_SWITCH_FEED_MS, TOTAL_SWITCH_PAUSE_TIMEOUT_S);
     LOG_MAIN("[settings] RS485 收发模式=%d，BambuBus 原始报文日志=%s",
              RS485_MODE, BUS_LOG_ENABLE ? "已启用" : "已关闭");
     LOG_MAIN("[settings] BambuBus RX=%s，TX=%s，DE=%s（%s）", io_config_pin_label(BUS_RX).c_str(),

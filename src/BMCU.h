@@ -105,6 +105,15 @@ int BMCU_channel_filament_state(int motorNum);
 
 // 主循环采样的五通总微动状态：1=已压下，0=未压下，-1=输入不可用或等待采样
 int BMCU_total_switch_state();
+// 本次连续压下的整秒数，未压下或输入不可用时为 -1
+int BMCU_total_switch_pressed_elapsed_s();
+
+struct BMCUTotalSwitchPauseStatus {
+    int elapsed_s; // 暂停保护已计时的整秒数；未计时为 -1
+    int timeout_s; // 本次计时所用的超时，未计时时为当前配置值
+};
+
+BMCUTotalSwitchPauseStatus BMCU_total_switch_pause_status();
 
 void BMCU_apply_channel_modes();
 
