@@ -32,7 +32,7 @@ async def request(session, host, path=PATH, data=None):
 
 
 async def snapshot(session, host, expected_id=None):
-    """Read the channel list and verify device identity after address changes."""
+    """Read channel and device data, verifying identity after address changes."""
     body = await request(session, host)
     uid, channels = body.get("id"), body.get("channels")
     if not isinstance(uid, str) or not re.fullmatch(r"[0-9a-f]{16}", uid) or (expected_id and uid != expected_id):
@@ -42,4 +42,30 @@ async def snapshot(session, host, expected_id=None):
         and type(ch.get("timeout")) is int and 3 <= ch["timeout"] <= 30 for ch in channels
     ):
         raise DeviceError("Invalid BMCU channel list")
-    return uid, channels
+    raw_device = body.get("device", {})
+    if not isinstance(raw_device, dict):
+        raw_device = {}
+    raw_env = raw_device.get("env", {})
+    if not isinstance(raw_env, dict):
+        raw_env = {}
+
+    def number_or_none(value):
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    device = {
+        "ip": raw_device.get("ip") if isinstance(raw_device.get("ip"), str) else "",
+        "uptime_s": raw_device.get("uptime_s") if type(raw_device.get("uptime_s")) is int else None,
+        "version": raw_device.get("version") if isinstance(raw_device.get("version"), str) else "",
+        "build": raw_device.get("build") if isinstance(raw_device.get("build"), str) else "",
+        "target": raw_device.get("target") if isinstance(raw_device.get("target"), str) else "",
+        "rssi": number_or_none(raw_device.get("rssi")),
+        "env": {
+            "aht20": raw_env.get("aht20") is True,
+            "aht_temp": number_or_none(raw_env.get("aht_temp")),
+            "humidity": number_or_none(raw_env.get("humidity")),
+            "bmp280": raw_env.get("bmp280") is True,
+            "bmp_temp": number_or_none(raw_env.get("bmp_temp")),
+            "pressure": number_or_none(raw_env.get("pressure")),
+        },
+    }
+    return uid, channels, device

@@ -22,10 +22,12 @@ int MANUAL_PULSE_MS = DEFAULT_MANUAL_PULSE_MS;
 int AUTO_LOAD_MS = DEFAULT_AUTO_LOAD_MS;
 // 打印机进料结束后继续运行的时长，单位毫秒；0 表示立即停车
 int FEED_STOP_DELAY_MS = DEFAULT_FEED_STOP_DELAY_MS;
-// 五通总微动独立配置压下电平、每次进料时长及持续压下暂停超时
+// 五通总微动独立配置压下电平、补料方式、每轮进料时长、停机间隔及持续压下暂停超时
 int TOTAL_SWITCH_ACTIVE_LEVEL = DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL;
 int TOTAL_SWITCH_FEED_MS = DEFAULT_TOTAL_SWITCH_FEED_MS;
 int TOTAL_SWITCH_PAUSE_TIMEOUT_S = DEFAULT_TOTAL_SWITCH_PAUSE_TIMEOUT_S;
+bool TOTAL_SWITCH_REPEAT = false;
+int TOTAL_SWITCH_INTERVAL_MS = DEFAULT_TOTAL_SWITCH_INTERVAL_MS;
 // 允许同时运行的电机数量上限，运行时由设置加载值限制到 active_channel_count()
 int MOTOR_LIMIT = 1;
 // BambuBus 的 RS485 收发模式：RS485_MODE_RXTX 或 RS485_MODE_DE
@@ -113,7 +115,8 @@ constexpr size_t LEGACY_CLUTCH_RECORD_SIZE = 980;
 constexpr size_t LEGACY_PAUSE_RECORD_SIZE = 984;
 constexpr size_t LEGACY_NAMED_RECORD_SIZE = 1116;
 static_assert(offsetof(SettingsData, checksum) == 144 && offsetof(SettingsData, total_switch_pause_timeout_s) == LEGACY_CLUTCH_RECORD_SIZE &&
-              sizeof(SettingsData) == LEGACY_PAUSE_RECORD_SIZE, "与离合版设置共用的记录前缀发生变化");
+              offsetof(SettingsData, total_switch_repeat) == LEGACY_PAUSE_RECORD_SIZE &&
+              sizeof(SettingsData) == LEGACY_PAUSE_RECORD_SIZE + 8, "与历史设置共用的记录前缀发生变化");
 struct LegacyFormat {
     uint32_t magic;
     size_t size;
@@ -249,7 +252,7 @@ void copy_legacy(const uint8_t *bytes, const LegacyFormat &format, SettingsData 
  * @param out 使用当前默认值初始化的候选设置
  * @param padded 是否允许固定 Flash 扇区的全 0xFF 尾部填充
  * @return 找到原格式且完整 CRC 正确时返回 true，否则保留候选和原始记录
- * 先按原布局验证，再迁移字段；兼容同魔数不同长度、早期序列号对齐和各字段独立引入，不执行写入
+ * 先按原布局验证，再迁移字段；兼容同魔数不同长度和早期序列号对齐，旧记录沿用单次补料及默认间隔，不执行写入
  */
 bool settings_migrate_record(const uint8_t *bytes, const size_t length, SettingsData &out, const bool padded = false) {
     if (!bytes) return false;
@@ -258,7 +261,8 @@ bool settings_migrate_record(const uint8_t *bytes, const size_t length, Settings
     if (matches_format(bytes, length, 0x53415432, LEGACY_CLUTCH_RECORD_SIZE, checksum, padded)) {
         memcpy(&out, bytes, LEGACY_CLUTCH_RECORD_SIZE);
     } else if (matches_format(bytes, length, 0x53415433, LEGACY_PAUSE_RECORD_SIZE, checksum, padded) ||
-               matches_format(bytes, length, 0x53415434, LEGACY_NAMED_RECORD_SIZE, checksum, padded)) {
+               matches_format(bytes, length, 0x53415434, LEGACY_NAMED_RECORD_SIZE, checksum, padded) ||
+               matches_format(bytes, length, 0x53415435, LEGACY_PAUSE_RECORD_SIZE, checksum, padded)) {
         memcpy(&out, bytes, LEGACY_PAUSE_RECORD_SIZE);
     } else {
         for (const LegacyFormat &format : LEGACY_FORMATS) {
@@ -459,6 +463,9 @@ static void apply_settings_values(const SettingsData& data) {
     TOTAL_SWITCH_PAUSE_TIMEOUT_S = data.total_switch_pause_timeout_s >= MIN_TOTAL_SWITCH_PAUSE_TIMEOUT_S &&
                                    data.total_switch_pause_timeout_s <= MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S
                                        ? data.total_switch_pause_timeout_s : DEFAULT_TOTAL_SWITCH_PAUSE_TIMEOUT_S;
+    TOTAL_SWITCH_REPEAT = data.total_switch_repeat == 1;
+    TOTAL_SWITCH_INTERVAL_MS = data.total_switch_interval_ms > 0 && data.total_switch_interval_ms < MAX_PULSE_MS
+                                   ? data.total_switch_interval_ms : DEFAULT_TOTAL_SWITCH_INTERVAL_MS;
     RS485_MODE = data.rs485_mode == RS485_MODE_RXTX || data.rs485_mode == RS485_MODE_DE
                      ? data.rs485_mode : hal_default_project_preset().bus.mode;
     BUS_LOG_ENABLE = data.bus_log_enable == 0 || data.bus_log_enable == 1
@@ -622,6 +629,8 @@ SettingsData settings_snapshot() {
     data.total_switch_active_level = TOTAL_SWITCH_ACTIVE_LEVEL;
     data.total_switch_feed_ms = TOTAL_SWITCH_FEED_MS;
     data.total_switch_pause_timeout_s = TOTAL_SWITCH_PAUSE_TIMEOUT_S;
+    data.total_switch_repeat = TOTAL_SWITCH_REPEAT;
+    data.total_switch_interval_ms = TOTAL_SWITCH_INTERVAL_MS;
     data.rs485_mode = RS485_MODE;
     data.bus_log_enable = BUS_LOG_ENABLE;
     data.ota_notify = OTA_NOTIFY;
@@ -679,6 +688,8 @@ bool settings_save_snapshot(const SettingsData &candidate) {
         !io_config_validate(candidate.io_config, channels, nullptr, &bus)) return false;
     if ((candidate.total_switch_active_level != LOW && candidate.total_switch_active_level != HIGH) ||
         candidate.total_switch_feed_ms <= 0 || candidate.total_switch_feed_ms >= MAX_PULSE_MS ||
+        (candidate.total_switch_repeat != 0 && candidate.total_switch_repeat != 1) ||
+        candidate.total_switch_interval_ms <= 0 || candidate.total_switch_interval_ms >= MAX_PULSE_MS ||
         candidate.total_switch_pause_timeout_s < MIN_TOTAL_SWITCH_PAUSE_TIMEOUT_S ||
         candidate.total_switch_pause_timeout_s > MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S) return false;
     if (!settings_lan_config_valid(candidate.lan_ams)) return false;
@@ -698,7 +709,7 @@ bool settings_save_snapshot(const SettingsData &candidate) {
 /**
  * 恢复所有设置默认值
  * 接线和 AMS 数量复用平台默认项目；霍尔检测使用默认值，全部 AMS 使用自动序列号和默认版本，OTA 恢复默认发布目录
- * 清空局域网配对凭据并恢复默认换料参数；五通总微动恢复 LOW 压下、200ms 进料和默认暂停超时
+ * 清空局域网配对凭据并恢复默认换料参数；五通总微动恢复 LOW 压下、单次补料及默认进料时长、间隔和暂停超时
  * 本函数不直接写存储
  */
 void settings_reset_to_defaults() {
@@ -714,6 +725,8 @@ void settings_reset_to_defaults() {
     TOTAL_SWITCH_ACTIVE_LEVEL = DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL;
     TOTAL_SWITCH_FEED_MS = DEFAULT_TOTAL_SWITCH_FEED_MS;
     TOTAL_SWITCH_PAUSE_TIMEOUT_S = DEFAULT_TOTAL_SWITCH_PAUSE_TIMEOUT_S;
+    TOTAL_SWITCH_REPEAT = false;
+    TOTAL_SWITCH_INTERVAL_MS = DEFAULT_TOTAL_SWITCH_INTERVAL_MS;
     MOTOR_LIMIT = 1;
     RS485_MODE = hal_default_project_preset().bus.mode;
     BUS_LOG_ENABLE = DEFAULT_BUS_LOG;
@@ -764,9 +777,10 @@ static const char *channel_mode_name(const int mode) {
  * 启动和保存设置时，把总线、各 AMS 身份、通道接线、霍尔检测、五通总微动、局域网和 OTA 等参数写入主板日志，不输出访问码
  */
 void settings_log_all() {
-    LOG_MAIN("[settings] 进料停止延迟=%dms，五通总微动=%s，压下电平=%s，进料时长=%dms，暂停超时=%ds", FEED_STOP_DELAY_MS,
+    LOG_MAIN("[settings] 进料停止延迟=%dms，五通总微动=%s，压下电平=%s，补料=%s，进料时长=%dms，间隔=%dms，暂停超时=%ds", FEED_STOP_DELAY_MS,
              io_config_pin_label(IO_CONFIG.switch_pin).c_str(),
-             TOTAL_SWITCH_ACTIVE_LEVEL == LOW ? "LOW" : "HIGH", TOTAL_SWITCH_FEED_MS, TOTAL_SWITCH_PAUSE_TIMEOUT_S);
+             TOTAL_SWITCH_ACTIVE_LEVEL == LOW ? "LOW" : "HIGH", TOTAL_SWITCH_REPEAT ? "间歇" : "单次",
+             TOTAL_SWITCH_FEED_MS, TOTAL_SWITCH_INTERVAL_MS, TOTAL_SWITCH_PAUSE_TIMEOUT_S);
     LOG_MAIN("[settings] RS485 收发模式=%d，BambuBus 原始报文日志=%s",
              RS485_MODE, BUS_LOG_ENABLE ? "已启用" : "已关闭");
     LOG_MAIN("[settings] BambuBus RX=%s，TX=%s，DE=%s（%s）", io_config_pin_label(BUS_RX).c_str(),

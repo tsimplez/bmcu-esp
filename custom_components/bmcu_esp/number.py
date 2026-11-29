@@ -21,8 +21,9 @@ class RetractTime(ChannelEntity, NumberEntity):
 
     @property
     def native_value(self):
-        if self.channel < len(self.coordinator.data):
-            return self.coordinator.data[self.channel]["timeout"]
+        channels = self.coordinator.data["channels"]
+        if self.channel < len(channels):
+            return channels[self.channel]["timeout"]
         return None
 
     async def async_set_native_value(self, value):

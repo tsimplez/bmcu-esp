@@ -15,7 +15,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     async def _identify(self, host):
-        uid, _ = await snapshot(async_get_clientsession(self.hass), host)
+        uid, _, _ = await snapshot(async_get_clientsession(self.hass), host)
         await self.async_set_unique_id(uid)
         self._abort_if_unique_id_configured(updates={"host": host})
         self.host = host

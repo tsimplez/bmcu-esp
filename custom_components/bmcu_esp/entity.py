@@ -15,7 +15,7 @@ def add_channels(entry, add_entities, factory):
     @callback
     def update():
         nonlocal known
-        count = len(coordinator.data)
+        count = len(coordinator.data["channels"])
         if count > known:
             add_entities([entity for ch in range(known, count) for entity in factory(coordinator, ch)])
             known = count
@@ -37,4 +37,4 @@ class ChannelEntity(CoordinatorEntity):
 
     @property
     def available(self):
-        return super().available and self.channel < len(self.coordinator.data)
+        return super().available and self.channel < len(self.coordinator.data["channels"])

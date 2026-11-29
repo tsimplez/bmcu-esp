@@ -47,7 +47,7 @@ BMCU 先不和打印机连接 打印机
 ### 扩展说明
 - 通道微动（每个通道一个，实现自吸和耗材在线检测、辅助进料）
 - 缓冲微动（设置在各电机处）辅助送料，减轻打印机压力并减少空打情况
-- 五通微动（只有一个）下压会触发微动开关并短暂启动电机
+- 五通总微动可在网页选择「压下补料一次」（默认）或「压住间歇补料」。两种方式共用进料时长；间歇模式在电机停下后等待设定的间隔，仍压着才启动下一轮，松开不打断已启动的一轮
   - 网页「状态」选项卡的「通道」标题和「设置」按钮之间显示暂停计时进度，例如 `2/5 秒` 表示已计时 2 秒、超时为 5 秒；压下但未满足打印条件时另显示实际压下时长
 
 [适配机械键盘按键轴体 模型地址 https://makerworld.com.cn/zh/models/1911184-huan-chong-wei-dong-gua-pei-ji-jie-jian-pan-an-jia](https://makerworld.com.cn/zh/models/1911184-huan-chong-wei-dong-gua-pei-ji-jie-jian-pan-an-jia)
@@ -279,6 +279,8 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 
 「状态」选项卡中，点击「通道」卡片右侧的「设置」可调整同时运行电机上限、微动辅助进料、手动进退料时间和进料停止延迟，点击「保存」统一提交修改
 
+手动「进料」「退料」均使用设备已保存的「手动进退料时间」；各通道的「退料超时」只用于打印机自动退料，不影响手动按钮
+
 ### Home Assistant 通道控制
 
 1. 在设备网页的「实验测试 → Home Assistant」中保存 HA 地址和令牌，勾选启用；仅需通道控制时不必选择打印机实体，也不依赖 Bambu Lab 集成或 MQTT
@@ -288,6 +290,8 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 如果安装时报 `custom_components/None/manifest.json` 不存在，请重新下载并选择 `main`；若列表没有 `main`，可移除 HACS 中的自定义存储库记录后重新添加，或按上述路径手动安装
 
 每个启用通道提供「进料」「退料」两个点动按钮，时长沿用网页的「手动进退料时间」；「退料时间」是打印机自动退料的限时，按通道设置（3–30 秒），保存后与网页一致、断电保留。新增通道会自动出现，停用通道或关闭 HA 后已有实体不可用；电机未就绪时仅禁用点动，不影响预设时长
+
+集成同时提供设备 IP、运行时长、固件版本、编译时间、硬件平台和 Wi-Fi 信号诊断实体；I2C 在线检测到 AHT20 时增加温度与湿度实体，检测到 BMP280 时增加温度与气压实体，传感器掉线时对应实体会变为不可用
 
 此集成通过局域网 HTTP 操作设备，沿用网页管理的可信局域网模型，请勿将设备端口映射到公网
 
@@ -301,19 +305,20 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 | `/api/status` | GET | 运行状态、通道与电机状态、耗材颜色与透明度、并发上限等；`mdns` 为配置名称，`mdns_active` 为实际名称（离线或待更新时为空）；`total_switch` 中 `pressed_elapsed_s` 为持续压下秒数，`pause_elapsed_s` / `pause_timeout_s` 为暂停计时进度与对应超时，未压下或未开始对应计时的时长为 `-1` |
 | `/api/ws-token` | GET | 获取本次启动的 WebSocket 连接凭据，沿用 HTTP 同源与 localhost 跨域限制，禁止缓存 |
 | `/api/ws` | WebSocket，端口 81 | 订阅状态与霍尔增量历史，数据字段与对应 HTTP 接口一致 |
-| `/api/settings` | GET / POST | 读取 / 保存通道及五通参数|
+| `/api/settings` | GET / POST | 读取 / 保存通道及五通参数；`total_switch_repeat` 为 0（单次）或 1（间歇），`total_switch_interval_ms` 为间歇模式的停机间隔（1～29999 毫秒） |
 | `/api/home-assistant` | GET | 读取 HA 配置，包含连接代次 `generation` 和是否已选两个状态实体 `selected`；令牌只返回是否已配置 |
 | `/api/home-assistant` | POST | 第一步保存连接，只提交 `enabled`、`url`、`token`；空令牌保留原值 |
 | `/api/home-assistant/selection` | POST | 第二步保存 `stage_entity`、`status_entity` 和当前连接的 `generation` |
 | `/api/home-assistant/entities` | GET | 按 `offset`、`generation` 异步读取实体候选；首次刷新附 `refresh=1`，按 `ready` 和 `next_offset` 逐页获取 |
-| `/api/home-assistant/channels` | GET | HA 已启用且设备已联网时返回 `id` 和有效通道列表，每项含 `timeout`（秒）与 `ready` |
+| `/api/home-assistant/channels` | GET | HA 已启用且设备已联网时返回 `id`、有效通道列表（含 `timeout` / `ready`）及设备 IP、运行秒数、固件与编译信息、Wi-Fi 信号和已检测环境传感器读数 |
 | `/api/home-assistant/channels/{id}/motor` | POST | 提交单次点动，表单 `motor` 为从 0 起的通道，`dir` 为 1 或 -1；202 表示已排队 |
 | `/api/home-assistant/channels/{id}/timeout` | POST | 仅接受单个 `toN` 表单字段，N 为从 0 起的有效通道，值为 3–30 的整数秒 |
 | `/api/bus` | POST | 保存 BambuBus 接线与 RS485 模式，或双空 RX/TX 的局域网配对/换料参数，重启生效 |
 | `/api/lan/channel` | POST | 已配对且空闲时确认当前装料通道，`channel` 为 0 基编号或 -1（未知），不启动电机 |
 | `/api/lan/cancel` | POST | 提交停止局域网换料请求，由主循环停车并清除当前通道确认 |
 | `/api/pcf` | POST | 保存 I2C 接线（SDA/SCL 同时有效才启用） |
-| `/api/motor` | POST | 手动进退料（`motor` / `dir` / 可选 `duration`） |
+| `/api/motor` | POST | 手动进退料或停止，提交 `motor` 和 `dir`（`1` 进料、`-1` 退料、`0` 停止）；点动沿用设备已保存的手动时长，不接受 `duration`；旧停止请求附带的 `duration` 会忽略 |
+| `/api/motor/pullback-test` | POST | 启动退料时间检测，只提交 `motor`；固件确定退料限时，成功返回 `202` 和 `duration_ms`（毫秒）；停止仍用 `/api/motor` |
 | `/api/scan` | GET | 扫描 WiFi |
 | `/api/wifi` / `/api/mdns` / `/api/forget` | POST | 保存 WiFi / 保存 mDNS 名称 / 清除 WiFi |
 | `/api/log` | GET | 增量拉取日志（`dl=1` 下载附件） |

@@ -10,7 +10,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import DOMAIN, PATH, DeviceError, request, snapshot
 
-PLATFORMS = [Platform.BUTTON, Platform.NUMBER]
+PLATFORMS = [Platform.BUTTON, Platform.NUMBER, Platform.SENSOR]
 
 
 class Coordinator(DataUpdateCoordinator):
@@ -23,8 +23,10 @@ class Coordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         try:
-            _, channels = await snapshot(self.session, self.config_entry.data["host"], self.config_entry.unique_id)
-            return channels
+            _, channels, device = await snapshot(
+                self.session, self.config_entry.data["host"], self.config_entry.unique_id
+            )
+            return {"channels": channels, "device": device}
         except DeviceError as err:
             raise UpdateFailed(str(err)) from err
 

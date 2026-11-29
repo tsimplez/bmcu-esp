@@ -17,7 +17,7 @@ class MotorButton(ChannelEntity, ButtonEntity):
 
     @property
     def available(self):
-        return super().available and self.coordinator.data[self.channel]["ready"]
+        return super().available and self.coordinator.data["channels"][self.channel]["ready"]
 
     async def async_press(self):
         await self.coordinator.command("motor", {"motor": str(self.channel), "dir": str(self.direction)})

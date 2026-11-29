@@ -56,7 +56,14 @@
       nav button.on{color:var(--fg);border-bottom-color:var(--acc)}
       main{padding:16px;max-width:920px;margin:0 auto}
       .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
-      .card h2{margin:0 0 10px;font-size:14px;color:var(--dim);font-weight:600}
+      .card-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+      .card-heading h2{margin:0;font-size:14px;color:var(--dim);font-weight:600}
+      .card-collapse{display:grid;place-items:center;flex:0 0 30px;width:30px;height:30px;margin:0;padding:0;color:var(--dim);font-size:19px;line-height:1}
+      .card-collapse::before{content:'▾'}
+      .card-collapse[aria-expanded="false"]::before{content:'▸'}
+      .card-body{min-width:0}
+      .card.collapsed .card-body{display:none}
+      .card.collapsed>.card-heading,.card.collapsed>.channel-card-heading{margin-bottom:0}
       .kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px dashed #23273260}
       .kv:last-child{border-bottom:0}
       .kv span{color:var(--dim)}
@@ -92,7 +99,9 @@
       .scanlist i{color:var(--dim);font-style:normal;font-size:12px}
       #t-logs{--log-header-height:120px}
       #t-logs>.card{display:flex;flex-direction:column;min-height:calc(100vh - var(--log-header-height) - 32px);min-height:calc(100dvh - var(--log-header-height) - 32px);margin-bottom:0}
-      #t-logs>.card>:not(.logbox){flex-shrink:0}
+      #t-logs>.card>.card-body{display:flex;flex-direction:column;flex:1;min-height:0}
+      #t-logs>.card.collapsed>.card-body{display:none}
+      #t-logs>.card>.card-body>:not(.logbox){flex-shrink:0}
       .logbox{white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12px;line-height:1.5;flex:1 0 180px;min-height:180px;overflow:auto;background:#0c0e13;border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0 0}
       .logspace{position:relative;overflow-anchor:none}
       .logline{position:absolute;left:0;right:0;min-height:18px;white-space:pre-wrap;word-break:break-all}
@@ -104,9 +113,7 @@
       .toast.on{opacity:1;visibility:visible;pointer-events:auto}
       .tbl{width:100%;border-collapse:collapse}
       .tbl details summary{cursor:pointer;color:var(--acc);padding:8px 0}
-      .io-config{margin-top:12px;border-top:1px solid var(--line);padding-top:4px}
       .io-config .tbl{margin-top:8px}
-      .io-config h3{font-size:14px;font-weight:500;margin:12px 0 8px}
       .io-config select{min-width:92px}
       .io-config select.bad{border-color:#e15b64}
       .ams-identities{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
@@ -148,10 +155,11 @@
       .hall-state{min-height:19px;margin:5px 0 10px;font-size:11px;color:var(--dim)}
       .hall-detection{margin:5px 0 8px;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums}
       .hall-detection.is-alarm{color:var(--err);font-weight:600}
-      .channel-card-heading{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;margin-bottom:10px}
+      .channel-card-heading{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:8px;margin-bottom:10px}
       .channel-card-heading h2,.channel-card-heading .hall-detection{margin:0}
       .channel-card-heading .hall-detection{text-align:center;overflow-wrap:anywhere}
-      .channel-card-heading button{grid-column:3;white-space:nowrap}
+      .channel-card-heading button:not(.card-collapse){grid-column:3;white-space:nowrap}
+      .channel-card-heading .card-collapse{grid-column:4}
       .channel-settings-dialog{width:420px}
       .channel-settings-dialog form{display:flex;flex-direction:column;min-height:0}
       .channel-settings-dialog fieldset{display:grid;gap:12px;min-width:0;margin:0;padding:0;border:0}
@@ -233,7 +241,7 @@
         <button data-tab="update">更新</button>
         <button data-tab="wifi">配网</button>
         <button data-tab="logs">日志</button>
-        <button data-tab="experiments">Home Assistant</button>
+        <button data-tab="ha">Home Assistant</button>
     </nav>
     <div id="upBar" class="upBar hide">
         <span id="upBar-txt">发现新固件</span>
@@ -365,27 +373,69 @@
                 同时选“无”可使用局域网通信
             </div>
         </div>
-        <div class="card">
-            <h2>BambuBus 与 IO 引脚配置</h2>
-            <div class="io-config" id="card-pcf">
-                <h3>I2C 总线配置（PCF8575 / 温湿度模块）</h3>
-                <div class="row">
-                    <label for="pcf-sda">SDA（数据）</label><select id="pcf-sda" style="max-width:260px"
-                                                                  onchange="updatePcfLabels()" disabled></select>
-                    <label for="pcf-scl">SCL（时钟）</label><select id="pcf-scl" style="max-width:260px"
-                                                                  onchange="updatePcfLabels()" disabled></select>
-                    <button id="save-pcf" class="primary" onclick="savePcf()" disabled>保存并重启</button>
-                </div>
-                <div class="hint">PCF8575、AHT20 和 BMP280 共用这一条 I2C 总线，只需要 SDA、SCL 两根线
-                    SDA 和 SCL 必须同时选择或同时选“无”；只配置其中一个不能保存。最多支持 4 个 PCF8575，地址分别设为
-                    0x20、0x21、0x22、0x23，共 64 个扩展脚；编号分别为 50～57 / 60～67、70～77 / 80～87、90～97 / 100～107、110～117 /
-                    120～127，尾数 8、9 留空；下拉选项显示编号、扩展器序号和 Px，
-                    扫描不到的设备会自动停用并在状态页提示保存后重启，请先断电换线
-                </div>
-                <div class="hint" id="pcf-state" role="status">正在读取接线配置…</div>
-            </div>
+        <div class="card io-config" id="card-pcf">
+            <h2>I2C 总线配置（PCF8575 / 温湿度模块）</h2>
             <div class="row">
-                <span style="color:var(--dim);width:90px">AMS 数量</span>
+                <label for="pcf-sda">SDA（数据）</label><select id="pcf-sda" style="max-width:260px"
+                                                              onchange="updatePcfLabels()" disabled></select>
+                <label for="pcf-scl">SCL（时钟）</label><select id="pcf-scl" style="max-width:260px"
+                                                              onchange="updatePcfLabels()" disabled></select>
+                <button id="save-pcf" class="primary" onclick="savePcf()" disabled>保存并重启</button>
+            </div>
+            <div class="hint">PCF8575、AHT20 和 BMP280 共用这一条 I2C 总线，只需要 SDA、SCL 两根线
+                SDA 和 SCL 必须同时选择或同时选“无”；只配置其中一个不能保存。最多支持 4 个 PCF8575，地址分别设为
+                0x20、0x21、0x22、0x23，共 64 个扩展脚；编号分别为 50～57 / 60～67、70～77 / 80～87、90～97 / 100～107、110～117 /
+                120～127，尾数 8、9 留空；下拉选项显示编号、扩展器序号和 Px，
+                扫描不到的设备会自动停用并在状态页提示保存后重启，请先断电换线
+            </div>
+            <div class="hint" id="pcf-state" role="status">正在读取接线配置…</div>
+        </div>
+        <div class="card io-config" id="total-switch-config">
+            <h2>五通总微动</h2>
+            <div class="row">
+                <label for="io-switch">输入引脚</label>
+                <span id="total-switch-state" class="hint" role="status" style="margin:0">状态待确认</span>
+                <span id="io-switch-control">
+                    <select id="io-switch" disabled><option value="255">加载中…</option></select>
+                </span>
+                <label for="total-switch-level">压下电平</label>
+                <select id="total-switch-level" disabled onchange="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
+                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
+                </select>
+            </div>
+            <div class="row" style="margin-top:10px">
+                <label for="total-switch-repeat">补料模式</label>
+                <select id="total-switch-repeat" disabled onchange="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
+                    <option value="0">压下补料一次</option><option value="1">压住间歇补料</option>
+                </select>
+                <label for="total-switch-feed-ms">进料时长（毫秒）</label>
+                <input id="total-switch-feed-ms" type="number" min="1" max="29999" step="1" value="200"
+                       style="width:110px" disabled oninput="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
+                <span id="total-switch-interval-control" class="hide">
+                    <label for="total-switch-interval-ms">间隔时间（毫秒）</label>
+                    <input id="total-switch-interval-ms" type="number" min="1" max="29999" step="1" value="200"
+                           style="width:110px" disabled oninput="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
+                </span>
+            </div>
+            <div class="row" style="margin-top:10px">
+                <label for="total-switch-pause-timeout-s">持续压下暂停超时（秒）</label>
+                <input id="total-switch-pause-timeout-s" type="number" min="1" max="3600" step="1" value="5"
+                       style="width:100px" disabled oninput="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
+            </div>
+            <div class="hint">选“无”关闭；支持主控 GPIO 和已配置 I2C 的 PCF8575 扩展脚。压下时让当前选中、有料且空闲的通道尝试补料一次；间歇模式下，停机达到间隔后仍压着才尝试下一轮，松开不打断本轮
+                默认 LOW 压下、单次补料；进料时长和间隔均默认 200 毫秒，可设 1～29999 毫秒
+                HA 确认打印中且有通道正在使用时，五通总微动持续压下达到设定时长后请求暂停；默认 5 秒，可设 1～3600 秒
+            </div>
+            <div class="row" style="margin-top:10px">
+                <button id="save-total-switch" class="primary" onclick="saveTotalSwitchConfig()" disabled>保存五通总微动</button>
+                <span id="total-switch-save-state" class="hint" role="status">设置未加载</span>
+            </div>
+            <div class="hint">五通总微动与通道接线统一校验，请在下方「每个通道配置」卡片中一起保存</div>
+        </div>
+        <div class="card io-config" id="io-config-box">
+            <h2>每个通道配置</h2>
+            <div class="row">
+                <label for="p-ams">AMS 数量</label>
                 <select id="p-ams" onchange="previewAms()" style="width:100px">
                     <option>1</option>
                     <option>2</option>
@@ -394,81 +444,59 @@
                 </select>
             </div>
             <div class="hint" id="ams-hint">每个 AMS 对应 4 个通道；新增通道请先在下方配置引脚，再保存</div>
-            <div id="io-config-box" class="io-config">
-                <h3>电机、微动与霍尔引脚</h3>
-                <div class="hint">通道数随上方 AMS
-                    数量联动新增通道或修改接线前请停止电机动作；引脚不能重复带警告的引脚可能影响芯片启动
-                </div>
+            <div class="hint">修改电机模式或接线前请停止电机动作；引脚不能重复，带警告的引脚可能影响芯片启动</div>
+            <div class="row" style="margin-top:10px">
+                <label class="row" for="io-clutch-enabled"><input id="io-clutch-enabled" type="checkbox" style="width:auto" disabled onchange="previewClutchMode()">电磁离合</label>
+            </div>
+            <div id="io-clutch-config" class="hide">
                 <div class="row" style="margin-top:10px">
-                    <label class="row" for="io-clutch-enabled"><input id="io-clutch-enabled" type="checkbox" style="width:auto" disabled onchange="previewClutchMode()">电磁离合</label>
-                </div>
-                <div id="io-clutch-config" class="hide">
-                    <div class="row" style="margin-top:10px">
-                        <label for="io-shared-mf">共享电机进料 IO</label><span id="io-shared-mf-control"></span>
-                        <label for="io-shared-mb">共享电机退料 IO</label><span id="io-shared-mb-control"></span>
-                    </div>
-                    <div class="row" style="margin-top:10px">
-                        <label for="io-clutch-level">闭合电平</label>
-                        <select id="io-clutch-level" disabled onchange="IO_DIRTY = true; updateIoWarnings()"><option value="1">高电平（HIGH）</option><option value="0">低电平（LOW）</option></select>
-                        <label for="io-clutch-engage-ms">吸合延时（毫秒）</label><input id="io-clutch-engage-ms" type="number" min="0" max="2000" step="1" value="100" style="width:90px" disabled oninput="IO_DIRTY = true; updateIoWarnings()">
-                        <label for="io-clutch-release-ms">释放延时（毫秒）</label><input id="io-clutch-release-ms" type="number" min="0" max="2000" step="1" value="100" style="width:90px" disabled oninput="IO_DIRTY = true; updateIoWarnings()">
-                    </div>
-                    <div class="hint">共享电机通过两个 IO 控制进料和退料，每通道一个 IO 控制离合闭合；一次只驱动一个通道，其余动作排队，停车后释放离合。默认 HIGH 闭合，吸合和释放各等待 100 毫秒；时序请按实际模块调整，范围 0～2000 毫秒</div>
-                </div>
-                <div class="row" style="margin-top:10px">
-                    <label for="io-switch">五通总微动</label>
-                    <span id="total-switch-state" class="hint" role="status" style="margin:0">状态待确认</span>
-                    <span id="io-switch-control">
-                        <select id="io-switch" disabled><option value="255">加载中…</option></select>
+                    <label for="io-shared-mf">共享电机进料 IO</label>
+                    <span id="io-shared-mf-control">
+                        <select id="io-shared-mf" disabled><option value="255">加载中…</option></select>
+                    </span>
+                    <label for="io-shared-mb">共享电机退料 IO</label>
+                    <span id="io-shared-mb-control">
+                        <select id="io-shared-mb" disabled><option value="255">加载中…</option></select>
                     </span>
                 </div>
                 <div class="row" style="margin-top:10px">
-                    <label for="total-switch-level">压下电平</label>
-                    <select id="total-switch-level" disabled onchange="IO_DIRTY = true; updateIoWarnings()">
-                        <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
-                    </select>
-                    <label for="total-switch-feed-ms">进料时长（毫秒）</label>
-                    <input id="total-switch-feed-ms" type="number" min="1" max="29999" step="1" value="200"
-                           style="width:110px" disabled oninput="IO_DIRTY = true; updateIoWarnings()">
-                    <label for="total-switch-pause-timeout-s">持续压下暂停超时（秒）</label>
-                    <input id="total-switch-pause-timeout-s" type="number" min="1" max="3600" step="1" value="5"
-                           style="width:100px" disabled oninput="IO_DIRTY = true; updateIoWarnings()">
+                    <label for="io-clutch-level">闭合电平</label>
+                    <select id="io-clutch-level" disabled onchange="IO_DIRTY = CHANNEL_IO_DIRTY = true; updateIoWarnings()"><option value="1">高电平（HIGH）</option><option value="0">低电平（LOW）</option></select>
+                    <label for="io-clutch-engage-ms">吸合延时（毫秒）</label><input id="io-clutch-engage-ms" type="number" min="0" max="2000" step="1" value="100" style="width:90px" disabled oninput="IO_DIRTY = CHANNEL_IO_DIRTY = true; updateIoWarnings()">
+                    <label for="io-clutch-release-ms">释放延时（毫秒）</label><input id="io-clutch-release-ms" type="number" min="0" max="2000" step="1" value="100" style="width:90px" disabled oninput="IO_DIRTY = CHANNEL_IO_DIRTY = true; updateIoWarnings()">
                 </div>
-                <div class="hint">选“无”关闭；支持主控 GPIO 和已配置 I2C 的 PCF8575 扩展脚。从未压下变为已压下时，当前选中、有料且空闲的通道按设定时长进料，持续压住不重复触发
-                    默认 LOW 压下、进料 200 毫秒，可设 1～29999 毫秒；状态按已保存的电平判断，与下方通道接线一起保存
-                    HA 确认打印中且有通道正在使用时，五通总微动持续压下达到设定时长后请求暂停；默认 5 秒，可设 1～3600 秒
-                </div>
-                <table class="tbl channel-io-table">
-                    <thead>
-                    <tr>
-                        <th>通道</th>
-                        <th>进料</th>
-                        <th aria-label="交换进退料引脚"></th>
-                        <th>退料</th>
-                        <th>微动</th>
-                        <th>霍尔 ADC</th>
-                    </tr>
-                    </thead>
-                    <tbody id="iobody"></tbody>
-                </table>
-                <div class="hint">49E 的 OUT 接主控 ADC 引脚；选“无”关闭该通道采样。霍尔选项只列出本平台可用 ADC，不能使用
-                    PCF8575 扩展脚；同时可接的霍尔数量受空闲 ADC 引脚限制。
-                </div>
-                <div class="row" style="margin-top:10px">
-                    <button id="save-io" class="primary" onclick="saveIoConfig()">保存 AMS 数量、电机模式、引脚与五通参数</button>
-                    <span id="io-state" class="hint">引脚配置未加载</span>
-                </div>
+                <div class="hint">共享电机通过两个 IO 控制进料和退料，每通道一个 IO 控制离合闭合；一次只驱动一个通道，其余动作排队，停车后释放离合。默认 HIGH 闭合，吸合和释放各等待 100 毫秒；时序请按实际模块调整，范围 0～2000 毫秒</div>
             </div>
-            <div class="io-config">
-                <h3>各 AMS 序列号与版本</h3>
-                <div class="hint">AMS 1～4 对应协议编号 0～3。完整序列号为 0EA + 编号 + 12 位后缀；留空时使用芯片 ID
-                    后缀，并把末位改为该编号。自定义后缀完整保留。
-                </div>
-                <div class="hint">版本格式为 A.B.C.D，每段 0..255，修改后打印机需重新查询才能更新显示；未启用 AMS
-                    的设置仍会保存。
-                </div>
-                <div id="ams-identities" class="ams-identities"></div>
+            <table class="tbl channel-io-table">
+                <thead>
+                <tr>
+                    <th>通道</th>
+                    <th>进料</th>
+                    <th aria-label="交换进退料引脚"></th>
+                    <th>退料</th>
+                    <th>微动</th>
+                    <th>霍尔 ADC</th>
+                </tr>
+                </thead>
+                <tbody id="iobody"></tbody>
+            </table>
+            <div class="hint">49E 的 OUT 接主控 ADC 引脚；选“无”关闭该通道采样。霍尔选项只列出本平台可用 ADC，不能使用
+                PCF8575 扩展脚；同时可接的霍尔数量受空闲 ADC 引脚限制。
             </div>
+            <div class="row" style="margin-top:10px">
+                <button id="save-io" class="primary" onclick="saveIoConfig()">保存每个通道配置</button>
+                <span id="io-state" class="hint">引脚配置未加载</span>
+            </div>
+        </div>
+        <div class="card">
+            <h2>AMS 序列号与版本</h2>
+            <div class="hint">AMS 1～4 对应协议编号 0～3。完整序列号为 0EA + 编号 + 12 位后缀；留空时使用芯片 ID
+                后缀，并把末位改为该编号。自定义后缀完整保留。
+            </div>
+            <div class="hint">版本格式为 A.B.C.D，每段 0..255，修改后打印机需重新查询才能更新显示；未启用 AMS
+                的设置仍会保存。
+            </div>
+            <div id="ams-identities" class="ams-identities"></div>
         </div>
         <div class="card">
             <h2>设备操作</h2>
@@ -582,7 +610,7 @@
     </div>
 
     <!-- ================= Home Assistant ================= -->
-    <div id="t-experiments" class="hide">
+    <div id="t-ha" class="hide">
         <div class="card" id="ha-card">
             <h2>Home Assistant</h2>
             <div>打印机状态读取：<a href="https://github.com/greghesp/ha-bambulab">Bambu Lab 集成</a> · 通道按钮与退料时间：<a href="https://github.com/tuanzisimple/bmcu-esp#home-assistant-通道控制">BMCU-ESP 集成安装说明</a></div>
@@ -782,6 +810,45 @@
    * 封装 document.getElementById，供页面脚本快速访问控件
    */
   const $ = id => document.getElementById(id)
+  /**
+   * 为页面卡片添加可访问的折叠控制
+   * 通信方式、I2C 总线及 AMS 身份卡片默认折叠，其余卡片默认展开
+   */
+  const initCollapsibleCards = () => {
+    const collapsedTitles = new Set(['和打印机通信方式', 'I2C 总线配置（PCF8575 / 温湿度模块）', 'AMS 序列号与版本'])
+    for (const card of document.querySelectorAll('main .card')) {
+      const title = card.querySelector(':scope > h2, :scope > .channel-card-heading > h2')
+      if (!title) continue
+      let heading = title.parentElement
+      if (heading === card) {
+        heading = document.createElement('div')
+        heading.className = 'card-heading'
+        card.insertBefore(heading, title)
+        heading.appendChild(title)
+      }
+      const body = document.createElement('div')
+      body.className = 'card-body'
+      while (heading.nextElementSibling) body.appendChild(heading.nextElementSibling)
+      card.appendChild(body)
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'card-collapse'
+      button.setAttribute('aria-expanded', 'true')
+      button.setAttribute('aria-label', '收起' + title.textContent.trim())
+      button.addEventListener('click', () => {
+        const expanded = button.getAttribute('aria-expanded') === 'true'
+        button.setAttribute('aria-expanded', String(!expanded))
+        button.setAttribute('aria-label', (expanded ? '展开' : '收起') + title.textContent.trim())
+        card.classList.toggle('collapsed', expanded)
+      })
+      heading.appendChild(button)
+      if (collapsedTitles.has(title.textContent.trim())) {
+        card.classList.add('collapsed')
+        button.setAttribute('aria-expanded', 'false')
+        button.setAttribute('aria-label', '展开' + title.textContent.trim())
+      }
+    }
+  }
   // 提示条：默认 4 秒自动消失，点一下可以提前关掉
   /**
    * 显示页面提示条
@@ -825,7 +892,7 @@
   }
 
   // ---------- 标签页 ----------
-  // 当前显示的标签页名称：status/wifi/settings/update/logs/experiments
+  // 当前显示的标签页名称：status/wifi/settings/update/logs/ha
   let TAB = 'status';
   /**
    * 切换页面标签页
@@ -834,16 +901,15 @@
    * 捕获异常时在控制台输出上下文与完整异常
    */
   const showTab = (name) => {
-    if (['status', 'wifi', 'settings', 'update', 'logs', 'experiments'].indexOf(name) < 0) name = 'status'
+    let tab = ['status', 'wifi', 'settings', 'update', 'logs', 'ha'];
+    if (tab.indexOf(name) < 0) name = 'status'
     TAB = name
     try {
       localStorage.setItem('bmcu-tab', name);
     } catch (e) {
       console.error('保存标签页失败', e)
     }
-    ['status', 'wifi', 'settings', 'update', 'logs', 'experiments'].forEach((n) => {
-      $('t-' + n).classList.toggle('hide', n !== name);
-    })
+    tab.forEach((n) => $('t-' + n).classList.toggle('hide', n !== name))
     const bs = document.querySelectorAll('nav button');
     for (let i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].getAttribute('data-tab') === name)
     if ((name === 'status' || name === 'settings') && !IO_DIRTY) loadPara()
@@ -1488,8 +1554,8 @@
   // 只记录正在发送的请求；运行状态和并发限制以固件为准
   // 按通道记录正在发送的手动电机命令方向，避免重复点击；0 表示停止请求
   const motorPending = {}, CH_STATUS_NAMES = ['离线', '在线', '自动'];
-  // 检测复用手动点动上限；测时状态只保存在本页，实际启停仍由原电机接口处理。
-  const PULLBACK_TEST_MS = 29999, pullbackTests = {}
+  // 测时状态只保存在本页，退料检测的运行上限由固件返回。
+  const pullbackTests = {}
   /**
    * 在状态页按已计时秒数 / 暂停超时秒数显示五通微动保护进度
    * 未配置时隐藏，状态过期时不显示旧进度；压下但未进入暂停计时时另外显示实际压下时长
@@ -2125,10 +2191,10 @@
   /**
    * 计算本次检测已运行的时间
    * @param {Object} test 该通道的浏览器测时状态
-   * @return {number} 已运行毫秒数，不包含排队时间且最多为点动上限
+   * @return {number} 已运行毫秒数，不包含排队时间且最多为固件返回的检测时长
    * 根据最近的设备剩余时间补齐显示，点击停止后固定为点击时的读数
    */
-  const pullbackElapsed = (test) => test.stopElapsed ?? Math.min(PULLBACK_TEST_MS,
+  const pullbackElapsed = (test) => test.stopElapsed ?? Math.min(test.durationMs,
           test.elapsed + (test.started ? Math.max(0, performance.now() - test.sampleAt) : 0))
   /**
    * 结束退料检测并保存有效时长
@@ -2166,7 +2232,7 @@
   /**
    * 根据新设备状态推进退料检测
    * @param {number} requestedAt 本次状态请求发起的浏览器时间
-   * 排队不计时；忽略启停请求完成前发出的状态，以请求时间估算自动截止，避免响应延迟造成漏存
+   * 按固件返回的运行上限和剩余时间计时；排队不计时，忽略启停请求完成前发出的状态，以请求时间估算自动截止
    * 确认停车后才回填，接管或明确提前结束不保存
    */
   const syncPullbackTests = (requestedAt) => {
@@ -2178,9 +2244,10 @@
         finishPullbackTest(motor, null, '通道配置已改变，检测已取消');
         continue
       }
-      if (m.dir === -1 && m.source === 2 && !m.queue_position && m.remaining_ms >= 0 && m.remaining_ms <= PULLBACK_TEST_MS) {
+      if (test.durationMs && m.dir === -1 && m.source === 2 && !m.queue_position &&
+          m.remaining_ms >= 0 && m.remaining_ms <= test.durationMs) {
         test.started = true;
-        test.elapsed = PULLBACK_TEST_MS - m.remaining_ms;
+        test.elapsed = test.durationMs - m.remaining_ms;
         test.sampleAt = statusAt
         test.deadline = requestedAt + m.remaining_ms
         if (!test.stopAccepted) test.phase = 'running'
@@ -2192,7 +2259,7 @@
         finishPullbackTest(motor, test.started ? test.stopElapsed : null, '已取消检测，未修改超时')
       } else if (test.started) {
         const completed = statusAt >= test.deadline
-        finishPullbackTest(motor, completed ? PULLBACK_TEST_MS : null, '退料提前结束，检测时间未保存')
+        finishPullbackTest(motor, completed ? test.durationMs : null, '退料提前结束，检测时间未保存')
       } else if (test.queued || test.invalid || statusAt - test.requestedAt >= 3000) {
         finishPullbackTest(motor, null, '未检测到退料运行，未修改超时')
       }
@@ -2202,7 +2269,7 @@
    * 切换指定通道的退料时间检测
    * @param {number} motor 通道编号
    * @return {Promise<void>} 启停请求处理完成的 Promise
-   * 使用原手动接口退料最多 29999 毫秒，停止时冻结读数并等待设备确认，失败仍保留停止入口
+   * 通过检测接口启动并读取设备限时，按普通停止接口冻结读数并等待设备确认，失败仍保留停止入口
    */
   const togglePullbackTest = async (motor) => {
     let test = pullbackTests[motor]
@@ -2212,7 +2279,7 @@
       test.stopElapsed = test.started ? pullbackElapsed(test) : null
       test.phase = 'stopping';
       test.afterRequestAt = Infinity
-      test.stopAccepted = await sendMotor(motor, 0)
+      test.stopAccepted = Boolean(await sendMotor(motor, 0))
       if (!test.stopAccepted) {
         test.stopElapsed = null;
         test.phase = test.started ? 'running' : 'waiting'
@@ -2222,10 +2289,11 @@
       if (!statusAt || performance.now() - statusAt >= 3000 || m.dir || m.queue_position || !input || input.disabled) return
       test = pullbackTests[motor] = {
         phase: 'starting', pending: true, requestedAt: performance.now(), afterRequestAt: Infinity,
-        elapsed: 0, sampleAt: 0, started: false, stopElapsed: null, stopAccepted: false, invalid: false
+        durationMs: 0, elapsed: 0, sampleAt: 0, started: false, stopElapsed: null, stopAccepted: false, invalid: false
       }
-      const accepted = await sendMotor(motor, -1, PULLBACK_TEST_MS)
-      test.invalid = test.invalid || !accepted
+      const result = await sendMotor(motor, -1, true)
+      test.durationMs = result?.duration_ms ?? 0
+      test.invalid = test.invalid || !result
       test.phase = 'waiting'
     }
     test.afterRequestAt = performance.now()
@@ -2287,30 +2355,31 @@
             '设备状态未更新，请检查连接；仍可尝试停止运行中的电机'
   }
   /**
-   * 发送手动电机控制请求
+   * 发送手动电机控制或退料检测请求
    * @param {number} motor 通道编号
    * @param {number} dir 方向：1 进料、-1 退料、0 停止
-   * @param {number|string} [duration] 点动毫秒数，默认使用手动时长下拉框
-   * @return {Promise<boolean>} 请求是否被设备接受
-   * 防止同一通道重复提交，调用原 /api/motor，3 秒未响应时允许重试并刷新状态
+   * @param {boolean} [detectPullback] 是否通过独立接口启动退料检测
+   * @return {Promise<Object|null>} 成功时为设备回复，拒绝或失败时为 null
+   * 不提交时长，普通点动沿用设备设置；防止同一通道重复提交，3 秒未响应时允许重试并刷新状态
    * 捕获异常时在控制台输出上下文与完整异常
    */
-  const sendMotor = async (motor, dir, duration = $('manual-ms').value) => {
-    if (motorPending[motor] != null && (dir || motorPending[motor] === 0)) return false
+  const sendMotor = async (motor, dir, detectPullback = false) => {
+    if (motorPending[motor] != null && (dir || motorPending[motor] === 0)) return null
     motorPending[motor] = dir
     renderMotorControls()
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 3000)
     try {
-      const {response: r, data: d} = await apiJson('/api/motor', {
+      const {response: r, data: d} = await apiJson(detectPullback ? '/api/motor/pullback-test' : '/api/motor', {
         method: 'POST', signal: ac.signal, headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'motor=' + motor + '&dir=' + dir + '&duration=' + encodeURIComponent(duration)
+        body: 'motor=' + motor + (detectPullback ? '' : '&dir=' + dir)
       })
       if (!r.ok || !d.ok) throw Error(d.msg || '操作失败')
-      return true
+      if (detectPullback && (!Number.isSafeInteger(d.duration_ms) || d.duration_ms <= 0)) throw Error('设备未返回有效的检测时长')
+      return d
     } catch (e) {
       console.error('电机请求失败', e);
       toast(e.name === 'AbortError' ? '电机请求超时，请确认状态或重试停止' : e.message || '电机请求失败');
-      return false;
+      return null;
     } finally {
       clearTimeout(timer);
       if (motorPending[motor] === dir) delete motorPending[motor];
@@ -3063,8 +3132,11 @@
   let IO_CHANNELS = 0
   // 通道引脚配置的页面草稿，保存前不写回设备
   let IO_DRAFT = null
+  let IO_SAVED = null
   // 草稿是否有未保存修改；有修改时切换标签页不重新加载
   let IO_DIRTY = false;
+  let CHANNEL_IO_DIRTY = false
+  let TOTAL_SWITCH_DIRTY = false
   // 当前通道表使用的草稿模式，勾选变化时先采集旧表再重绘
   let IO_RENDERED_CLUTCH = false
   // 保存期间锁定接线草稿，避免响应重绘覆盖新修改
@@ -3103,6 +3175,8 @@
     sel.dataset.saved = sel.value
     sel.onchange = () => {
       IO_DIRTY = true;
+      if (id === 'io-switch') TOTAL_SWITCH_DIRTY = true
+      else CHANNEL_IO_DIRTY = true
       updateIoWarnings()
     }
     return sel
@@ -3124,9 +3198,9 @@
    * @return {Object<number,string[]>} 引脚编号到用途名称的映射
    * 按当前模式扫描共享电机、离合或独立电机，以及微动、霍尔和总微动，为重复引脚提示提供依据
    */
-  const ioUsageMap = () => {
+  const ioUsageMap = (includeTotalSwitch = true) => {
     const uses = {};
-    const fields = [['io-switch', '五通总微动']]
+    const fields = includeTotalSwitch ? [['io-switch', '五通总微动']] : []
     if (IO_RENDERED_CLUTCH) fields.push(['io-shared-mf', '共享电机进料'], ['io-shared-mb', '共享电机退料'])
     for (let i = 0; i < IO_CHANNELS; i++) {
       fields.push(...ioChannelFields(i))
@@ -3177,11 +3251,13 @@
   }
   /**
    * 校验并显示通道引脚和五通参数问题
-   * 按当前模式检查电机、离合、微动、霍尔与总微动的空值和重复引脚，校验五通进料、暂停超时及离合时序，提示无法驱动的通道
+   * @param {boolean} includeTotalSwitch 是否将五通总微动引脚纳入引脚冲突检查
+   * @param {boolean} includeTotalParameters 是否校验五通总微动的参数
+   * 检查生效模式的接线和时序；只在五通间歇模式下显示和校验间隔，提示无法驱动的通道
    */
-  const updateIoWarnings = () => {
+  const updateIoWarnings = (includeTotalSwitch = true, includeTotalParameters = true) => {
     let duplicate = false, missing = false
-    const unset = [], fields = [['io-switch', '五通总微动']], uses = ioUsageMap()
+    const unset = [], fields = includeTotalSwitch ? [['io-switch', '五通总微动']] : [], uses = ioUsageMap(includeTotalSwitch)
     if (IO_RENDERED_CLUTCH) fields.push(['io-shared-mf', '共享电机进料'], ['io-shared-mb', '共享电机退料'])
     const sharedUnset = IO_RENDERED_CLUTCH && ['io-shared-mf', 'io-shared-mb'].some(id => $(id)?.value === '255')
     for (let i = 0; i < IO_CHANNELS; i++) {
@@ -3199,27 +3275,32 @@
     }
     refreshIoOptionLabels()
     const level = $('total-switch-level'), feed = $('total-switch-feed-ms')
-    const invalidSwitch = !['0', '1'].includes(level.value) || !Number.isInteger(Number(feed.value)) ||
-            feed.value === '' || Number(feed.value) < 1 || Number(feed.value) > 29999
+    const invalidSwitch = includeTotalParameters && (!['0', '1'].includes(level.value) || !Number.isInteger(Number(feed.value)) ||
+            feed.value === '' || Number(feed.value) < 1 || Number(feed.value) > 29999)
     feed.classList.toggle('bad', invalidSwitch)
+    const repeat = $('total-switch-repeat').value === '1', interval = $('total-switch-interval-ms')
+    $('total-switch-interval-control').classList.toggle('hide', !repeat)
+    const invalidInterval = includeTotalParameters && repeat && (!/^\d+$/.test(interval.value) || Number(interval.value) < 1 || Number(interval.value) > 29999)
+    interval.classList.toggle('bad', invalidInterval)
     const pauseTimeout = $('total-switch-pause-timeout-s')
-    const invalidPauseTimeout = !/^\d+$/.test(pauseTimeout.value) || Number(pauseTimeout.value) < 1 || Number(pauseTimeout.value) > 3600
+    const invalidPauseTimeout = includeTotalParameters && (!/^\d+$/.test(pauseTimeout.value) || Number(pauseTimeout.value) < 1 || Number(pauseTimeout.value) > 3600)
     pauseTimeout.classList.toggle('bad', invalidPauseTimeout)
-    const invalidClutch = !['0', '1'].includes($('io-clutch-level').value) ||
+    const invalidClutch = includeTotalParameters && !['0', '1'].includes($('io-clutch-level').value) ||
             ['io-clutch-engage-ms', 'io-clutch-release-ms'].some(id => {
               const el = $(id), invalid = el.value === '' || !Number.isInteger(Number(el.value)) || Number(el.value) < 0 || Number(el.value) > 2000
               el.classList.toggle('bad', invalid)
-              return invalid
+              return includeTotalParameters && invalid
             })
     renderTotalSwitchStatus()
     $('io-state').textContent = invalidSwitch ? '请选择压下电平，进料时长须为 1～29999 毫秒的整数' :
+            invalidInterval ? '间隔时间须为 1～29999 毫秒的整数' :
             invalidPauseTimeout ? '持续压下暂停超时须为 1～3600 秒的整数' :
             invalidClutch ? '请选择离合闭合电平，吸合和释放延时须为 0～2000 毫秒的整数' :
             missing ? '请为所有启用通道选择引脚或“无”' :
             duplicate ? '存在重复引脚，请修改后再保存' :
                     unset.length ? '通道 ' + unset.join('、') + (IO_RENDERED_CLUTCH ? ' 缺少共享电机或离合接线，无法进退料' : ' 的电机引脚是「无」，这些通道无法进退料') :
                             '配置可提交；保存前请确认设备处于空闲状态'
-    $('io-state').classList.toggle('error', duplicate || missing || invalidSwitch || invalidPauseTimeout || invalidClutch)
+    $('io-state').classList.toggle('error', duplicate || missing || invalidSwitch || invalidInterval || invalidPauseTimeout || invalidClutch)
   }
   /**
    * 交换指定通道的进料和退料引脚草稿，并刷新冲突提示
@@ -3231,10 +3312,11 @@
     feed.value = retract.value
     retract.value = pin
     IO_DIRTY = true
+    CHANNEL_IO_DIRTY = true
     updateIoWarnings()
   }
   /**
-   * 渲染电机模式、离合时序、总微动参数（含暂停超时）和所有通道接线
+   * 渲染电机模式、离合时序、五通补料及暂停参数和所有通道接线
    * @param {Object} d 包含通道数量和引脚配置的 API 数据
    * 普通模式提供进退料交换按钮，离合模式合并为通道单 IO；重建控件后立即检查生效模式的引脚冲突
    */
@@ -3255,8 +3337,12 @@
     $('io-switch-control').replaceChildren(ioMakeSelect('io-switch', d.io?.switch_pin ?? 255, true))
     $('total-switch-level').value = String(d.total_switch_active_level ?? 0)
     $('total-switch-feed-ms').value = String(d.total_switch_feed_ms ?? 200)
+    $('total-switch-repeat').value = String(d.total_switch_repeat ?? 0)
+    $('total-switch-interval-ms').value = String(d.total_switch_interval_ms ?? 200)
     $('total-switch-pause-timeout-s').value = String(d.total_switch_pause_timeout_s ?? 5)
-    for (const id of ['total-switch-level', 'total-switch-feed-ms', 'total-switch-pause-timeout-s']) $(id).disabled = false
+    for (const id of ['total-switch-level', 'total-switch-feed-ms', 'total-switch-repeat', 'total-switch-interval-ms', 'total-switch-pause-timeout-s']) $(id).disabled = false
+    $('save-total-switch').disabled = false
+    $('total-switch-save-state').textContent = '设置已加载'
     const body = $('iobody');
     body.textContent = ''
     const table = body.closest('table'), headings = IO_RENDERED_CLUTCH ?
@@ -3300,8 +3386,8 @@
     updateIoWarnings()
   }
   /**
-   * 采集当前通道表及离合和总微动控件（含暂停超时）到页面草稿
-   * 保留未显示模式和未启用通道的接线，供切换模式、调整数量和保存复用
+   * 采集当前通道表、离合和五通补料及暂停参数到页面草稿
+   * 保留隐藏的五通间隔和未启用接线，供预览切换模式、调整数量和保存复用
    */
   const captureIoDraft = () => {
     if (!IO_DRAFT) return
@@ -3320,6 +3406,8 @@
     io.clutch_release_ms = $('io-clutch-release-ms').value
     IO_DRAFT.total_switch_active_level = $('total-switch-level').value
     IO_DRAFT.total_switch_feed_ms = $('total-switch-feed-ms').value
+    IO_DRAFT.total_switch_repeat = $('total-switch-repeat').value
+    IO_DRAFT.total_switch_interval_ms = $('total-switch-interval-ms').value
     IO_DRAFT.total_switch_pause_timeout_s = $('total-switch-pause-timeout-s').value
     for (let i = 0; i < IO_CHANNELS; i++) {
       if (IO_RENDERED_CLUTCH) {
@@ -3342,6 +3430,7 @@
     captureIoDraft()
     IO_DRAFT.io.clutch_enabled = enabled ? 1 : 0
     IO_DIRTY = true
+    CHANNEL_IO_DIRTY = true
     renderIoConfig(IO_DRAFT)
   }
   /**
@@ -3351,31 +3440,78 @@
   const previewAms = () => {
     if (!IO_DRAFT || IO_SAVING) return
     IO_DIRTY = true
+    CHANNEL_IO_DIRTY = true
     captureIoDraft()
     IO_DRAFT.channels = Number($('p-ams').value) * 4
     renderIoConfig(IO_DRAFT)
     $('ams-hint').textContent = '待保存：' + $('p-ams').value + ' 个 AMS，共 ' + IO_CHANNELS + ' 通道；请在下方配置引脚后保存数量与引脚，减少数量会停止并移除停用通道的排队动作'
   }
   /**
-   * 保存 AMS 数量、电机模式、离合和总微动参数（含暂停超时）及两种接线
+   * 仅保存五通总微动引脚和运行参数
    * @return {Promise<void>} 保存流程完成的 Promise
-   * 校验生效模式引脚和时序后提交 /api/settings；保留另一模式草稿，成功后重新读取已保存配置
+   * 使用 /api/settings 的局部字段提交，不提交或覆盖未保存的通道草稿
+   */
+  const saveTotalSwitchConfig = async () => {
+    const button = $('save-total-switch')
+    if (!IO_DRAFT || IO_SAVING || button.disabled) return
+    updateIoWarnings()
+    const interval = $('total-switch-interval-ms').value
+    const valid = ['0', '1'].includes($('total-switch-level').value) &&
+            /^\d+$/.test($('total-switch-feed-ms').value) && Number($('total-switch-feed-ms').value) >= 1 && Number($('total-switch-feed-ms').value) <= 29999 &&
+            ['0', '1'].includes($('total-switch-repeat').value) &&
+            ($('total-switch-repeat').value !== '1' || (/^\d+$/.test(interval) && Number(interval) >= 1 && Number(interval) <= 29999)) &&
+            /^\d+$/.test($('total-switch-pause-timeout-s').value) && Number($('total-switch-pause-timeout-s').value) >= 1 && Number($('total-switch-pause-timeout-s').value) <= 3600
+    if (!valid) {
+      $('total-switch-save-state').textContent = '请检查压下电平、补料时长、间隔时间和暂停超时'
+      $('total-switch-save-state').classList.add('error')
+      return
+    }
+    const controls = document.querySelectorAll('#total-switch-config :is(input, select, button)')
+    controls.forEach(el => { el.disabled = true })
+    IO_SAVING = true
+    try {
+      const body = new URLSearchParams({io_switch: $('io-switch').value,
+        total_switch_active_level: $('total-switch-level').value,
+        total_switch_feed_ms: $('total-switch-feed-ms').value,
+        total_switch_repeat: $('total-switch-repeat').value,
+        total_switch_pause_timeout_s: $('total-switch-pause-timeout-s').value})
+      if ($('total-switch-repeat').value === '1') body.set('total_switch_interval_ms', interval)
+      if (await postSettings(body.toString(), false)) {
+        IO_DRAFT.io.switch_pin = $('io-switch').value
+        IO_SAVED.io.switch_pin = $('io-switch').value
+        IO_DRAFT.total_switch_active_level = $('total-switch-level').value
+        IO_DRAFT.total_switch_feed_ms = $('total-switch-feed-ms').value
+        IO_DRAFT.total_switch_repeat = $('total-switch-repeat').value
+        if ($('total-switch-repeat').value === '1') IO_DRAFT.total_switch_interval_ms = interval
+        IO_DRAFT.total_switch_pause_timeout_s = $('total-switch-pause-timeout-s').value
+        TOTAL_SWITCH_DIRTY = false
+        IO_DIRTY = CHANNEL_IO_DIRTY
+        $('total-switch-save-state').textContent = '五通总微动配置已保存'
+        $('total-switch-save-state').classList.remove('error')
+      }
+    } finally {
+      IO_SAVING = false
+      controls.forEach(el => { el.disabled = false })
+    }
+  }
+  /**
+   * 保存 AMS 数量、电机模式、离合时序及通道接线
+   * @return {Promise<void>} 保存流程完成的 Promise
+   * 只提交每个通道配置卡片字段并锁定其控件；保留待保存的五通总微动草稿
    */
   const saveIoConfig = async () => {
     if (!IO_DRAFT || IO_SAVING || $('save-io').disabled) return
-    updateIoWarnings()
+    updateIoWarnings(false, false)
     if ($('io-state').classList.contains('error')) {
       toast($('io-state').textContent)
       return
     }
     captureIoDraft()
     const io = IO_DRAFT.io, body = new URLSearchParams({ams: $('p-ams').value,
-      io_switch: io.switch_pin, io_clutch_enabled: io.clutch_enabled,
+      io_switch: IO_SAVED.io.switch_pin,
+      io_clutch_enabled: io.clutch_enabled,
       io_clutch_active_level: io.clutch_active_level, io_clutch_engage_ms: io.clutch_engage_ms,
-      io_clutch_release_ms: io.clutch_release_ms,
-      total_switch_active_level: IO_DRAFT.total_switch_active_level,
-      total_switch_feed_ms: IO_DRAFT.total_switch_feed_ms,
-      total_switch_pause_timeout_s: IO_DRAFT.total_switch_pause_timeout_s})
+      io_clutch_release_ms: io.clutch_release_ms})
     /**
      * 将未配置的草稿引脚转换为表单存储值
      * @param {number|string|undefined} value 草稿引脚编号
@@ -3392,10 +3528,31 @@
       body.set('io_h' + i, normalizedPin(io.hall[i]))
     }
     IO_SAVING = true
-    const controls = [...document.querySelectorAll('#io-config-box input, #io-config-box select, #io-config-box button'), $('p-ams')]
+    const controls = [...document.querySelectorAll('#io-config-box :is(input, select, button)'), $('p-ams')]
     controls.forEach(el => { el.disabled = true })
     try {
-      if (await postSettings(body.toString(), false)) await loadPara()
+      if (await postSettings(body.toString(), false)) {
+        const pendingTotalSwitch = TOTAL_SWITCH_DIRTY ? {
+          pin: $('io-switch').value, level: $('total-switch-level').value, feed: $('total-switch-feed-ms').value,
+          repeat: $('total-switch-repeat').value, interval: $('total-switch-interval-ms').value,
+          pause: $('total-switch-pause-timeout-s').value
+        } : null
+        const totalControls = [...document.querySelectorAll('#total-switch-config :is(input, select, button)')]
+        totalControls.forEach(el => { el.disabled = true })
+        await loadPara()
+        if (pendingTotalSwitch) {
+          $('io-switch').value = pendingTotalSwitch.pin
+          $('total-switch-level').value = pendingTotalSwitch.level
+          $('total-switch-feed-ms').value = pendingTotalSwitch.feed
+          $('total-switch-repeat').value = pendingTotalSwitch.repeat
+          $('total-switch-interval-ms').value = pendingTotalSwitch.interval
+          $('total-switch-pause-timeout-s').value = pendingTotalSwitch.pause
+          TOTAL_SWITCH_DIRTY = true
+          IO_DIRTY = true
+          updateIoWarnings()
+        }
+        totalControls.forEach(el => { el.disabled = false })
+      }
     } finally {
       IO_SAVING = false
       controls.forEach(el => { el.disabled = false })
@@ -3664,7 +3821,10 @@
       $('p-ams').value = d.ams
       $('ams-hint').textContent = d.ams + ' 个 AMS，共 ' + d.channels + ' 通道；新增通道请先在下方配置引脚，再保存'
       IO_DRAFT = JSON.parse(JSON.stringify(d));
+      IO_SAVED = JSON.parse(JSON.stringify(d));
       IO_DIRTY = false
+      CHANNEL_IO_DIRTY = false
+      TOTAL_SWITCH_DIRTY = false
       renderAmsIdentities(d)
       $('u-otaurl').value = d.otaurl || ''
       syncOtaChannel()
@@ -5132,6 +5292,7 @@
     console.error('恢复标签页失败', e)
   }
   $('data-mode').value = dataMode
+  initCollapsibleCards()
   initMainLogFilters()
   initBusLogFilters()
   initLogViews()

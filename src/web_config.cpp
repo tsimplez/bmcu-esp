@@ -17,6 +17,7 @@
 #include <esp_http_server.h>
 #pragma pop_macro("HTTP_ANY")
 #include <esp_random.h>
+#include <esp_timer.h>
 #include <esp_heap_caps.h>
 #include <cJSON.h>
 #include "json_utils.h"
@@ -2021,7 +2022,7 @@ static void websocket_init() {
 
 /**
  * 处理设置读取请求
- * 输出时长、五通压下电平及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线及可选引脚；返回已保存的访问码供设置页直接显示
+ * 输出时长、五通压下电平、补料方式、间隔及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线及可选引脚；返回已保存的访问码供设置页直接显示
  */
 static void handle_settings_get() {
     String j = R"({"rs485":)" + String(RS485_MODE) + ",\"buslog\":" + String(BUS_LOG_ENABLE) +
@@ -2030,6 +2031,8 @@ static void handle_settings_get() {
                ",\"feed_stop_delay_ms\":" + String(FEED_STOP_DELAY_MS) +
                ",\"total_switch_active_level\":" + String(TOTAL_SWITCH_ACTIVE_LEVEL) +
                ",\"total_switch_feed_ms\":" + String(TOTAL_SWITCH_FEED_MS) +
+               ",\"total_switch_repeat\":" + String(static_cast<int>(TOTAL_SWITCH_REPEAT)) +
+               ",\"total_switch_interval_ms\":" + String(TOTAL_SWITCH_INTERVAL_MS) +
                ",\"total_switch_pause_timeout_s\":" + String(TOTAL_SWITCH_PAUSE_TIMEOUT_S) +
                ",\"motor_limit\":" + String(MOTOR_LIMIT) +
                ",\"effective_motor_limit\":" + String(BMCU_motor_limit()) +
@@ -2329,8 +2332,8 @@ static void handle_lan_cancel() {
 
 /**
  * 处理常规设置保存
- * 身份字段必须指定 AMS 编号；校验时长、五通压下电平及暂停超时、数量、并发、身份及生效模式接线，保存失败时回滚完整快照
- * 拒绝未知或重复字段；接线字段出现时须完整提交生效模式的驱动、微动和霍尔字段，保留另一模式接线，配置由主循环应用
+ * 身份字段必须指定 AMS 编号；校验时长、五通补料与暂停参数、数量、并发、身份及生效模式接线，保存失败时回滚完整快照
+ * 拒绝未知或重复字段；通道接线须完整提交生效模式的驱动、微动和霍尔字段，五通总微动允许单独提交输入引脚，配置由主循环应用
  */
 static void handle_settings_save() {
     if (server.hasArg("rs485")) {
@@ -2357,7 +2360,7 @@ static void handle_settings_save() {
         bool known = key == "ams" || key == "ams_index" || key == "serial" || key == "ams_version" ||
                      key == "manual_ms" || key == "auto_ms" || key == "feed_stop_delay_ms" ||
                      key == "total_switch_active_level" || key == "total_switch_feed_ms" ||
-                     key == "total_switch_pause_timeout_s" ||
+                     key == "total_switch_repeat" || key == "total_switch_interval_ms" || key == "total_switch_pause_timeout_s" ||
                      key == "motor_limit" || key == "buslog" || key == "otaurl" || key == "otanotify" ||
                      key.startsWith("io_") || key.startsWith("io-");
         for (int ch = 0; ch < candidate_channels; ++ch)
@@ -2375,6 +2378,8 @@ static void handle_settings_save() {
                  valid_number("feed_stop_delay_ms", 0, MAX_PULSE_MS - 1) &&
                  valid_number("total_switch_active_level", LOW, HIGH) &&
                  valid_number("total_switch_feed_ms", 1, MAX_PULSE_MS - 1) &&
+                 valid_number("total_switch_repeat", 0, 1) &&
+                 valid_number("total_switch_interval_ms", 1, MAX_PULSE_MS - 1) &&
                  valid_number("total_switch_pause_timeout_s", MIN_TOTAL_SWITCH_PAUSE_TIMEOUT_S, MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S) &&
                  valid_number("io_clutch_enabled", 0, 1) &&
                  valid_number("io_clutch_active_level", LOW, HIGH) &&
@@ -2394,6 +2399,7 @@ static void handle_settings_save() {
         valid = valid && valid_number("to" + String(i), 3, 30) && valid_number("cm" + String(i), 0, 2);
 
     bool io_requested = false;
+    bool io_config_requested = false;
     bool io_fields_valid = true;
     IoConfig candidate_io = IO_CONFIG;
     if (valid) {
@@ -2408,6 +2414,7 @@ static void handle_settings_save() {
         const String key = server.argName(arg);
         if (!key.startsWith("io_") && !key.startsWith("io-")) continue;
         io_requested = true;
+        if (key != "io_switch") io_config_requested = true;
         bool known = key == "io_switch" || key == "io_clutch_enabled" || key == "io_clutch_active_level" ||
                      key == "io_clutch_engage_ms" || key == "io_clutch_release_ms" ||
                      key == "io_shared_mf" || key == "io_shared_mb";
@@ -2417,7 +2424,7 @@ static void handle_settings_save() {
         }
         if (!known) io_fields_valid = false;
     }
-    if (io_requested) {
+    if (io_config_requested) {
         for (const char *key : {"io_switch", "io_clutch_enabled", "io_clutch_active_level",
                                 "io_clutch_engage_ms", "io_clutch_release_ms"})
             if (!server.hasArg(key)) io_fields_valid = false;
@@ -2454,7 +2461,7 @@ static void handle_settings_save() {
         if (server.hasArg(k_hall) && parse_io_pin(k_hall, pin, true) &&
             io_config_hall_pin_available(pin, true)) candidate_io.hall[i] = pin;
         else if (server.hasArg(k_hall)) valid = false;
-        if (io_requested && (!server.hasArg(k_switch) || !server.hasArg(k_hall) ||
+        if (io_config_requested && (!server.hasArg(k_switch) || !server.hasArg(k_hall) ||
             (candidate_io.clutch_enabled ? !server.hasArg(k_clutch) :
              !server.hasArg(k_forward) || !server.hasArg(k_reverse)))) io_fields_valid = false;
     }
@@ -2502,6 +2509,8 @@ static void handle_settings_save() {
     if (server.hasArg("feed_stop_delay_ms")) FEED_STOP_DELAY_MS = server.arg("feed_stop_delay_ms").toInt();
     if (server.hasArg("total_switch_active_level")) TOTAL_SWITCH_ACTIVE_LEVEL = server.arg("total_switch_active_level").toInt();
     if (server.hasArg("total_switch_feed_ms")) TOTAL_SWITCH_FEED_MS = server.arg("total_switch_feed_ms").toInt();
+    if (server.hasArg("total_switch_repeat")) TOTAL_SWITCH_REPEAT = server.arg("total_switch_repeat").toInt() == 1;
+    if (server.hasArg("total_switch_interval_ms")) TOTAL_SWITCH_INTERVAL_MS = server.arg("total_switch_interval_ms").toInt();
     if (server.hasArg("total_switch_pause_timeout_s")) TOTAL_SWITCH_PAUSE_TIMEOUT_S = server.arg("total_switch_pause_timeout_s").toInt();
     if (io_requested) IO_CONFIG = candidate_io;
     for (int i = 0; i < candidate_channels; i++) {
@@ -2547,29 +2556,15 @@ static void handle_settings_save() {
 }
 
 /**
- * 处理手动电机控制请求
- * 方向为 0 时登记停止请求；否则校验通道和时长后提交点动，全部由主循环驱动电机
- * 停止保留打印机协议动作和回复，重复进料不重启电机；收到有效非进料动作及新的进料请求后才恢复，手动点动仍可用
+ * 校验电机就绪状态并提交限时点动请求
+ * @param motor 已校验的通道编号
+ * @param dir 方向：1 进料、-1 退料
+ * @param duration_ms 固件确定的运行时长，单位毫秒
+ * @return 已排队时返回 true；失败时回复错误并返回 false
  * 驱动未就绪时按当前模式区分共享电机、通道离合接线缺失和所属扩展芯片离线
+ * 实际启停由主循环执行
  */
-static void handle_manual_motor() {
-    if (!server.hasArg("motor") || !server.hasArg("dir") ||
-        !valid_number("motor", 0, BMCU_motor_count() - 1) || !valid_number("dir", -1, 1)) {
-        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"电机编号或方向无效\"}");
-        return;
-    }
-    int motor = server.arg("motor").toInt(), dir = server.arg("dir").toInt();
-    if (!dir) {
-        BMCU_request_stop_motor(motor);
-        LOG_MAIN("[web] 已请求停止通道 %d", motor + 1);
-        server.send(202, "application/json", "{\"ok\":true,\"msg\":\"停止请求已提交\"}");
-        return;
-    }
-    if (!valid_number("duration", 1, MAX_PULSE_MS - 1)) {
-        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"点动时间无效\"}");
-        return;
-    }
-    int duration = server.hasArg("duration") ? server.arg("duration").toInt() : MANUAL_PULSE_MS;
+static bool queue_web_motor_pulse(const int motor, const int dir, const int duration_ms) {
     if (!BMCU_channel_motor_ready(motor)) {
         const bool clutch = IO_CONFIG.clutch_enabled != 0;
         const int32_t *pins = clutch ? IO_CONFIG.shared_motor : IO_CONFIG.motor[motor];
@@ -2589,14 +2584,54 @@ static void handle_manual_motor() {
                         " 所属 PCF8575 已离线，无法确认离合释放，请检查扩展模块接线和供电";
         if (!error.length()) error = "该通道暂不可用，请重新读取设置和设备状态后重试";
         server.send(409, "application/json", Json::message(false, error.c_str()));
-        return;
+        return false;
     }
-    if (!BMCU_manual_pulse(motor, dir, duration)) {
+    if (!BMCU_manual_pulse(motor, dir, duration_ms)) {
         server.send(409, "application/json", "{\"ok\":false,\"msg\":\"通道正在运行、停止或已排队\"}");
+        return false;
+    }
+    LOG_MAIN("[web] 通道 %d 排队%s，%dms", motor + 1, dir > 0 ? "进料" : "退料", duration_ms);
+    return true;
+}
+
+/**
+ * 处理手动进料、退料或停止请求
+ * 进退料使用当前已保存的手动时长，不接受客户端指定时长，避免旧网页把普通退料误当作检测；旧网页的停止请求仍兼容
+ * 停止保留打印机协议动作和回复，重复进料不重启电机；收到有效非进料动作及新的进料请求后才恢复，手动点动仍可用
+ */
+static void handle_manual_motor() {
+    if (!server.hasArg("motor") || !server.hasArg("dir") ||
+        !valid_number("motor", 0, BMCU_motor_count() - 1) || !valid_number("dir", -1, 1)) {
+        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"电机编号或方向无效\"}");
         return;
     }
-    LOG_MAIN("[web] 通道 %d 排队%s，%dms", motor + 1, dir > 0 ? "进料" : "退料", duration);
-    server.send(202, "application/json", "{\"ok\":true,\"msg\":\"已排队\"}");
+    const int motor = server.arg("motor").toInt(), dir = server.arg("dir").toInt();
+    if (!dir) {
+        BMCU_request_stop_motor(motor);
+        LOG_MAIN("[web] 已请求停止通道 %d", motor + 1);
+        server.send(202, "application/json", "{\"ok\":true,\"msg\":\"停止请求已提交\"}");
+        return;
+    }
+    if (server.hasArg("duration")) {
+        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"请刷新页面，手动点动时长由设备设置决定\"}");
+        return;
+    }
+    if (queue_web_motor_pulse(motor, dir, MANUAL_PULSE_MS))
+        server.send(202, "application/json", "{\"ok\":true,\"msg\":\"已排队\"}");
+}
+
+/**
+ * 提交退料时间检测请求
+ * 只接受通道编号，退料限时由固件的点动上限决定，网页用回复的时长计算检测结果
+ */
+static void handle_pullback_test() {
+    if (server.args() != 1 || !server.hasArg("motor") || !valid_number("motor", 0, BMCU_motor_count() - 1)) {
+        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"请指定有效的退料检测通道\"}");
+        return;
+    }
+    constexpr int duration_ms = MAX_PULSE_MS - 1;
+    if (queue_web_motor_pulse(server.arg("motor").toInt(), -1, duration_ms))
+        server.send(202, "application/json", "{\"ok\":true,\"msg\":\"已排队\",\"duration_ms\":" + String(duration_ms) + "}");
 }
 
 /**
@@ -2610,11 +2645,26 @@ static bool require_ha_controls() {
 }
 
 /**
- * 向 HA 返回有效通道的退料时间与电机就绪状态，不暴露访问码或令牌
+ * 向 HA 返回设备诊断、在线环境读数及有效通道状态，不暴露访问码或令牌
  */
 static void handle_ha_channels() {
     if (!require_ha_controls()) return;
-    String body = R"({"id":")" + ha_device_id() + R"(","channels":[)";
+    const bool wifi_connected = WiFi.status() == WL_CONNECTED;
+    const String ip_address = wifi_connected ? WiFi.localIP().toString() : String();
+    const auto &env = env_sensor_status();
+    const uint32_t uptime_s = static_cast<uint32_t>(esp_timer_get_time() / 1000000LL);
+    String body = R"({"id":")" + ha_device_id() + R"(","device":{"ip":")" +
+                  Json::escape(ip_address.c_str()) + R"(","uptime_s":)" + String(uptime_s) +
+                  R"(,"version":")" + Json::escape(FW_VERSION) + R"(","build":")" +
+                  Json::escape(FW_BUILD) + R"(","target":")" + Json::escape(FW_TARGET) +
+                  R"(","rssi":)" + (wifi_connected ? String(WiFi.RSSI()) : String("null")) +
+                  R"(,"env":{"aht20":)" + String(env.aht20_online ? "true" : "false") +
+                  R"(,"aht_temp":)" + sensor_json_value(env.aht20_online && env.aht20_valid, env.temperature_c, 2) +
+                  R"(,"humidity":)" + sensor_json_value(env.aht20_online && env.aht20_valid, env.humidity_pct, 2) +
+                  R"(,"bmp280":)" + String(env.bmp280_online ? "true" : "false") +
+                  R"(,"bmp_temp":)" + sensor_json_value(env.bmp280_online && env.bmp280_valid, env.bmp_temperature_c, 2) +
+                  R"(,"pressure":)" + sensor_json_value(env.bmp280_online && env.bmp280_valid, env.pressure_hpa, 2) +
+                  R"(}},"channels":[)";
     for (int ch = 0; ch < active_channel_count(); ++ch) {
         if (ch) body += ',';
         body += "{\"timeout\":" + String(PULLBACK_TIMEOUT[ch]) + ",\"ready\":" +
@@ -2624,7 +2674,7 @@ static void handle_ha_channels() {
 }
 
 /**
- * 接收单通道进料或退料按钮，沿用网页点动时长、接线保护及主循环队列
+ * 接收单通道进料或退料按钮，沿用设备已保存的手动时长、接线保护及主循环队列
  */
 static void handle_ha_motor() {
     if (!require_ha_controls()) return;
@@ -3871,6 +3921,7 @@ static void setup_routes() {
     server.on("/api/lan/cancel", HTTP_POST, handle_lan_cancel);
     server.on("/api/pcf", HTTP_POST, handle_pcf_save);
     server.on("/api/motor", HTTP_POST, handle_manual_motor);
+    server.on("/api/motor/pullback-test", HTTP_POST, handle_pullback_test);
     server.on("/api/scan", HTTP_GET, handle_scan);
     server.on("/api/wifi", HTTP_POST, handle_wifi_save);
     server.on("/api/mdns", HTTP_POST, handle_mdns_save);
