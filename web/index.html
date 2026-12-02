@@ -27,8 +27,8 @@
       .ha-fields label{display:block;min-width:0;color:var(--dim);font-size:12px}
       .ha-fields input{display:block;margin-top:5px}
       .ha-fields .ha-wide{grid-column:1/-1}
-      .ha-enable{display:inline-flex;align-items:center;gap:7px}
-      .ha-enable input{width:auto;margin:0;accent-color:var(--acc)}
+      .ha-enable,.wifi-led-toggle{display:inline-flex;align-items:center;gap:7px}
+      .ha-enable input,.wifi-led-toggle input{width:auto;margin:0;accent-color:var(--acc)}
       .ha-step{margin:16px 0 0;padding-top:14px;border-top:1px solid var(--line)}
       .ha-step h3{margin:0;font-size:14px;font-weight:500}
       .ha-picker{min-width:0}
@@ -68,6 +68,7 @@
       .kv:last-child{border-bottom:0}
       .kv span{color:var(--dim)}
       .kv b{font-weight:600;text-align:right;word-break:break-all}
+      .kv a[href]{color:var(--acc)}
       input,select{background:#0e1015;border:1px solid #2c313d;color:var(--fg);border-radius:8px;padding:9px 11px;font-size:14px;font-family:inherit;width:100%}
       input:focus,select:focus{outline:0;border-color:var(--acc)}
       button{background:#262b36;border:1px solid #333a48;color:var(--fg);border-radius:8px;padding:9px 14px;font-size:14px;font-family:inherit;cursor:pointer}
@@ -284,7 +285,8 @@
         <div class="card">
             <h2>运行状态</h2>
             <div class="kv"><span>WiFi 模式</span><b id="s-mode">-</b></div>
-            <div class="kv"><span>IP 地址</span><b id="s-ip">-</b></div>
+            <div class="kv"><span>IP 地址</span><b><a id="s-ip" target="_blank" rel="noopener">-</a></b></div>
+            <div class="kv"><span>mDNS 地址</span><b><a id="s-mdns" target="_blank" rel="noopener">-</a></b></div>
             <div class="kv"><span>当前网络</span><b id="s-ssid">-</b></div>
             <div class="kv"><span>信号强度</span><b id="s-rssi">-</b></div>
             <div class="kv"><span>MAC</span><b id="s-mac">-</b></div>
@@ -687,6 +689,7 @@
                 <button onclick="doForget()">忘记网络</button>
             </div>
             <div class="hint">仅支持 2.4GHz 网络连接成功后设备会自动重启并切到路由器网络</div>
+            <label class="wifi-led-toggle" style="margin-top:10px"><input id="w-led-enabled" type="checkbox" role="switch" disabled onchange="saveWifiLed()">WiFi 指示灯</label>
         </div>
     </div>
 
@@ -957,6 +960,8 @@
   let statusAt = 0
   // mDNS 输入框是否已从设备状态初始化，避免轮询覆盖用户正在输入的内容
   let mdnsLoaded = false
+  // 只接受本次开关保存完成后的状态，避免在途状态覆盖操作结果
+  let wifiLedStatusAfter = 0
   // HTTP 或 WebSocket 最近一次返回的完整状态对象
   let S;
   // 本次页面加载是否已自动检查过 OTA，避免每轮状态刷新都请求服务器
@@ -997,10 +1002,23 @@
     el.style.color = 'var(--fg)'
   }
   /**
+   * 更新运行状态中的地址链接，无访问地址时仅显示文字
+   * @param {string} id 链接元素的 ID
+   * @param {string} text 显示地址或状态提示
+   * @param {string} [url] 访问地址，省略时清除链接
+   */
+  const setStatusAddress = (id, text, url = '') => {
+    const link = $(id)
+    link.textContent = text
+    if (url) link.href = url
+    else link.removeAttribute('href')
+  }
+
+  /**
    * 应用状态快照并刷新页面
    * @param {Object} d 设备的完整状态
    * @param {number} requestedAt 本帧采样对应的浏览器时间下界，用于隔离操作前状态和估算退料截止
-   * 同步电机、局域网配对、HA、传感器、项目和 mDNS，首次成功时自动检查更新
+   * 同步电机、局域网配对、HA、传感器、项目、设备访问地址和 WiFi 指示灯开关，首次成功时自动检查更新
    */
   const applyStatusPacket = (d, requestedAt) => {
     if (!d || !Array.isArray(d.motors) || !Number.isInteger(d.channels)) throw Error('状态数据格式不完整')
@@ -1011,11 +1029,18 @@
     $('printer').textContent = ['等待打印机连接', '打印机在线', '打印机离线'][d.printer] || '打印机状态未知'
     $('printer').style.color = d.printer === 1 ? 'var(--ok)' : d.printer === 2 ? 'var(--err)' : 'var(--dim)'
     $('s-mode').textContent = d.mode === 'AP' ? 'AP 配网热点' : 'STA 已联网'
-    $('s-ip').textContent = d.ip
+    const ipUrl = d.ip && d.ip !== '0.0.0.0' ? 'http://' + d.ip + '/' : ''
+    setStatusAddress('s-ip', d.ip || '-', ipUrl)
     $('s-ssid').textContent = d.ssid || '(未连接)'
+    if (requestedAt >= wifiLedStatusAfter && typeof d.wifi_led_enabled === 'boolean') {
+      const led = $('w-led-enabled')
+      led.checked = d.wifi_led_enabled
+      led.disabled = false
+    }
     const mdns = d.mdns || 'bmcu'
-    const mdnsAddress = d.mdns_active ? 'http://' + d.mdns_active + '.local/' :
-            (d.mode === 'AP' ? '联网后自动确定' : '等待 mDNS 名称更新')
+    const mdnsUrl = d.mdns_active ? 'http://' + d.mdns_active + '.local' : ''
+    const mdnsAddress = mdnsUrl || (d.mode === 'AP' ? '联网后自动确定' : '等待 mDNS 名称更新')
+    setStatusAddress('s-mdns', mdnsAddress, mdnsUrl)
     $('wd-mdns').textContent = mdnsAddress
     $('w-mdns-current').textContent = mdnsAddress
     if (!mdnsLoaded && document.activeElement !== $('w-mdns')) {
@@ -2457,7 +2482,7 @@
   /**
    * 保存 mDNS 名称
    * @return {Promise<void>} 保存流程完成的 Promise
-   * 校验名称后提交 /api/mdns；成功后更新输入框基线，清除旧访问地址并等待状态轮询同步实际名称
+   * 校验名称后提交 /api/mdns，成功后更新输入框基线并将各处访问地址标为待更新，由状态同步填入实际名称
    * 捕获异常时在控制台输出上下文与完整异常
    */
   const saveMdns = async () => {
@@ -2473,6 +2498,7 @@
       if (!r.ok || !d.ok) throw Error(d.msg || '保存失败')
       el.dataset.saved = mdns;
       mdnsLoaded = true
+      setStatusAddress('s-mdns', '等待 mDNS 名称更新')
       $('wd-mdns').textContent = '等待 mDNS 名称更新'
       $('w-mdns-current').textContent = '等待 mDNS 名称更新'
       toast(d.msg || 'mDNS 名称已保存')
@@ -2481,6 +2507,32 @@
       el.value = el.dataset.saved || mdns
       toast(e.message || 'mDNS 名称保存失败', 6000)
     } finally {
+      el.disabled = false
+    }
+  }
+  /**
+   * 保存 WiFi 指示灯开关并立即应用
+   * @return {Promise<void>} 保存流程完成的 Promise
+   * 保存期间禁用开关，失败时恢复切换前的状态
+   */
+  const saveWifiLed = async () => {
+    const el = $('w-led-enabled')
+    const enabled = el.checked
+    el.disabled = true
+    wifiLedStatusAfter = Infinity
+    try {
+      const {response, data} = await apiJson('/api/wifi/led', {
+        method: 'POST', body: new URLSearchParams({enabled: enabled ? '1' : '0'})
+      })
+      if (!response.ok || !data.ok) throw Error(data.msg || 'WiFi 指示灯设置保存失败')
+      el.checked = data.wifi_led_enabled
+      toast(data.msg)
+    } catch (e) {
+      console.error('保存 WiFi 指示灯设置失败', e)
+      el.checked = !enabled
+      toast(e.message || 'WiFi 指示灯设置保存失败', 6000)
+    } finally {
+      wifiLedStatusAfter = performance.now()
       el.disabled = false
     }
   }

@@ -2382,8 +2382,7 @@ void BambuBus_save_run() {
     if (lan_ams_busy()) return;
     static bool cooling_down = false;
     static uint32_t save_finished_ms = 0;
-    const uint32_t now = millis();
-    if (cooling_down && now - save_finished_ms >= 1000u)
+    if (const uint32_t now = millis(); cooling_down && now - save_finished_ms >= 1000u)
         cooling_down = false;
     if (pause_protection.offline_pending && CHANNEL_MODE[pause_protection.channel] != CHANNEL_MODE_OFFLINE) {
         pause_protection.offline_pending = false;

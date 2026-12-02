@@ -1101,7 +1101,7 @@ int BMCU_total_switch_state() {
  */
 int BMCU_total_switch_pressed_elapsed_s() {
     if (BMCU_total_switch_state() != 1) return -1;
-    return static_cast<int>((static_cast<uint32_t>(millis()) - total_switch_pressed_since_ms) / 1000u);
+    return static_cast<int>((millis() - total_switch_pressed_since_ms) / 1000u);
 }
 
 /**
@@ -1113,8 +1113,8 @@ BMCUTotalSwitchPauseStatus BMCU_total_switch_pause_status() {
     const auto &pause = total_switch_pause;
     if (pause.state == TotalSwitchPause::idle || BMCU_total_switch_state() != 1)
         return {-1, TOTAL_SWITCH_PAUSE_TIMEOUT_S};
-    if (pause.state != TotalSwitchPause::timing) return {pause.timeout_s, pause.timeout_s};
-    const int elapsed_s = static_cast<int>((static_cast<uint32_t>(millis()) - pause.started_ms) / 1000u);
+    if (pause.state != TotalSwitchPause::timing) return {.elapsed_s = pause.timeout_s, .timeout_s = pause.timeout_s};
+    const int elapsed_s = static_cast<int>((millis() - pause.started_ms) / 1000u);
     return {min(elapsed_s, pause.timeout_s), pause.timeout_s};
 }
 
@@ -1128,7 +1128,7 @@ static void track_total_switch_feed(const int channel) {
         total_switch_pause.state >= TotalSwitchPause::retry) {
         total_switch_feed = {};
     } else if (total_switch_triggered) {
-        total_switch_feed = {channel};
+        total_switch_feed = {.channel = channel};
     } else if (total_switch_feed.channel != channel) {
         total_switch_feed = {};
     }
@@ -1164,7 +1164,7 @@ static void update_total_switch_pause(const uint32_t now) {
     }
     if (pause.state == TotalSwitchPause::submitted) return;
     if (pause.state == TotalSwitchPause::idle || pause.timeout_s != TOTAL_SWITCH_PAUSE_TIMEOUT_S) {
-        pause = {TotalSwitchPause::timing, now, 0, TOTAL_SWITCH_PAUSE_TIMEOUT_S};
+        pause = {.state = TotalSwitchPause::timing, .started_ms = now, .last_attempt_ms = 0, .timeout_s = TOTAL_SWITCH_PAUSE_TIMEOUT_S};
     }
     if (pause.state == TotalSwitchPause::timing) {
         if (now - pause.started_ms < static_cast<uint32_t>(pause.timeout_s) * 1000u) return;
@@ -1309,8 +1309,7 @@ void BMCU_run() {
                 set_filament_motion(i, waiting);
                 channel_state[i].previous_motion = waiting;
             }
-            const int pos = queue_position(i);
-            if (pos && motor_queue[pos - 1].source == MOTOR_PRINTER) remove_job(pos - 1);
+            if (const int pos = queue_position(i); pos && motor_queue[pos - 1].source == MOTOR_PRINTER) remove_job(pos - 1);
         }
     } else if (bus_stu == 1 && printer_bus_fault) {
         printer_bus_fault = false;

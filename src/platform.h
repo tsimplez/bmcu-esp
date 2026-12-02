@@ -18,8 +18,8 @@
 constexpr uint32_t HAL_LOG_MAIN_CAPACITY = 8192;
 constexpr uint32_t HAL_LOG_BUS_CAPACITY = 16384;
 #elif defined(ARDUINO_ARCH_ESP32)
-constexpr uint32_t HAL_LOG_MAIN_CAPACITY = 65536;
-constexpr uint32_t HAL_LOG_BUS_CAPACITY = 65536;
+constexpr uint32_t HAL_LOG_MAIN_CAPACITY = 16384;
+constexpr uint32_t HAL_LOG_BUS_CAPACITY = 32768;
 #else
 constexpr uint32_t HAL_LOG_MAIN_CAPACITY = 8192;
 constexpr uint32_t HAL_LOG_BUS_CAPACITY = 8192;

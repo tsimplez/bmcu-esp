@@ -19,6 +19,8 @@
 4. 点击连接 -> 左上角选择串行端口 -> 点击安装（在 准备首次使用 旁边） -> 选择下载好的固件安装就可以了
 5. 最后连接esp32 的 wifi（BMCU_xxxxxx）访问 [192.168.4.1](http://192.168.4.1) 或 [http://bmcu.local](http://bmcu.local)
 
+在 Web 管理页的「配网」中可切换「WiFi 指示灯」。关闭后，配网、连接和重连期间均保持熄灯。设置立即生效，重启或忘记网络后保留。旧配置默认开启，恢复出厂设置后重新开启
+
 ## 和打印机连接
 BMCU 先不和打印机连接 打印机
 1. AMS类型切换 AMS/AMS 2 Pro/AMS HT
@@ -115,7 +117,7 @@ BMCU 先不和打印机连接 打印机
 | PlatformIO 环境 | 主控 | 说明 |
 |---|---|---|
 | `pico` | RP2040（Raspberry Pi Pico） | 默认环境设置存片内 Flash；BambuBus 走 UART0；无网页（Web 层为空实现）（看看有人用不，在ttc基础上去掉了rgb和屏幕功能。考虑删除中） |
-| `esp32s3` | ESP32-S3 | 16 MB Flash + OPI PSRAM，`default_16MB.csv` 分区；日志走 UART0（GPIO43/44） |
+| `esp32s3` | ESP32-S3 | 16 MB Flash + OPI PSRAM，`default_16MB.csv` 分区；日志走 UART0（GPIO43/44）；GPIO48 的单色 WiFi 指示灯按低电平点亮 |
 | `esp32c3` | ESP32-C3 | 4 MB Flash，`min_spiffs.csv` 分区（双 OTA 槽）；默认 4 通道直连 GPIO |
 | `esp32c3_air` | 合宙 ESP32-C3 经典款 / 简约款 | 共用一个固件，同上分区与引脚方案；原生 USB 日志随 GPIO18/19 占用自动启停，板载 LED 在 GPIO12/13 |
 
@@ -321,6 +323,7 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 | `/api/motor/pullback-test` | POST | 启动退料时间检测，只提交 `motor`；固件确定退料限时，成功返回 `202` 和 `duration_ms`（毫秒）；停止仍用 `/api/motor` |
 | `/api/scan` | GET | 扫描 WiFi |
 | `/api/wifi` / `/api/mdns` / `/api/forget` | POST | 保存 WiFi / 保存 mDNS 名称 / 清除 WiFi |
+| `/api/wifi/led` | POST | 表单字段 `enabled` 为 `0`（关闭）或 `1`（开启），保存后立即生效。响应和 `/api/status` 提供布尔字段 `wifi_led_enabled` |
 | `/api/log` | GET | 增量拉取日志（`dl=1` 下载附件） |
 | `/api/hall` | GET | 霍尔当前值、短期均值与增量历史；通道的 `avg_1s` / `avg_5s` 为近 1 秒 / 5 秒有效样本平均 ADC 值，无有效样本返回 `null` |
 | `/api/hall/detection` | POST | 保存单通道霍尔 ADC 上下限与无转动超时，字段和状态见霍尔停转检测说明 |

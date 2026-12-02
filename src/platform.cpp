@@ -1,4 +1,6 @@
 #include "platform.h"
+
+#include "log_bus.h"
 #include "project_presets.h"
 
 #if defined(ARDUINO_ARCH_RP2040) && defined(ARDUINO_ARCH_MBED)
@@ -24,24 +26,28 @@
 namespace {
 #if defined(ARDUINO_ARCH_ESP32)
 bool console_enabled = false;
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+constexpr int WIFI_STATUS_LED_PIN = 48;
+constexpr uint8_t WIFI_STATUS_LED_ACTIVE_LEVEL = LOW;
+#else
+constexpr uint8_t WIFI_STATUS_LED_ACTIVE_LEVEL = HIGH;
 #if defined(ARDUINO_AirM2M_CORE_ESP32C3)
 constexpr int WIFI_STATUS_LED_PIN = 12;
 constexpr int WIFI_UNUSED_LED_PIN = 13;
-#elif defined(CONFIG_IDF_TARGET_ESP32S3)
-constexpr int WIFI_STATUS_LED_PIN = 48;
 #elif defined(LED_BUILTIN)
 constexpr int WIFI_STATUS_LED_PIN = LED_BUILTIN;
 #else
 constexpr int WIFI_STATUS_LED_PIN = PIN_NONE;
 #endif
+#endif
 bool wifi_led_initialized = false;
 bool wifi_status_led_available = false;
-bool wifi_status_led_output = false;
+uint8_t wifi_status_led_output = LOW;
 #if defined(ARDUINO_AirM2M_CORE_ESP32C3)
 bool wifi_unused_led_available = false;
-bool wifi_unused_led_output = false;
+uint8_t wifi_unused_led_output = LOW;
 #endif
-HalWifiLedState wifi_led_state = HalWifiLedState::off;
+auto wifi_led_state = HalWifiLedState::off;
 uint32_t wifi_led_state_started = 0;
 
 /**
@@ -60,28 +66,29 @@ bool wifi_led_pin_in_use(const int pin) {
 }
 
 /**
- * 在 GPIO 空闲时设置 LED 电平
+ * 在 GPIO 空闲时按有效电平驱动 LED
  * @param pin 要设置的 LED GPIO
- * @param on 是否点亮高电平 LED
+ * @param on 是否点亮 LED
+ * @param active_level 点亮 LED 时的 GPIO 电平
  * @param available 记录该 GPIO 上一轮是否空闲
  * @param last_output 记录该 GPIO 上一轮输出电平
- * GPIO 被接线使用时不触碰引脚；恢复空闲时先拉低，再切为输出
+ * GPIO 被接线使用时不触碰引脚；首次可用或恢复空闲时重新配置为输出并写入当前状态对应的电平
  */
-void wifi_led_write_if_available(const int pin, const bool on, bool &available, bool &last_output) {
+void wifi_led_write_if_available(const int pin, const bool on, const uint8_t active_level,
+                                 bool &available, uint8_t &last_output) {
     if (pin == PIN_NONE || wifi_led_pin_in_use(pin)) {
         available = false;
         return;
     }
+    const uint8_t inactive_level = active_level == HIGH ? LOW : HIGH;
+    const uint8_t level = on ? active_level : inactive_level;
+    if (available && last_output == level) return;
     if (!available) {
-        digitalWrite_PCF8575(pin, LOW);
         pinMode_PCF8575(pin, OUTPUT);
         available = true;
-        last_output = false;
     }
-    if (last_output != on) {
-        digitalWrite_PCF8575(pin, on ? HIGH : LOW);
-        last_output = on;
-    }
+    digitalWrite_PCF8575(pin, level);
+    last_output = level;
 }
 #if defined(CONFIG_IDF_TARGET_ESP32C3) && !ARDUINO_USB_CDC_ON_BOOT
 StaticSemaphore_t console_mutex_storage;
@@ -260,7 +267,7 @@ void hal_console_write(const char *data, size_t len) {
 
 /**
  * 初始化支持平台的 WiFi 指示灯
- * 所有 ESP32 使用普通高电平 IO；合宙 C3 使用 GPIO12 并熄灭空闲的 GPIO13，S3 使用 GPIO48，其他板型使用 LED_BUILTIN
+ * 合宙 C3 使用高电平点亮的 GPIO12，并熄灭空闲的 GPIO13；S3 使用低电平点亮的 GPIO48，其他板型使用高电平点亮的 LED_BUILTIN
  */
 void hal_wifi_led_init() {
 #if defined(ARDUINO_ARCH_ESP32)
@@ -268,20 +275,21 @@ void hal_wifi_led_init() {
     wifi_led_state = HalWifiLedState::off;
     wifi_led_state_started = millis();
     wifi_status_led_available = false;
-    wifi_status_led_output = false;
+    wifi_status_led_output = LOW;
 #if defined(ARDUINO_AirM2M_CORE_ESP32C3)
     wifi_unused_led_available = false;
-    wifi_unused_led_output = false;
-    wifi_led_write_if_available(WIFI_UNUSED_LED_PIN, false, wifi_unused_led_available, wifi_unused_led_output);
+    wifi_unused_led_output = LOW;
+    wifi_led_write_if_available(WIFI_UNUSED_LED_PIN, false, HIGH, wifi_unused_led_available, wifi_unused_led_output);
 #endif
-    wifi_led_write_if_available(WIFI_STATUS_LED_PIN, false, wifi_status_led_available, wifi_status_led_output);
+    wifi_led_write_if_available(WIFI_STATUS_LED_PIN, false, WIFI_STATUS_LED_ACTIVE_LEVEL,
+                                wifi_status_led_available, wifi_status_led_output);
 #endif
 }
 
 /**
  * 按 WiFi 状态更新当前 ESP32 板型的 WiFi 指示灯
  * @param state 当前 WiFi 状态
- * 所有 ESP32 共用配网慢闪、连接快闪、失败双闪和连接常亮；C3 Air 使用 GPIO12，S3 使用 GPIO48，其他板型使用 LED_BUILTIN，被接线占用时不驱动
+ * 所有 ESP32 共用配网慢闪、连接快闪、失败双闪和连接常亮，输出电平由板型决定，被接线占用时不驱动
  */
 void hal_wifi_led_run(const HalWifiLedState state) {
 #if defined(ARDUINO_ARCH_ESP32)
@@ -313,9 +321,10 @@ void hal_wifi_led_run(const HalWifiLedState state) {
         break;
     }
 
-    wifi_led_write_if_available(WIFI_STATUS_LED_PIN, status_led_on, wifi_status_led_available, wifi_status_led_output);
+    wifi_led_write_if_available(WIFI_STATUS_LED_PIN, status_led_on, WIFI_STATUS_LED_ACTIVE_LEVEL,
+                                wifi_status_led_available, wifi_status_led_output);
 #if defined(ARDUINO_AirM2M_CORE_ESP32C3)
-    wifi_led_write_if_available(WIFI_UNUSED_LED_PIN, false, wifi_unused_led_available, wifi_unused_led_output);
+    wifi_led_write_if_available(WIFI_UNUSED_LED_PIN, false, HIGH, wifi_unused_led_available, wifi_unused_led_output);
 #endif
 #else
     (void)state;
