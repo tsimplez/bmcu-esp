@@ -2173,8 +2173,7 @@ static void finish_pause_protection(const char *reason) {
  * 只改目标通道的模式和有料状态，不清理运动目标或操作电机；保存成功后才自动解除堵转
  */
 static void pause_protection_run(const uint32_t now) {
-    const int requested_channel = pause_protection.requested_channel;
-    if (requested_channel >= 0) {
+    if (const int requested_channel = pause_protection.requested_channel; requested_channel >= 0) {
         pause_protection.requested_channel = -1;
         if (pause_candidate(now) != requested_channel) {
             LOG_MAIN("[pause] 通道 %d 已不满足有线暂停条件，取消请求", requested_channel + 1);

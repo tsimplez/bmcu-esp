@@ -98,7 +98,7 @@ struct SettingsData {
     int32_t total_switch_interval_ms; // 间歇补料两轮之间的停机时长（毫秒）
 };
 
-// 当前布局包含五通暂停超时；已发布布局按原长度与 CRC 校验后迁移，保留原始记录直到用户保存
+// 已发布布局按原长度与 CRC 校验后迁移，保留原始记录直到用户保存
 #define SETTINGS_MAGIC_NUMBER    0x53415436
 
 // 当前启用数量；数组容量使用 IO_CONFIG_MAX_CHANNELS

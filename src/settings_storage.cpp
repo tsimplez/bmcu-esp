@@ -5,10 +5,8 @@
 #include "project_presets.h"
 #include "PCF8575_PinMap.h"
 #include <cstring>
-
-// ============================
-// 运行期设置变量（初值为默认值，启动时由 settings_storage_init() 覆盖）
-// ============================
+#include <memory>
+#include <new>
 
 // 各通道退料动作超时时间，单位秒；打印机请求退料时用作电机限时停止保护
 int PULLBACK_TIMEOUT[16] = {7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7};
@@ -105,7 +103,7 @@ uint32_t calculate_record_crc32(const uint8_t *bytes, const size_t length, const
  * @return 计算得到的 32 位 CRC
  * 使用当前布局并把 checksum 字段视为零，避免校验值自引用
  */
-static uint32_t calculate_crc32(const SettingsData* data) {
+ uint32_t calculate_crc32(const SettingsData* data) {
     return calculate_record_crc32(reinterpret_cast<const uint8_t *>(data), sizeof(SettingsData), offsetof(SettingsData, checksum));
 }
 
@@ -276,7 +274,7 @@ bool settings_migrate_record(const uint8_t *bytes, const size_t length, Settings
     out.checksum = 0;
     return true;
 }
-} // namespace
+}
 
 /**
  * 校验自定义序列号格式
@@ -305,7 +303,7 @@ bool settings_custom_serial_valid(const char *serial) {
  * 自动后缀取芯片 ID 的低 48 位十六进制值，并把末位替换为 AMS 编号；自定义后缀原样保留
  * 本函数只读取配置，不刷新注册状态
  */
-bool settings_get_ams_serial(uint8_t ams, char out[AMS_SERIAL_LENGTH + 1]) {
+bool settings_get_ams_serial(const uint8_t ams, char out[AMS_SERIAL_LENGTH + 1]) {
     if (!out) return false;
     out[0] = 0;
     if (ams >= AMS_IDENTITY_COUNT) return false;
@@ -356,27 +354,6 @@ bool settings_parse_ams_version(const char *text, int out[4]) {
     if (segment != 4) return false;
     memcpy(out, parsed, sizeof(parsed));
     return true;
-}
-
-// 从Flash读取设置数据
-/**
- * 从持久化存储读设置记录
- * @param data 输出结构
- * 调用平台存储接口读取整块 SettingsData
- */
-static void read_settings_from_flash(SettingsData* data) {
-    hal_storage_read(HAL_REGION_SETTINGS, data, sizeof(SettingsData));
-}
-
-// 写入设置到Flash
-/**
- * 把设置记录写入持久化存储
- * @param data 待写入结构
- * @return 是否写入成功
- * 调用平台存储接口写入整块 SettingsData
- */
-static bool write_settings_to_flash(const SettingsData* data) {
-    return hal_storage_write(HAL_REGION_SETTINGS, data, sizeof(SettingsData));
 }
 
 /**
@@ -675,17 +652,26 @@ bool settings_save_to_flash() {
  * @param candidate 已完成范围和接线校验的候选设置
  * @return true 表示写入成功且回读完全一致
  * 校验全部霍尔检测、五通总微动和局域网参数并重算魔数和 CRC，不修改运行期设置，供项目切换在重启后统一生效
+ * 写入与回读缓冲区按次从堆分配，避免与调用方快照叠加耗尽主循环栈；分配失败不写 Flash
+ * 回读保留原始字节，与写入的整份记录比较（含魔数、CRC 和填充字节），不重算 CRC
  */
 bool settings_save_snapshot(const SettingsData &candidate) {
     if (!io_config_clutch_valid(candidate.io_config)) return false;
     if (candidate.ams_count < 1 || candidate.ams_count > IO_CONFIG_MAX_CHANNELS / 4) return false;
-    const IoBusConfig bus{candidate.bus_rx, candidate.bus_tx, candidate.bus_de, candidate.rs485_mode,
-                          candidate.pcf_sda, candidate.pcf_scl};
-    const int channels = candidate.ams_count * 4;
-    if ((bus.sda == PIN_NONE) != (bus.scl == PIN_NONE) ||
-        !io_config_bus_validate(bus.rx, bus.tx, bus.de, bus.mode, bus.sda, bus.scl, candidate.io_config, channels) ||
-        (bus.sda != PIN_NONE && !io_config_i2c_validate(bus.sda, bus.scl, candidate.io_config, channels, nullptr, &bus)) ||
-        !io_config_validate(candidate.io_config, channels, nullptr, &bus)) return false;
+    const IoBusConfig bus{
+        .rx = candidate.bus_rx, .tx = candidate.bus_tx, .de = candidate.bus_de, .mode = candidate.rs485_mode,
+        .sda = candidate.pcf_sda, .scl = candidate.pcf_scl
+    };
+    if (const int channels = candidate.ams_count * 4;
+        (bus.sda == PIN_NONE) != (bus.scl == PIN_NONE) ||
+        !io_config_bus_validate(
+            bus.rx, bus.tx, bus.de, bus.mode, bus.sda, bus.scl,
+            candidate.io_config, channels) ||
+        (bus.sda != PIN_NONE && !io_config_i2c_validate(
+             bus.sda, bus.scl, candidate.io_config, channels, nullptr,
+             &bus)) ||
+        !io_config_validate(candidate.io_config, channels, nullptr, &bus))
+        return false;
     if ((candidate.total_switch_active_level != LOW && candidate.total_switch_active_level != HIGH) ||
         candidate.total_switch_feed_ms <= 0 || candidate.total_switch_feed_ms >= MAX_PULSE_MS ||
         (candidate.total_switch_repeat != 0 && candidate.total_switch_repeat != 1) ||
@@ -695,15 +681,22 @@ bool settings_save_snapshot(const SettingsData &candidate) {
     if (!settings_lan_config_valid(candidate.lan_ams)) return false;
     for (const auto &config : candidate.hall_detection)
         if (!settings_hall_detection_valid(config)) return false;
-    SettingsData data = candidate;
+    struct SaveBuffers {
+        SettingsData data;
+        uint8_t readback[sizeof(SettingsData)];
+    };
+    const std::unique_ptr<SaveBuffers> buffers(new (std::nothrow) SaveBuffers{.data = candidate, .readback = {}});
+    if (!buffers) {
+        LOG_MAIN("[settings] 保存失败：无法分配写入和回读缓冲区");
+        return false;
+    }
+    SettingsData &data = buffers->data;
     data.magic = SETTINGS_MAGIC_NUMBER;
     data.checksum = calculate_crc32(&data);
-    if (!write_settings_to_flash(&data)) return false;
-    SettingsData saved{};
-    read_settings_from_flash(&saved);
-    return saved.magic == SETTINGS_MAGIC_NUMBER &&
-           calculate_crc32(&saved) == saved.checksum &&
-           memcmp(&data, &saved, sizeof(data)) == 0;
+    const auto *written = reinterpret_cast<const uint8_t *>(&data);
+    if (!hal_storage_write(HAL_REGION_SETTINGS, written, sizeof(data))) return false;
+    hal_storage_read(HAL_REGION_SETTINGS, buffers->readback, sizeof(buffers->readback));
+    return memcmp(written, buffers->readback, sizeof(buffers->readback)) == 0;
 }
 
 /**
@@ -732,11 +725,11 @@ void settings_reset_to_defaults() {
     BUS_LOG_ENABLE = DEFAULT_BUS_LOG;
     LAN_AMS_CONFIG = DEFAULT_LAN_AMS_CONFIG;
     memset(CUSTOM_SERIAL, 0, sizeof(CUSTOM_SERIAL));
-    for (int ams = 0; ams < AMS_IDENTITY_COUNT; ++ams) {
-        AMS_VERSION[ams][0] = DEFAULT_AMS_VERSION_MAJOR;
-        AMS_VERSION[ams][1] = DEFAULT_AMS_VERSION_MINOR;
-        AMS_VERSION[ams][2] = DEFAULT_AMS_VERSION_PATCH;
-        AMS_VERSION[ams][3] = DEFAULT_AMS_VERSION_BUILD;
+    for (auto & ams : AMS_VERSION) {
+        ams[0] = DEFAULT_AMS_VERSION_MAJOR;
+        ams[1] = DEFAULT_AMS_VERSION_MINOR;
+        ams[2] = DEFAULT_AMS_VERSION_PATCH;
+        ams[3] = DEFAULT_AMS_VERSION_BUILD;
     }
     memset(OTA_URL, 0, sizeof(OTA_URL));
     memcpy(OTA_URL, DEFAULT_OTA_URL, sizeof(DEFAULT_OTA_URL));
