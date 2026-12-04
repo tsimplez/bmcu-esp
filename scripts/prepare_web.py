@@ -65,6 +65,8 @@ def check_firmware_size(source, target, env):
 
 
 if env.PioPlatform().name == "espressif32":
+    # 固件用环境名查找 OTA 清单，避免同芯片的不同板型误用同一固件
+    env.Append(CPPDEFINES=[("FW_TARGET", env.StringifyMacro(env.subst("$PIOENV")))])
     prepare_web(env)
     env.AddPostAction("$BUILD_DIR/${PROGNAME}.bin", check_firmware_size)
     env.AddPreAction("upload", check_firmware_size)

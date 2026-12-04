@@ -46,17 +46,24 @@ jobs:
 
       - run: python -m pip install platformio
 
-      - name: Build firmware
-        run: pio run -e esp32s3 -e esp32c3_air
-
-      - name: Generate OTA package
+      - name: Build and package ESP32 firmware
         shell: python
         run: |
           import hashlib
           import json
           import os
           import subprocess
+          import sys
           from pathlib import Path
+
+          pio = [sys.executable, "-m", "platformio"]
+          config = json.loads(subprocess.check_output([*pio, "project", "config", "--json-output"]))
+          targets = [section.removeprefix("env:") for section, options in config
+                     if section.startswith("env:")
+                     and dict(options).get("platform", "").split("@", 1)[0].strip() == "espressif32"]
+          if not targets:
+              raise SystemExit("未找到可发布的 ESP32 构建环境")
+          subprocess.run([*pio, "run", *(arg for target in targets for arg in ("-e", target))], check=True)
 
           version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
           notes = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], encoding="utf-8").strip()
@@ -64,8 +71,9 @@ jobs:
           dist = Path("dist")
           dist.mkdir(exist_ok=True)
           manifest = {}
-          for target in ("esp32s3", "esp32c3_air"):
-              data = Path(f".pio/build/{target}/firmware.bin").read_bytes()
+          for target in targets:
+              build_dir = Path(".pio/build") / target
+              data = (build_dir / "firmware.bin").read_bytes()
               if version.encode("ascii") not in data:
                   raise SystemExit(f"{target} 固件不包含版本号 {version}，请重新编译")
               name = f"{target}-{version}.bin"
@@ -74,10 +82,10 @@ jobs:
                   "version": version, "notes": notes, "url": name,
                   "size": len(data), "md5": hashlib.md5(data).hexdigest(),
               }
-          factory = Path(f".pio/build/esp32c3_air/esp32c3_air-{version}.factory.bin")
-          if not factory.exists():
-              raise SystemExit(f"缺少首次烧录完整镜像：{factory}")
-          (dist / factory.name).write_bytes(factory.read_bytes())
+              factory = build_dir / f"{target}-{version}.factory.bin"
+              if not factory.is_file():
+                  raise SystemExit(f"缺少首次烧录完整镜像：{factory}")
+              (dist / factory.name).write_bytes(factory.read_bytes())
           (dist / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
       - uses: softprops/action-gh-release@v2
@@ -86,10 +94,12 @@ jobs:
           body: |
             ## 固件选择
 
-            - ESP32-S3：选择 `esp32s3-*.bin`
-            - 通用 ESP32-C3：选择 `esp32c3-*.bin`
-            - 合宙 C3 经典款 / 简约款首次烧录：选择 `esp32c3_air-*.factory.bin`
-            - 合宙 C3 经典款 / 简约款 OTA 更新：选择 `esp32c3_air-*.bin`
+            按板型选文件名前缀，例如 ESP32-S3（16 MB Flash、OPI PSRAM）用 `esp32s3`，合宙 ESP32-C3 经典款 / 简约款用 `esp32c3_air`
+
+            - ESPHome Web 首次烧录：选择 `板型-版本.factory.bin`
+            - BMCU 网页 OTA 更新：选择 `板型-版本.bin`
+
+            ESPHome Web 手动选文件时会擦除 Flash 并从 `0x0` 写入，不能选仅包含应用的 OTA 固件
 
             ## 烧录步骤
 

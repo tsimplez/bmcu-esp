@@ -14,7 +14,15 @@
 > 本固件基于社区逆向工程实现，与 Bambu Lab 官方无关，仅供学习研究，非官方支持版本
 
 ## 烧录教程
-1. 在 [Releases](https://github.com/tsimplez/bmcu-esp/releases) 下载对应固件；合宙 ESP32-C3 首次烧录选 `esp32c3_air-*.factory.bin` 完整镜像，后续网页 OTA 更新使用普通 `esp32c3_air-*.bin`
+
+| 板型 | ESPHome Web 首次烧录 | BMCU 网页 OTA 更新 |
+| --- | --- | --- |
+| ESP32-S3（16 MB Flash、OPI PSRAM） | `esp32s3-*.factory.bin` | `esp32s3-*.bin` |
+| 合宙 ESP32-C3 经典款 / 简约款 | `esp32c3_air-*.factory.bin` | `esp32c3_air-*.bin` |
+
+ESPHome Web 手动选文件时会擦除 Flash 并从 `0x0` 写入；普通 `.bin` 只包含应用，不能用于这个烧录入口。已能正常启动且需要保留设置时，请使用 BMCU 网页 OTA
+
+1. 在 [Releases](https://github.com/tsimplez/bmcu-esp/releases) 下载对应板型的 `.factory.bin` 完整镜像
 2. 电脑使用typec连接好esp32
 3. 打开 [在线烧录网站](https://web.esphome.io)
 4. 点击连接 -> 左上角选择串行端口 -> 点击安装（在 准备首次使用 旁边） -> 选择下载好的固件安装就可以了
@@ -245,6 +253,8 @@ https://github.com/jarczakpawel/BMCU-Flasher
 欢迎补充内容
 
 ## 软件架构
+
+在 `platformio.ini` 中新增 `platform = espressif32` 的构建环境后，构建该环境会按对应板型的烧录布局生成 `.factory.bin`；标签发布会自动打包完整镜像和 OTA 应用，固件名与 OTA 清单键均使用构建环境名
 
 ### 目录结构
 
