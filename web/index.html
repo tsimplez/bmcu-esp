@@ -198,11 +198,11 @@
         .channel-io-table td:first-child{grid-column:1/-1;width:auto;color:var(--fg)}
         .channel-io-table td:first-child::before{content:'通道 '}
         .channel-io-table td.io-swap-cell{width:auto;align-self:end;padding-bottom:2px}
-        .channel-io-table td:last-child{grid-column:3}
+        .channel-io-table:not(.clutch-layout) td:nth-child(6){grid-column:3}
+        .channel-io-table td:last-child{grid-column:1/-1}
         .channel-io-table td[data-label]::before{content:attr(data-label);display:block;margin-bottom:4px;color:var(--dim);font-size:12px}
         .channel-io-table.clutch-layout tr{grid-template-columns:repeat(2,minmax(0,1fr))}
         .channel-io-table.clutch-layout td:nth-child(2){grid-column:1/-1}
-        .channel-io-table.clutch-layout td:last-child{grid-column:2}
       }
       .acts{display:flex;align-items:center;justify-content: space-around;gap:6px;min-width:110px}
       .acts button{flex-shrink:0}
@@ -435,7 +435,7 @@
             <div class="hint">五通总微动与通道接线统一校验，请在下方「每个通道配置」卡片中一起保存</div>
         </div>
         <div class="card io-config" id="io-config-box">
-            <h2>每个通道配置</h2>
+            <h2>通道配置</h2>
             <div class="row">
                 <label for="p-ams">AMS 数量</label>
                 <select id="p-ams" onchange="previewAms()" style="width:100px">
@@ -444,7 +444,16 @@
                     <option>3</option>
                     <option>4</option>
                 </select>
+                <label for="io-feed-switch-level">进料微动触发电平</label>
+                <select id="io-feed-switch-level" disabled onchange="IO_DIRTY = CHANNEL_IO_DIRTY = true">
+                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
+                </select>
+                <label for="io-buffer-switch-level">缓冲微动触发电平</label>
+                <select id="io-buffer-switch-level" disabled onchange="IO_DIRTY = CHANNEL_IO_DIRTY = true">
+                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
+                </select>
             </div>
+            <div class="hint">两个电平设置分别对全部通道生效。缓冲微动选「无」时不补料；触发时对应电机正转，电平恢复后停止。选择高电平触发时，请确认空闲输入可靠拉低</div>
             <div class="hint" id="ams-hint">每个 AMS 对应 4 个通道；新增通道请先在下方配置引脚，再保存</div>
             <div class="hint">修改电机模式或接线前请停止电机动作；引脚不能重复，带警告的引脚可能影响芯片启动</div>
             <div class="row" style="margin-top:10px">
@@ -476,7 +485,8 @@
                     <th>进料</th>
                     <th aria-label="交换进退料引脚"></th>
                     <th>退料</th>
-                    <th>微动</th>
+                    <th>进料微动(自吸和耗材在线检测)</th>
+                    <th>缓冲微动</th>
                     <th>霍尔 ADC</th>
                 </tr>
                 </thead>
@@ -707,13 +717,14 @@
                 <th>通道</th>
                 <th>进料</th>
                 <th>退料</th>
-                <th>微动</th>
+                <th>进料微动</th>
+                <th>缓冲微动</th>
                 <th>霍尔</th>
             </tr>
             </thead>
             <tbody id="project-pins"></tbody>
         </table>
-        <div class="hint">应用会替换 RS485、I2C、AMS 数量、全部通道和五通总微动接线；未定义的输入或通道设为“无”。请确认实物接线与预览一致</div>
+        <div class="hint">应用会替换 RS485、I2C、AMS 数量、全部通道和五通总微动接线；未定义的输入或通道设为“无”，通道微动电平恢复为低电平。请确认实物接线与预览一致</div>
         <div id="project-state" class="hint" role="status"></div>
     </div>
     <div class="project-preview-actions">
@@ -2353,26 +2364,27 @@
   }
   /**
    * 根据状态刷新电机按钮和运行提示
-   * 检测中由检测按钮提供停止入口；局域网换料期间禁止新增手动动作，区分通道与五通微动来源并显示检测时间
+   * 检测中由检测按钮提供停止入口；局域网换料期间禁止新增手动动作，缓冲补料期间可点动抢占；区分三类微动来源并显示检测时间
    */
   const renderMotorControls = () => {
     const fresh = statusAt && performance.now() - statusAt < 3000
+    const sources = ['', '打印机', '手动', '微动辅助', '局域网', '五通总微动', '缓冲微动']
     for (let i = 0; i < (S.channels || 0); i++) {
       const m = (S.motors || [])[i] || {}, queued = !!m.queue_position, running = !!m.dir,
-              occupied = running || queued
+              occupied = running || queued, bufferFeeding = running && m.source === 6
       const testing = renderPullbackTest(i, !!fresh, occupied || !!S.lan_ams?.busy)
       document.querySelectorAll('[data-motor="' + i + '"]').forEach(b => {
         const stop = b.dataset.dir === '0'
-        b.classList.toggle('hide', testing || (stop ? !occupied : occupied))
+        b.classList.toggle('hide', testing || (stop ? !occupied : queued || (running && !bufferFeeding)))
         if (stop) b.textContent = queued ? '取消排队' : '停止'
         b.disabled = stop ? motorPending[i] === 0 : !fresh || motorPending[i] != null || !!S.lan_ams?.busy
       })
       const el = $('run' + i)
       if (!el) continue
       const left = Math.max(0, (m.remaining_ms || 0) - (performance.now() - statusAt))
-      el.textContent = queued ? (['', '打印机', '手动', '微动辅助', '局域网', '五通总微动'][m.queued_source] || '') + ' · 等待' + (m.queued_dir > 0 ? '进料' : '退料') + ' · 排队第 ' + m.queue_position + ' 位' + (fresh ? '' : ' · 状态待确认') :
-              running ? (['', '打印机', '手动', '微动辅助', '局域网', '五通总微动'][m.source] || '') + ' · ' + (m.dir > 0 ? '进料' : '退料') +
-                      (!fresh ? ' · 状态待确认' : m.remaining_ms < 0 ? ' · 剩余时间未知' : left > 0 ? ' · 剩余 ' + (left / 1000).toFixed(1) + ' 秒' : ' · 等待停止确认') :
+      el.textContent = queued ? (sources[m.queued_source] || '') + ' · 等待' + (m.queued_dir > 0 ? '进料' : '退料') + ' · 排队第 ' + m.queue_position + ' 位' + (fresh ? '' : ' · 状态待确认') :
+              running ? (sources[m.source] || '') + ' · ' + (m.dir > 0 ? '进料' : '退料') +
+                      (!fresh ? ' · 状态待确认' : bufferFeeding ? ' · 等待微动恢复' : m.remaining_ms < 0 ? ' · 剩余时间未知' : left > 0 ? ' · 剩余 ' + (left / 1000).toFixed(1) + ' 秒' : ' · 等待停止确认') :
                       ''
     }
     $('manual-state').textContent = fresh ? (S.lan_ams?.busy ? '局域网换料中，可停止本次换料' :
@@ -2694,7 +2706,7 @@
       body.textContent = ''
       preset.pins.forEach((pins, index) => {
         const tr = document.createElement('tr')
-        for (const value of [String(index + 1), ...pins.slice(0, 3).map(pinLabel), pinLabel(pins[3] ?? 255)]) {
+        for (const value of [String(index + 1), ...pins.slice(0, 3).map(pinLabel), pinLabel(pins[4] ?? 255), pinLabel(pins[3] ?? 255)]) {
           const td = document.createElement('td');
           td.textContent = value;
           tr.appendChild(td)
@@ -2908,7 +2920,8 @@
     for (let ch = 0; ch < d.channels; ch++) {
       if (clutch) add(io.clutch?.[ch], '通道' + (ch + 1) + '离合')
       else (io.motor?.[ch] || []).forEach((pin, role) => add(pin, '通道' + (ch + 1) + ['进料', '退料'][role]))
-      add(io.microswitch?.[ch], '通道' + (ch + 1) + '微动')
+      add(io.microswitch?.[ch], '通道' + (ch + 1) + '进料微动')
+      add(io.buffer_switch?.[ch], '通道' + (ch + 1) + '缓冲微动')
       add(io.hall?.[ch], '通道' + (ch + 1) + '霍尔')
     }
     add(io.switch_pin, '五通总微动')
@@ -3243,7 +3256,7 @@
     const label = '通道' + (channel + 1)
     return [...(clutch ? [['io-clutch' + channel, label + '离合']] :
             [['io-mf' + channel, label + '进料'], ['io-mb' + channel, label + '退料']]),
-      ['io-sw' + channel, label + '微动'], ['io-h' + channel, label + '霍尔']]
+      ['io-sw' + channel, label + '进料微动'], ['io-buffer' + channel, label + '缓冲微动'], ['io-h' + channel, label + '霍尔']]
   }
   /**
    * 统计当前页面中每个引脚的通道和总微动用途
@@ -3368,7 +3381,7 @@
     updateIoWarnings()
   }
   /**
-   * 渲染电机模式、离合时序、五通补料及暂停参数和所有通道接线
+   * 渲染电机模式、两类通道微动触发电平、离合时序、五通参数和所有通道接线
    * @param {Object} d 包含通道数量和引脚配置的 API 数据
    * 普通模式提供进退料交换按钮，离合模式合并为通道单 IO；重建控件后立即检查生效模式的引脚冲突
    */
@@ -3376,6 +3389,9 @@
     IO_CHANNELS = d.channels || 0
     IO_PIN_OPTIONS = d.io && d.io.pins || []
     IO_HALL_PIN_OPTIONS = d.io?.hall_pins || []
+    $('io-feed-switch-level').value = String(d.io?.microswitch_active_level ?? 0)
+    $('io-buffer-switch-level').value = String(d.io?.buffer_switch_active_level ?? 0)
+    $('io-feed-switch-level').disabled = $('io-buffer-switch-level').disabled = false
     IO_RENDERED_CLUTCH = Number(d.io?.clutch_enabled) === 1
     $('io-clutch-enabled').checked = IO_RENDERED_CLUTCH
     $('io-clutch-enabled').disabled = false
@@ -3397,8 +3413,10 @@
     $('total-switch-save-state').textContent = '设置已加载'
     const body = $('iobody');
     body.textContent = ''
-    const table = body.closest('table'), headings = IO_RENDERED_CLUTCH ?
-            ['通道', '进退料（离合 IO）', '微动', '霍尔 ADC'] : ['通道', '进料', '', '退料', '微动', '霍尔 ADC']
+    const table = body.closest('table'), inputs = ['进料微动', '缓冲微动', '霍尔 ADC']
+    const labels = [...(IO_RENDERED_CLUTCH ? ['进退料（离合 IO）'] : ['进料', '退料']), ...inputs]
+    const headings = ['通道', ...(IO_RENDERED_CLUTCH ? ['进退料（离合 IO）'] : ['进料', '', '退料']),
+      '进料微动(自吸和耗材在线检测)', ...inputs.slice(1)]
     table.classList.toggle('clutch-layout', IO_RENDERED_CLUTCH)
     table.tHead.rows[0].replaceChildren(...headings.map(label => {
       const th = document.createElement('th')
@@ -3414,7 +3432,8 @@
       // 电机引脚允许选「无」：留空表示该通道暂时不接电机
       const cells = [...(IO_RENDERED_CLUTCH ? [ioMakeSelect('io-clutch' + i, values.clutch?.[i] ?? 255, true)] :
               [ioMakeSelect('io-mf' + i, motors[i]?.[0] ?? 255, true), ioMakeSelect('io-mb' + i, motors[i]?.[1] ?? 255, true)]),
-        ioMakeSelect('io-sw' + i, sw[i] ?? 255, true), ioMakeSelect('io-h' + i, values.hall?.[i] ?? 255, true, IO_HALL_PIN_OPTIONS)]
+        ioMakeSelect('io-sw' + i, sw[i] ?? 255, true), ioMakeSelect('io-buffer' + i, values.buffer_switch?.[i] ?? 255, true),
+        ioMakeSelect('io-h' + i, values.hall?.[i] ?? 255, true, IO_HALL_PIN_OPTIONS)]
       for (let k = 0; k < cells.length; k++) {
         if (!IO_RENDERED_CLUTCH && k === 1) {
           const swapCell = document.createElement('td'), swap = document.createElement('button')
@@ -3428,7 +3447,7 @@
           tr.appendChild(swapCell)
         }
         const c = document.createElement('td');
-        c.dataset.label = (IO_RENDERED_CLUTCH ? ['进退料（离合 IO）', '微动', '霍尔 ADC'] : ['进料', '退料', '微动', '霍尔 ADC'])[k];
+        c.dataset.label = labels[k];
         c.appendChild(cells[k]);
         tr.appendChild(c)
       }
@@ -3438,7 +3457,7 @@
     updateIoWarnings()
   }
   /**
-   * 采集当前通道表、离合和五通补料及暂停参数到页面草稿
+   * 采集当前通道表、进料与缓冲微动电平、离合和五通补料及暂停参数到页面草稿
    * 保留隐藏的五通间隔和未启用接线，供预览切换模式、调整数量和保存复用
    */
   const captureIoDraft = () => {
@@ -3447,6 +3466,9 @@
     io.motor ??= Array.from({length: 16}, () => [255, 255])
     io.clutch ??= Array(16).fill(255)
     io.microswitch ??= Array(16).fill(255)
+    io.buffer_switch ??= Array(16).fill(255)
+    io.microswitch_active_level = $('io-feed-switch-level').value
+    io.buffer_switch_active_level = $('io-buffer-switch-level').value
     io.hall ??= Array(16).fill(255)
     io.switch_pin = $('io-switch').value
     io.shared_motor ??= [255, 255]
@@ -3469,6 +3491,7 @@
         if ($(key + i).value !== '') io.motor[i][role] = $(key + i).value
       })
       io.microswitch[i] = $('io-sw' + i).value
+      io.buffer_switch[i] = $('io-buffer' + i).value
       io.hall[i] = $('io-h' + i).value
     }
   }
@@ -3487,7 +3510,7 @@
   }
   /**
    * 预览修改 AMS 数量后的通道表
-   * 保留两种电机接线、离合及总微动参数，按新数量扩展或收缩表格，并提示待保存通道数
+   * 保留两种电机接线、离合及微动参数，按新数量扩展或收缩表格，并提示待保存通道数
    */
   const previewAms = () => {
     if (!IO_DRAFT || IO_SAVING) return
@@ -3547,7 +3570,7 @@
     }
   }
   /**
-   * 保存 AMS 数量、电机模式、离合时序及通道接线
+   * 保存 AMS 数量、通道微动电平、电机模式、离合时序及通道接线
    * @return {Promise<void>} 保存流程完成的 Promise
    * 只提交每个通道配置卡片字段并锁定其控件；保留待保存的五通总微动草稿
    */
@@ -3561,6 +3584,7 @@
     captureIoDraft()
     const io = IO_DRAFT.io, body = new URLSearchParams({ams: $('p-ams').value,
       io_switch: IO_SAVED.io.switch_pin,
+      io_microswitch_active_level: io.microswitch_active_level, io_buffer_switch_active_level: io.buffer_switch_active_level,
       io_clutch_enabled: io.clutch_enabled,
       io_clutch_active_level: io.clutch_active_level, io_clutch_engage_ms: io.clutch_engage_ms,
       io_clutch_release_ms: io.clutch_release_ms})
@@ -3577,10 +3601,11 @@
       body.set('io_mb' + i, normalizedPin(io.motor[i]?.[1]))
       body.set('io_clutch' + i, normalizedPin(io.clutch[i]))
       body.set('io_sw' + i, normalizedPin(io.microswitch[i]))
+      body.set('io_buffer' + i, normalizedPin(io.buffer_switch[i]))
       body.set('io_h' + i, normalizedPin(io.hall[i]))
     }
     IO_SAVING = true
-    const controls = [...document.querySelectorAll('#io-config-box :is(input, select, button)'), $('p-ams')]
+    const controls = [...document.querySelectorAll('#io-config-box :is(input, select, button)')]
     controls.forEach(el => { el.disabled = true })
     try {
       if (await postSettings(body.toString(), false)) {

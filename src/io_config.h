@@ -7,7 +7,7 @@
 
 struct IoConfig {
     int32_t motor[IO_CONFIG_MAX_CHANNELS][2]; // [通道][0=进料引脚, 1=退料引脚]，PIN_NONE 表示未配置
-    int32_t microswitch[IO_CONFIG_MAX_CHANNELS]; // 各通道微动开关引脚，PIN_NONE 表示无输入
+    int32_t microswitch[IO_CONFIG_MAX_CHANNELS]; // 各通道进料微动引脚，PIN_NONE 表示无输入
     int32_t switch_pin; // 五通总微动输入，PIN_NONE 表示不使用
     int32_t hall[IO_CONFIG_MAX_CHANNELS]; // 各通道 49E 模拟霍尔引脚，PIN_NONE 表示未配置
     int32_t clutch_enabled; // 0=独立电机，1=共享电机与电磁离合
@@ -16,6 +16,9 @@ struct IoConfig {
     int32_t clutch_active_level; // 离合闭合电平（LOW/HIGH）
     int32_t clutch_engage_ms; // 吸合后等待稳定的时长（毫秒）
     int32_t clutch_release_ms; // 释放后等待稳定的时长（毫秒）
+    int32_t buffer_switch[IO_CONFIG_MAX_CHANNELS]; // 各通道缓冲微动引脚，PIN_NONE 表示不补料
+    int32_t microswitch_active_level; // 所有通道的进料微动触发电平（LOW/HIGH）
+    int32_t buffer_switch_active_level; // 所有通道的缓冲微动触发电平（LOW/HIGH）
 };
 
 constexpr int DEFAULT_CLUTCH_DELAY_MS = 100;

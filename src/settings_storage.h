@@ -99,7 +99,7 @@ struct SettingsData {
 };
 
 // 已发布布局按原长度与 CRC 校验后迁移，保留原始记录直到用户保存
-#define SETTINGS_MAGIC_NUMBER    0x53415436
+#define SETTINGS_MAGIC_NUMBER    0x53415437
 
 // 当前启用数量；数组容量使用 IO_CONFIG_MAX_CHANNELS
 /**

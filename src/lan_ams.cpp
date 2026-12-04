@@ -374,7 +374,7 @@ bool nozzle_ready() {
 
 /**
  * 接受由热床温度和暂停状态组成的换料请求
- * 只有本会话已观察到正常打印、确认当前通道且本地空闲时才执行，记录目标通道及热床恢复温度
+ * 只有本会话已观察到正常打印、确认当前通道且没有非缓冲电机动作时才执行，记录目标通道及热床恢复温度；缓冲补料让位于换料
  */
 void begin_change() {
     const int next = report.bed - 1;
@@ -384,7 +384,7 @@ void begin_change() {
         fail("换料通道或原热床温度未知，请检查后重新确认当前通道");
         return;
     }
-    if (!BMCU_can_maintain() || !BMCU_channel_motor_ready(current_channel) ||
+    if (!BMCU_can_maintain(true) || !BMCU_channel_motor_ready(current_channel) ||
         !BMCU_channel_motor_ready(next) || CHANNEL_MODE[current_channel] == CHANNEL_MODE_OFFLINE ||
         CHANNEL_MODE[next] == CHANNEL_MODE_OFFLINE || BMCU_channel_filament_state(next) == 0) {
         fail("换料通道无料、电机未配置或本地运动尚未结束");

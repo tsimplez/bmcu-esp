@@ -53,13 +53,14 @@ enum MotorSource {
     MOTOR_MANUAL, // 手动
     MOTOR_AUTOLOAD, // 微动辅助
     MOTOR_LAN, // 局域网换料
-    MOTOR_TOTAL_SWITCH // 五通总微动辅助进料
+    MOTOR_TOTAL_SWITCH, // 五通总微动辅助进料
+    MOTOR_BUFFER_SWITCH // 通道缓冲微动补料
 };
 
 struct MotorStatus {
     int direction; // 当前目标方向：1=进料，-1=退料，0=停止，包含等待离合稳定的动作
-    MotorSource source; // 当前动作来源：打印机、手动点动、通道微动、局域网换料或五通总微动
-    int32_t remaining_ms; // -1 表示结束时间由打印机决定
+    MotorSource source; // 当前动作来源：打印机、手动、进料微动、局域网、五通总微动或缓冲微动
+    int32_t remaining_ms; // -1 表示动作不按时长结束
     int queue_position; // 0=未排队，1=下一个执行
     int queued_direction; // 排队任务的目标方向：1=进料，-1=退料，0=无排队任务
     MotorSource queued_source; // 排队任务来源，便于区分打印机和手动操作
@@ -88,7 +89,7 @@ void BMCU_apply_pullback_timeout(int motorNum, uint32_t previous_timeout_ms);
 
 bool BMCU_printer_bus_fault();
 
-bool BMCU_can_maintain();
+bool BMCU_can_maintain(bool allow_buffer_feed = false);
 
 bool BMCU_manual_pulse(int motorNum, int cmd, uint32_t duration_ms);
 

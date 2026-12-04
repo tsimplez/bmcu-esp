@@ -2887,7 +2887,7 @@ static void handle_projects_get() {
         for (int ch = 0; ch < channels; ++ch) {
             if (ch) j += ',';
             j += "[" + String(io.motor[ch][0]) + "," + String(io.motor[ch][1]) +
-                 "," + String(io.microswitch[ch]) + "," + String(io.hall[ch]) + "]";
+                 "," + String(io.microswitch[ch]) + "," + String(io.hall[ch]) + "," + String(io.buffer_switch[ch]) + "]";
         }
         j += "]}";
     }
@@ -2959,8 +2959,25 @@ static void handle_status() {
 }
 
 /**
+ * 向设置 JSON 追加完整的通道引脚数组
+ * @param json 接收字段的 JSON 对象字符串，已有其他字段
+ * @param key 字段名
+ * @param pins 按通道排列的引脚，包含停用通道
+ */
+static void append_channel_pin_list(String &json, const char *key, const int32_t *pins) {
+    json += ",\"";
+    json += key;
+    json += "\":[";
+    for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; ++i) {
+        if (i) json += ',';
+        json.concat(pins[i]);
+    }
+    json += ']';
+}
+
+/**
  * 处理设置读取请求
- * 输出时长、五通压下电平、补料方式、间隔及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线及可选引脚；返回已保存的访问码供设置页直接显示
+ * 输出时长、五通压下电平、补料方式、间隔及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线、缓冲微动引脚及两类微动电平；返回已保存的访问码供设置页直接显示
  */
 static void handle_settings_get() {
     String j = R"({"rs485":)" + String(RS485_MODE) + ",\"buslog\":" + String(BUS_LOG_ENABLE) +
@@ -3008,26 +3025,20 @@ static void handle_settings_get() {
         if (i) j += ',';
         j += "[" + String(IO_CONFIG.motor[i][0]) + "," + String(IO_CONFIG.motor[i][1]) + "]";
     }
-    j += "],\"clutch_enabled\":" + String(IO_CONFIG.clutch_enabled) +
-         ",\"shared_motor\":[" + String(IO_CONFIG.shared_motor[0]) + "," + String(IO_CONFIG.shared_motor[1]) +
-         "],\"clutch_active_level\":" + String(IO_CONFIG.clutch_active_level) +
-         ",\"clutch_engage_ms\":" + String(IO_CONFIG.clutch_engage_ms) +
-         ",\"clutch_release_ms\":" + String(IO_CONFIG.clutch_release_ms) + ",\"clutch\":[";
-    for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; i++) {
-        if (i) j += ',';
-        j += String(IO_CONFIG.clutch[i]);
-    }
-    j += "],\"microswitch\":[";
-    for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; i++) {
-        if (i) j += ',';
-        j += String(IO_CONFIG.microswitch[i]);
-    }
-    j += "],\"hall\":[";
-    for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; i++) {
-        if (i) j += ',';
-        j += String(IO_CONFIG.hall[i]);
-    }
-    j += "],\"hall_pins\":";
+    char io_fields[256];
+    snprintf(io_fields, sizeof(io_fields), "],\"clutch_enabled\":%d,\"shared_motor\":[%d,%d],"
+             "\"clutch_active_level\":%d,\"clutch_engage_ms\":%d,\"clutch_release_ms\":%d,"
+             "\"microswitch_active_level\":%d,\"buffer_switch_active_level\":%d",
+             static_cast<int>(IO_CONFIG.clutch_enabled), static_cast<int>(IO_CONFIG.shared_motor[0]),
+             static_cast<int>(IO_CONFIG.shared_motor[1]), static_cast<int>(IO_CONFIG.clutch_active_level),
+             static_cast<int>(IO_CONFIG.clutch_engage_ms), static_cast<int>(IO_CONFIG.clutch_release_ms),
+             static_cast<int>(IO_CONFIG.microswitch_active_level), static_cast<int>(IO_CONFIG.buffer_switch_active_level));
+    j += io_fields;
+    append_channel_pin_list(j, "clutch", IO_CONFIG.clutch);
+    append_channel_pin_list(j, "microswitch", IO_CONFIG.microswitch);
+    append_channel_pin_list(j, "buffer_switch", IO_CONFIG.buffer_switch);
+    append_channel_pin_list(j, "hall", IO_CONFIG.hall);
+    j += ",\"hall_pins\":";
     io_config_append_hall_pin_options(j);
     j += ",\"switch_pin\":" + String(IO_CONFIG.switch_pin) + ",\"pins\":";
     io_config_append_pin_options(j);
@@ -3268,9 +3279,28 @@ static void handle_lan_cancel() {
 }
 
 /**
+ * 检查字段是否以指定前缀和启用通道编号组成
+ * @param key 请求字段名
+ * @param prefix 要匹配的通道字段前缀
+ * @param channels 启用通道数
+ * @return 后缀为不带前导零的通道编号且在范围内时返回 true
+ */
+static bool is_channel_settings_key(const String &key, const char *prefix, const int channels) {
+    if (!key.startsWith(prefix)) return false;
+    const char *index = key.c_str() + strlen(prefix);
+    if (*index < '0' || *index > '9') return false;
+    int channel = *index++ - '0';
+    if (*index) {
+        if (!channel || *index < '0' || *index > '9' || index[1]) return false;
+        channel = channel * 10 + (*index - '0');
+    }
+    return channel < channels;
+}
+
+/**
  * 处理常规设置保存
  * 身份字段必须指定 AMS 编号；校验时长、五通补料与暂停参数、数量、并发、身份及生效模式接线，保存失败时回滚完整快照
- * 拒绝未知或重复字段；通道接线须完整提交生效模式的驱动、微动和霍尔字段，五通总微动允许单独提交输入引脚，配置由主循环应用
+ * 拒绝未知或重复字段；通道接线须完整提交生效模式的驱动、进料与缓冲微动引脚及电平、霍尔字段，五通总微动允许单独提交输入引脚，配置由主循环应用
  */
 static void handle_settings_save() {
     if (server.hasArg("rs485")) {
@@ -3300,8 +3330,8 @@ static void handle_settings_save() {
                      key == "total_switch_repeat" || key == "total_switch_interval_ms" || key == "total_switch_pause_timeout_s" ||
                      key == "motor_limit" || key == "buslog" || key == "otaurl" || key == "otanotify" ||
                      key.startsWith("io_") || key.startsWith("io-");
-        for (int ch = 0; ch < candidate_channels; ++ch)
-            if (key == "to" + String(ch) || key == "cm" + String(ch)) known = true;
+        if (!known) known = is_channel_settings_key(key, "to", candidate_channels) ||
+                            is_channel_settings_key(key, "cm", candidate_channels);
         for (int other = 0; other < arg; ++other)
             if (server.argName(other) == key) known = false;
         if (!known) {
@@ -3318,10 +3348,6 @@ static void handle_settings_save() {
                  valid_number("total_switch_repeat", 0, 1) &&
                  valid_number("total_switch_interval_ms", 1, MAX_PULSE_MS - 1) &&
                  valid_number("total_switch_pause_timeout_s", MIN_TOTAL_SWITCH_PAUSE_TIMEOUT_S, MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S) &&
-                 valid_number("io_clutch_enabled", 0, 1) &&
-                 valid_number("io_clutch_active_level", LOW, HIGH) &&
-                 valid_number("io_clutch_engage_ms", 0, MAX_CLUTCH_DELAY_MS) &&
-                 valid_number("io_clutch_release_ms", 0, MAX_CLUTCH_DELAY_MS) &&
                  valid_number("motor_limit", 1, candidate_channels);
     bool serial_valid = true;
     bool version_valid = true;
@@ -3339,11 +3365,23 @@ static void handle_settings_save() {
     bool io_config_requested = false;
     bool io_fields_valid = true;
     IoConfig candidate_io = IO_CONFIG;
-    if (valid) {
-        if (server.hasArg("io_clutch_enabled")) candidate_io.clutch_enabled = server.arg("io_clutch_enabled").toInt();
-        if (server.hasArg("io_clutch_active_level")) candidate_io.clutch_active_level = server.arg("io_clutch_active_level").toInt();
-        if (server.hasArg("io_clutch_engage_ms")) candidate_io.clutch_engage_ms = server.arg("io_clutch_engage_ms").toInt();
-        if (server.hasArg("io_clutch_release_ms")) candidate_io.clutch_release_ms = server.arg("io_clutch_release_ms").toInt();
+    const struct {
+        const char *key;
+        int32_t &value;
+        int low, high;
+    } io_numbers[] = {
+        {"io_clutch_enabled", candidate_io.clutch_enabled, 0, 1},
+        {"io_clutch_active_level", candidate_io.clutch_active_level, LOW, HIGH},
+        {"io_clutch_engage_ms", candidate_io.clutch_engage_ms, 0, MAX_CLUTCH_DELAY_MS},
+        {"io_clutch_release_ms", candidate_io.clutch_release_ms, 0, MAX_CLUTCH_DELAY_MS},
+        {"io_microswitch_active_level", candidate_io.microswitch_active_level, LOW, HIGH},
+        {"io_buffer_switch_active_level", candidate_io.buffer_switch_active_level, LOW, HIGH},
+    };
+    enum PinField { forward, reverse, clutch, feed_switch, buffer_switch, hall };
+    const char *const pin_keys[] = {"io_mf", "io_mb", "io_clutch", "io_sw", "io_buffer", "io_h"};
+    for (const auto &field : io_numbers) {
+        if (!valid_number(field.key, field.low, field.high)) valid = false;
+        else if (server.hasArg(field.key)) field.value = server.arg(field.key).toInt();
     }
     // 先识别完整请求，不能在逐通道解析过程中才发现 IO 字段
     // 同时拒绝旧页面的 io-* 拼写和未知字段，避免忽略修改却返回保存成功
@@ -3352,19 +3390,14 @@ static void handle_settings_save() {
         if (!key.startsWith("io_") && !key.startsWith("io-")) continue;
         io_requested = true;
         if (key != "io_switch") io_config_requested = true;
-        bool known = key == "io_switch" || key == "io_clutch_enabled" || key == "io_clutch_active_level" ||
-                     key == "io_clutch_engage_ms" || key == "io_clutch_release_ms" ||
-                     key == "io_shared_mf" || key == "io_shared_mb";
-        for (int ch = 0; ch < candidate_channels; ch++) {
-            if (key == "io_sw" + String(ch) || key == "io_h" + String(ch) ||
-                key == "io_clutch" + String(ch) || key == "io_mf" + String(ch) || key == "io_mb" + String(ch)) known = true;
-        }
+        bool known = key == "io_switch" || key == "io_shared_mf" || key == "io_shared_mb";
+        for (const auto &field : io_numbers) if (key == field.key) known = true;
+        for (const char *prefix : pin_keys) if (is_channel_settings_key(key, prefix, candidate_channels)) known = true;
         if (!known) io_fields_valid = false;
     }
     if (io_config_requested) {
-        for (const char *key : {"io_switch", "io_clutch_enabled", "io_clutch_active_level",
-                                "io_clutch_engage_ms", "io_clutch_release_ms"})
-            if (!server.hasArg(key)) io_fields_valid = false;
+        if (!server.hasArg("io_switch")) io_fields_valid = false;
+        for (const auto &field : io_numbers) if (!server.hasArg(field.key)) io_fields_valid = false;
         for (int direction = 0; direction < 2; ++direction) {
             const char *key = direction ? "io_shared_mb" : "io_shared_mf";
             int pin = PIN_NONE;
@@ -3378,33 +3411,28 @@ static void handle_settings_save() {
         if (int pin = PIN_NONE; parse_io_pin("io_switch", pin, true)) candidate_io.switch_pin = pin;
         else valid = false;
     }
-    for (int i = 0; i < candidate_channels; i++) {
-        const String k_forward = "io_mf" + String(i);
-        const String k_reverse = "io_mb" + String(i);
-        const String k_switch = "io_sw" + String(i);
-        const String k_hall = "io_h" + String(i);
-        const String k_clutch = "io_clutch" + String(i);
-        int pin = 0;
-        // 电机引脚也允许选「无」：切换 PCF8575 后被清空的通道可以先留空，
-        // 该通道只是暂时不能进退料，接好线再来补
-        if (server.hasArg(k_forward) && parse_motor_io_pin(k_forward, pin, !candidate_io.clutch_enabled)) candidate_io.motor[i][0] = pin;
-        else if (server.hasArg(k_forward)) valid = false;
-        if (server.hasArg(k_reverse) && parse_motor_io_pin(k_reverse, pin, !candidate_io.clutch_enabled)) candidate_io.motor[i][1] = pin;
-        else if (server.hasArg(k_reverse)) valid = false;
-        if (server.hasArg(k_clutch) && parse_motor_io_pin(k_clutch, pin, candidate_io.clutch_enabled)) candidate_io.clutch[i] = pin;
-        else if (server.hasArg(k_clutch)) valid = false;
-        if (server.hasArg(k_switch) && parse_io_pin(k_switch, pin, true)) candidate_io.microswitch[i] = pin;
-        else if (server.hasArg(k_switch)) valid = false;
-        if (server.hasArg(k_hall) && parse_io_pin(k_hall, pin, true) &&
-            io_config_hall_pin_available(pin, true)) candidate_io.hall[i] = pin;
-        else if (server.hasArg(k_hall)) valid = false;
-        if (io_config_requested && (!server.hasArg(k_switch) || !server.hasArg(k_hall) ||
-            (candidate_io.clutch_enabled ? !server.hasArg(k_clutch) :
-             !server.hasArg(k_forward) || !server.hasArg(k_reverse)))) io_fields_valid = false;
+    for (int i = 0; io_config_requested && i < candidate_channels; i++) {
+        int32_t *const pins[] = {&candidate_io.motor[i][0], &candidate_io.motor[i][1], &candidate_io.clutch[i],
+                                 &candidate_io.microswitch[i], &candidate_io.buffer_switch[i], &candidate_io.hall[i]};
+        for (int field = forward; field <= hall; ++field) {
+            char key[16];
+            snprintf(key, sizeof(key), "%s%d", pin_keys[field], i);
+            const bool driven = field == clutch ? candidate_io.clutch_enabled : !candidate_io.clutch_enabled;
+            if (!server.hasArg(key)) {
+                if (field >= feed_switch || driven) io_fields_valid = false;
+                continue;
+            }
+            // 未生效的驱动接线仍可保留；驱动引脚也允许选「无」以便日后接线
+            int pin = PIN_NONE;
+            if (field <= clutch ? parse_motor_io_pin(key, pin, driven) :
+                parse_io_pin(key, pin, true) && (field != hall || io_config_hall_pin_available(pin, true))) {
+                *pins[field] = pin;
+            } else valid = false;
+        }
     }
     if (!io_fields_valid) {
         server.send(400, "application/json",
-                    "{\"ok\":false,\"msg\":\"IO 配置字段错误或不完整，请刷新页面后重新提交全部通道引脚\"}");
+                    "{\"ok\":false,\"msg\":\"IO 配置字段错误或不完整，请刷新页面后重新提交全部通道引脚和微动电平\"}");
         return;
     }
     String io_error;
@@ -3479,7 +3507,7 @@ static void handle_settings_save() {
         return;
     }
     if (io_changed || count_changed || previous.total_switch_active_level != TOTAL_SWITCH_ACTIVE_LEVEL) BMCU_apply_io_config();
-    BMCU_apply_channel_modes();
+    else BMCU_apply_channel_modes();
     for (int i = 0; i < candidate_channels; i++) {
         if (timeout_changed[i]) BMCU_apply_pullback_timeout(i, timeout_previous_ms[i]);
     }

@@ -1,16 +1,17 @@
-# 自动材料更换控制单元（团子 BMCU-ESP）
+# 项目简介 (团子 BMCU-ESP)
+致力于统一 BMCU 固件(针对EPS32系列)
+- 全io可配置
+- 项目切换(允许有多个不同pcb)
+- 支持多种挤出机 tt电机 n20电机 电磁离合 以及 370电机
+- 模块的自由扩展
+
+非常欢迎大家来根据本项目做出独属于自己的 BMCU
 
 [交流群 1093447641 欢迎加入](https://qm.qq.com/q/hrK8NNwo6Y)
-
-## 项目简介
 
 团子 BMCU 是一套面向 3D 打印机的自动材料更换控制单元固件，实现了与 Bambu Lab 打印机的 BambuBus 通信协议
 
 > 本固件基于社区逆向工程实现，与 Bambu Lab 官方无关，仅供学习研究，非官方支持版本
-
-全io可配 支持多种挤出机 tt电机 n20电机 电磁离合 以及 370电机
-
-非常欢迎大家来根据本项目做出独属于自己的 BMCU
 
 ## 烧录教程
 1. 在 [Releases](https://github.com/tsimplez/bmcu-esp/releases) 下载对应固件；合宙 ESP32-C3 首次烧录选 `esp32c3_air-*.factory.bin` 完整镜像，后续网页 OTA 更新使用普通 `esp32c3_air-*.bin`
@@ -24,7 +25,9 @@
 ## 和打印机连接
 BMCU 先不和打印机连接 打印机
 1. AMS类型切换 AMS/AMS 2 Pro/AMS HT
-2. 版本需要 01.07.02.00 (不然就第一次有效，后续打印会失败(具体可以看这个 https://github.com/jarczakpawel/BMCU-C-PJARCZAK/blob/main/bmcu-vs-firmware-locks.md))
+2. 版本需要 01.07.02.00 
+
+(不然就第一次有效，后续打印会失败(具体可以看这个 https://github.com/jarczakpawel/BMCU-C-PJARCZAK/blob/main/bmcu-vs-firmware-locks.md))
 3. 都准备好后接线, 接线为【A - A】【B - B】【GND - GND】【24v - 24v】(这个24v可以不要，用数据线供电就行)
 
 拓竹A1打印机端 4P接口线序
@@ -32,21 +35,7 @@ BMCU 先不和打印机连接 打印机
 <img src="png/ams2.png" alt="ams2.png" height="160">
 <img src="png/ams1.png" alt="ams1.png" height="160">
 
-### 关于 485 模块
-有点容易坏
-显示 固件和打印机不匹配是正常的
-
-就亮一个灯，很多种情况可以触发 a b gnd(地)可以随便接,只要24v线不要搞错就可以
-1. web中 io没配置对
-2. ab反了 有乱码日志
-3. 烧录多次固件有时候就这样 没日志 彻底断电再插
-4. 485坏了 没日志
-
-## 进料问题
-[到五通不进料  https://b23.tv/3ujCycz](https://b23.tv/3ujCycz)
-离合型tt挤出力比较小
-
-### 扩展说明
+## 扩展说明
 - 通道微动（每个通道一个，实现自吸和耗材在线检测、辅助进料）
 - 缓冲微动（设置在各电机处）辅助送料，减轻打印机压力并减少空打情况
 - 五通总微动可在网页选择「压下补料一次」（默认）或「压住间歇补料」。两种方式共用进料时长；间歇模式在电机停下后等待设定的间隔，仍压着才启动下一轮，松开不打断已启动的一轮
@@ -97,14 +86,6 @@ BMCU 先不和打印机连接 打印机
 - M3*20沉头螺丝
 - M3*5沉头螺丝
 
-## 支持的平台
-| PlatformIO 环境 | 主控 | 说明 |
-|---|---|---|
-| `pico` | RP2040（Raspberry Pi Pico） | 默认环境设置存片内 Flash；BambuBus 走 UART0；无网页（Web 层为空实现）（看看有人用不，在ttc基础上去掉了rgb和屏幕功能。考虑删除中） |
-| `esp32s3` | ESP32-S3 | 16 MB Flash + OPI PSRAM，`default_16MB.csv` 分区；日志走 UART0（GPIO43/44）；GPIO48 的单色 WiFi 指示灯按低电平点亮 |
-| `esp32c3` | ESP32-C3 | 4 MB Flash，`min_spiffs.csv` 分区（双 OTA 槽）；默认 4 通道直连 GPIO |
-| `esp32c3_air` | 合宙 ESP32-C3 经典款 / 简约款 | 共用一个固件，同上分区与引脚方案；原生 USB 日志随 GPIO18/19 占用自动启停，板载 LED 在 GPIO12/13 |
-
 ## 关于 BMCU
 ### 通信方式说明
 1. 485(和官方AMS一样),方便(推荐)
@@ -119,6 +100,13 @@ BMCU 先不和打印机连接 打印机
 - 霍尔
 一般都是用来实现缓冲功能（可以减少对打印头的压力，打印机拉耗材更轻松）
 也可以用来实现耗材空打和检测（本项目就是）
+
+## 关于挤出机
+### 进料问题
+- [到五通不进料  https://b23.tv/3ujCycz](https://b23.tv/3ujCycz)
+- 离合型tt挤出力比较小
+- tt挤出机模型 的【tup】可用【压麦带(医院打针前压大手臂那个)】替换,规格(内径4，外径8)
+- tt挤出机模型 的齿轮可以用【滚花螺母(中间接触耗材处需要打磨一下(两个齿轮和一起(比较圆就可以)))】替换
 
 ## BOM清单
 也可以看这个清单 https://b.242499.xyz/bmcu
@@ -145,6 +133,16 @@ BMCU 先不和打印机连接 打印机
 | 温湿度模块|  | * | 可选|
 
 ### 模块使用说明
+#### 关于 485 模块
+有点容易坏
+显示 固件和打印机不匹配是正常的
+
+就亮一个灯，很多种情况可以触发 a b gnd(地)可以随便接,只要24v线不要搞错就可以
+1. web中 io没配置对
+2. ab反了 有乱码日志
+3. 烧录多次固件有时候就这样 没日志 彻底断电再插
+4. 485坏了 没日志
+
 #### PCF8575 说明
 - 只支持单纯的io输入输出（1 或者 0）
 - 支持2.5v~5.5v(板子上使用了AMS1117-3.3)
@@ -288,6 +286,12 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 
 「状态」选项卡中，点击「通道」卡片右侧的「设置」可调整同时运行电机上限、微动辅助进料、手动进退料时间和进料停止延迟，点击「保存」统一提交修改
 
+「设置 → 通道配置」可为每个启用通道选择「缓冲微动」引脚，选「无」关闭。AMS 数量下方的两个触发电平分别适用于全部通道，默认均为低电平；进料微动电平同时用于自吸与自动模式的耗材在线检测
+
+缓冲微动稳定触发后，对应电机正转补料；检测到电平恢复即停止，不使用固定补料时长。补料不要求打印中，服从并发与离合限制，并让位于打印机、手动和局域网换料动作。点击「停止」后，微动须先稳定恢复再触发。请按接线核对空闲电平与触发电平相反；输入有上拉，选择高电平触发时空闲必须可靠拉低，悬空可能触发补料
+
+旧设置升级后保留原接线和参数，新增的缓冲微动引脚默认为「无」，不会自动启用补料。五通总微动仍独立配置
+
 手动「进料」「退料」均使用设备已保存的「手动进退料时间」；各通道的「退料超时」只用于打印机自动退料，不影响手动按钮
 
 ### Home Assistant 通道控制
@@ -314,7 +318,7 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 | `/api/status` | GET | 运行状态、通道与电机状态、耗材颜色与透明度、并发上限等；`mdns` 为配置名称，`mdns_active` 为实际名称（离线或待更新时为空）；`total_switch` 中 `pressed_elapsed_s` 为持续压下秒数，`pause_elapsed_s` / `pause_timeout_s` 为暂停计时进度与对应超时，未压下或未开始对应计时的时长为 `-1` |
 | `/api/ws-token` | GET | 获取本次启动的 WebSocket 连接凭据，沿用 HTTP 同源与 localhost 跨域限制，禁止缓存 |
 | `/api/ws` | WebSocket，端口 81 | 订阅状态与霍尔增量历史，数据字段与对应 HTTP 接口一致 |
-| `/api/settings` | GET / POST | 读取 / 保存通道及五通参数；`total_switch_repeat` 为 0（单次）或 1（间歇），`total_switch_interval_ms` 为间歇模式的停机间隔（1～29999 毫秒） |
+| `/api/settings` | GET / POST | 通道接线读取 `io.buffer_switch`、`io.microswitch_active_level`、`io.buffer_switch_active_level`，随完整接线表单提交 `io_buffer0`～`io_buffer15`（仅启用通道，`255` 表示无）、`io_microswitch_active_level` 和 `io_buffer_switch_active_level`（`0`=低，`1`=高）；`total_switch_repeat` 为 0（单次）或 1（间歇），`total_switch_interval_ms` 为间歇模式的停机间隔（1～29999 毫秒） |
 | `/api/home-assistant` | GET | 读取 HA 配置，包含连接代次 `generation` 和是否已选两个状态实体 `selected`；令牌只返回是否已配置 |
 | `/api/home-assistant` | POST | 第一步保存连接，只提交 `enabled`、`url`、`token`；空令牌保留原值 |
 | `/api/home-assistant/selection` | POST | 第二步保存 `stage_entity`、`status_entity` 和当前连接的 `generation` |

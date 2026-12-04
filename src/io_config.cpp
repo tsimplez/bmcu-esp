@@ -83,17 +83,37 @@ bool io_config_clutch_valid(const IoConfig &config) {
         config.clutch_release_ms >= 0 && config.clutch_release_ms <= MAX_CLUTCH_DELAY_MS;
 }
 
+enum ChannelPinRole { FORWARD_PIN, REVERSE_PIN, FEED_SWITCH_PIN, HALL_PIN, BUFFER_SWITCH_PIN, CHANNEL_PIN_ROLE_COUNT };
+
 /**
- * 查询当前模式的通道驱动引脚
+ * 查询当前模式的通道驱动与输入引脚
  * @param config 通道配置
  * @param channel 通道编号
- * @param role 0=进料或离合，1=退料，2=微动，3=霍尔
+ * @param role 通道引脚用途
  * @return 当前模式占用的引脚，离合模式没有通道退料引脚
  */
 static int channel_pin(const IoConfig &config, const int channel, const int role) {
-    if (role == 2) return config.microswitch[channel];
-    if (role == 3) return config.hall[channel];
-    return config.clutch_enabled ? (role == 0 ? config.clutch[channel] : PIN_NONE) : config.motor[channel][role];
+    if (role == FEED_SWITCH_PIN) return config.microswitch[channel];
+    if (role == HALL_PIN) return config.hall[channel];
+    if (role == BUFFER_SWITCH_PIN) return config.buffer_switch[channel];
+    return config.clutch_enabled ? (role == FORWARD_PIN ? config.clutch[channel] : PIN_NONE) : config.motor[channel][role];
+}
+
+/**
+ * 获取通道引脚的用途名称
+ * @param config 通道配置
+ * @param role 通道引脚用途
+ * @return 用于校验错误提示的中文名称
+ */
+static const char *channel_pin_name(const IoConfig &config, const int role) {
+    switch (role) {
+        case FORWARD_PIN: return config.clutch_enabled ? "离合" : "进料";
+        case REVERSE_PIN: return "退料";
+        case FEED_SWITCH_PIN: return "进料微动";
+        case HALL_PIN: return "霍尔 ADC";
+        case BUFFER_SWITCH_PIN: return "缓冲微动";
+        default: return "";
+    }
 }
 
 /**
@@ -109,7 +129,7 @@ bool io_config_uses_pin(const IoConfig &config, const int active_channels, const
     if (pin == config.switch_pin) return true;
     if (config.clutch_enabled && (pin == config.shared_motor[0] || pin == config.shared_motor[1])) return true;
     for (int ch = 0; ch < min(active_channels, IO_CONFIG_MAX_CHANNELS); ++ch)
-        for (int role = 0; role < 4; ++role)
+        for (int role = 0; role < CHANNEL_PIN_ROLE_COUNT; ++role)
             if (pin == channel_pin(config, ch, role)) return true;
     return false;
 }
@@ -136,7 +156,7 @@ static bool pin_invalid_after_switch(const int pin, const bool i2c_configured, c
  * @param sda I2C SDA 引脚
  * @param scl I2C SCL 引脚
  * @return 被清空的引脚数量，供日志使用
- * 独立或共享电机任一脚失效就整对清成 PIN_NONE；离合、微动、霍尔和总微动单独清理，包含未启用模式的缓存接线
+ * 独立或共享电机任一脚失效就整对清成 PIN_NONE；离合、进料微动、缓冲微动、霍尔和总微动单独清理，包含未启用的缓存接线
  */
 int io_config_clear_invalid_pins(IoConfig &config, const bool i2c_configured, const int sda, const int scl) {
     int cleared = 0;
@@ -164,6 +184,10 @@ int io_config_clear_invalid_pins(IoConfig &config, const bool i2c_configured, co
         }
         if (pin_invalid_after_switch(config.microswitch[i], i2c_configured, sda, scl)) {
             config.microswitch[i] = PIN_NONE;
+            cleared++;
+        }
+        if (pin_invalid_after_switch(config.buffer_switch[i], i2c_configured, sda, scl)) {
+            config.buffer_switch[i] = PIN_NONE;
             cleared++;
         }
         if (pin_invalid_after_switch(config.hall[i], i2c_configured, sda, scl)) {
@@ -237,8 +261,8 @@ bool io_config_hall_pin_available(const int pin, const bool allow_none, const Io
  * 保留每根仍有效的引脚和未启用模式接线，仅把当前模式不可用或重复的字段置为 PIN_NONE
  */
 int io_config_sanitize_pins(IoConfig &config, const int active_channels, const IoBusConfig *bus) {
-    int32_t *pins[IO_CONFIG_MAX_CHANNELS * 4 + 3];
-    bool hall[IO_CONFIG_MAX_CHANNELS * 4 + 3] = {};
+    int32_t *pins[IO_CONFIG_MAX_CHANNELS * CHANNEL_PIN_ROLE_COUNT + 3];
+    bool hall[IO_CONFIG_MAX_CHANNELS * CHANNEL_PIN_ROLE_COUNT + 3] = {};
     int count = 0, cleared = 0;
     pins[count++] = &config.switch_pin;
     if (config.clutch_enabled) {
@@ -255,6 +279,9 @@ int io_config_sanitize_pins(IoConfig &config, const int active_channels, const I
         hall[count] = true;
         pins[count++] = &config.hall[ch];
     }
+    // 新增的缓冲微动排在已有接线之后，冲突时优先保留原有用途
+    for (int ch = 0; ch < min(active_channels, IO_CONFIG_MAX_CHANNELS); ++ch)
+        pins[count++] = &config.buffer_switch[ch];
     for (int i = 0; i < count; ++i) {
         if (*pins[i] == PIN_NONE) continue;
         bool valid = hall[i] ? io_config_hall_pin_available(*pins[i], false, bus) : io_config_pin_available(*pins[i], false, bus);
@@ -316,12 +343,12 @@ bool io_config_i2c_validate(const int sda, const int scl, const IoConfig &config
         return false;
     }
     for (int ch = 0; ch < active_channels; ch++) {
-        for (int role = 0; role < 4; role++) {
+        for (int role = 0; role < CHANNEL_PIN_ROLE_COUNT; role++) {
             const int pin = channel_pin(config, ch, role);
             if (pin == sda || pin == scl) {
                 if (error)
                     *error = io_config_pin_label(pin) + " 已被通道 " + String(ch + 1) +
-                             (role == 0 ? (config.clutch_enabled ? " 离合" : " 进料") : role == 1 ? " 退料" : role == 2 ? " 微动" : " 霍尔") + " 使用，请先修改通道配置";
+                             " " + channel_pin_name(config, role) + " 使用，请先修改通道配置";
                 return false;
             }
         }
@@ -400,11 +427,16 @@ bool io_config_validate(const IoConfig &config, const int active_channels, Strin
         if (error) *error = "电磁离合模式、电平或稳定时长无效";
         return false;
     }
+    if ((config.microswitch_active_level != LOW && config.microswitch_active_level != HIGH) ||
+        (config.buffer_switch_active_level != LOW && config.buffer_switch_active_level != HIGH)) {
+        if (error) *error = "进料微动或缓冲微动触发电平无效";
+        return false;
+    }
     if (!io_config_pin_available(config.switch_pin, true, bus)) {
         if (error) *error = "五通总微动引脚不可用：" + io_config_pin_label(config.switch_pin);
         return false;
     }
-    int assigned[IO_CONFIG_MAX_CHANNELS * 4 + 3] = {};
+    int assigned[IO_CONFIG_MAX_CHANNELS * CHANNEL_PIN_ROLE_COUNT + 3] = {};
     int assigned_count = 0;
     if (config.switch_pin != PIN_NONE) assigned[assigned_count++] = config.switch_pin;
     if (config.clutch_enabled) {
@@ -423,14 +455,14 @@ bool io_config_validate(const IoConfig &config, const int active_channels, Strin
         }
     }
     for (int ch = 0; ch < active_channels; ch++) {
-        for (int role = 0; role < 4; role++) {
+        for (int role = 0; role < CHANNEL_PIN_ROLE_COUNT; role++) {
             const int pin = channel_pin(config, ch, role);
             // "无"(PIN_NONE) 合法：切换 I2C 配置会先清空不再可用的引脚，
             // 该通道等用户在网页里补配置
-            if (role == 3 ? !io_config_hall_pin_available(pin, true, bus) : !io_config_pin_available(pin, true, bus)) {
+            if (role == HALL_PIN ? !io_config_hall_pin_available(pin, true, bus) : !io_config_pin_available(pin, true, bus)) {
                 if (error)
                     *error = String("通道 ") + String(ch + 1) + " 的" +
-                             (role == 0 ? (config.clutch_enabled ? "离合" : "进料") : role == 1 ? "退料" : role == 2 ? "微动" : "霍尔 ADC") +
+                             channel_pin_name(config, role) +
                              "引脚不可用：" + io_config_pin_label(pin);
                 return false;
             }

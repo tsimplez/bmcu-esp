@@ -49,7 +49,7 @@ struct MotorRun {
     MotorSource source = MOTOR_IDLE;   // 本次动作来源
     uint32_t end = 0;                  // 限时动作截止 millis()
     uint32_t duration = 0;             // 本次动作时长，离合稳定后才开始计时
-    bool timed = false;                // false 表示由打印机状态机持续控制
+    bool timed = false;                // false 表示由打印机或缓冲微动状态控制
     bool pending_start = false;        // 已占用通道，等待离合释放或吸合稳定
 };
 
@@ -68,9 +68,18 @@ enum class PrinterFeedState : uint8_t {
     wait_feed_request                  // 已收到非进料动作，仍需新的进料请求才能恢复
 };
 
+// 缓冲微动的防抖及网页停车互锁状态
+struct BufferSwitch {
+    uint32_t changed_at = 0;
+    int8_t raw = -1;                    // -1 输入不可用，0 已恢复，1 已触发
+    bool active = false;                 // 最近一次输入采样已确认触发
+    bool stopped = false;                // 网页停车后须稳定恢复，才允许重新触发
+};
+
 // 单通道的电机、互锁和传感器运行状态
 struct ChannelState {
     MotorRun motor;
+    BufferSwitch buffer_switch;
     uint32_t feed_stop_deadline = 0;       // 延迟停车截止 millis()
     filament_motion_state_set previous_motion = waiting;
     float pullback_start_meters = 0.0f;    // 退料开始时的耗材长度
@@ -155,6 +164,7 @@ static const char *motor_source_name(const MotorSource source) {
         case MOTOR_AUTOLOAD: return "微动辅助";
         case MOTOR_LAN: return "局域网换料";
         case MOTOR_TOTAL_SWITCH: return "五通总微动";
+        case MOTOR_BUFFER_SWITCH: return "缓冲微动";
         default: return "空闲";
     }
 }
@@ -235,10 +245,11 @@ bool BMCU_channel_motor_ready(const int motorNum) {
 
 /**
  * 启动排队中的电机动作
- * 在并发上限内依次启动队首；丢弃无效接线及已结束、换通道、缺料或被网页停止的打印机进料任务，局域网任务另按当前会话校验
+ * 在并发上限内依次启动队首，必要时让缓冲补料释放通道或并发名额
+ * 丢弃无效接线及已结束、换通道、缺料或被网页停止的打印机进料任务，局域网任务另按当前会话校验
  */
 static void run_motor_queue() {
-    while (motor_queued && BMCU_running_count() < BMCU_motor_limit()) {
+    while (motor_queued) {
         const auto job = motor_queue[0];
         if (!is_active_channel(job.channel)) {
             remove_job(0);
@@ -261,6 +272,15 @@ static void run_motor_queue() {
                !is_filament_online(job.channel))))) {
             remove_job(0);
             continue;
+        }
+        if (lan_ams_busy() && job.source != MOTOR_LAN) break;
+        if (channel_state[job.channel].motor.source == MOTOR_BUFFER_SWITCH) motorCmd(job.channel, 0);
+        if (BMCU_running_count() >= BMCU_motor_limit()) {
+            int buffer_channel = 0;
+            while (buffer_channel < active_channel_count() && channel_state[buffer_channel].motor.source != MOTOR_BUFFER_SWITCH)
+                ++buffer_channel;
+            if (buffer_channel == active_channel_count()) break;
+            motorCmd(buffer_channel, 0);
         }
         if (!motorCmd(job.channel, job.direction, job.source, job.duration)) break;
     }
@@ -392,9 +412,9 @@ void BMCU_apply_io_config() {
 }
 
 /**
- * 在主循环应用通道与五通总微动接线
+ * 在主循环应用通道与五通总微动接线及触发电平
  * 先释放所有变更输入和通道，再按接线切换控制台并绑定新引脚；离合模式、共享接线或离合接线变化时停止全部通道并清理排队，其余未变化通道保持运行
- * 总微动改线或切换压下电平时重新建立输入基线并清除暂停计时；离合新接线先保持全部断开，等待释放稳定期后才允许吸合
+ * 通道微动电平变更时独立重置其采样，总微动改线或切换压下电平时重建基线并清除暂停计时；离合新接线先保持全部断开，等待释放稳定期后才允许吸合
  */
 static void apply_io_config() {
     static int applied_switch_active_level = -1;
@@ -422,6 +442,8 @@ static void apply_io_config() {
         total_switch_feed = {};
         total_switch_pause = {};
     }
+    const bool feed_level_changed = applied_io.microswitch_active_level != IO_CONFIG.microswitch_active_level;
+    const bool buffer_level_changed = applied_io.buffer_switch_active_level != IO_CONFIG.buffer_switch_active_level;
     bool changed[IO_CONFIG_MAX_CHANNELS] = {};
     if (clutch_changed) {
         shared_motor.stop();
@@ -429,20 +451,28 @@ static void apply_io_config() {
     }
     // 先释放所有变更/停用通道，再绑定新引脚，避免引脚交换时旧通道拉低新输出
     for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; i++) {
-        changed[i] = clutch_changed || (i < applied_channels) != (i < channels) ||
+        const bool enabled_changed = (i < applied_channels) != (i < channels);
+        const bool buffer_changed = enabled_changed || applied_io.buffer_switch[i] != IO_CONFIG.buffer_switch[i];
+        changed[i] = clutch_changed || enabled_changed ||
                      (i < channels && ((!IO_CONFIG.clutch_enabled &&
                                         (applied_io.motor[i][0] != IO_CONFIG.motor[i][0] ||
                                          applied_io.motor[i][1] != IO_CONFIG.motor[i][1])) ||
-                                       applied_io.microswitch[i] != IO_CONFIG.microswitch[i]));
+                                       applied_io.microswitch[i] != IO_CONFIG.microswitch[i] || buffer_changed));
+        auto &ch = channel_state[i];
+        if (changed[i] || feed_level_changed) ch.msw_previous = ch.msw_raw = -1;
+        if (changed[i] || buffer_level_changed) {
+            const bool stopped = ch.buffer_switch.stopped;
+            ch.buffer_switch = {};
+            if (!buffer_changed && !buffer_level_changed) ch.buffer_switch.stopped = stopped;
+            if (ch.motor.source == MOTOR_BUFFER_SWITCH) motorCmd(i, 0);
+        }
         if (!changed[i]) continue;
         BMCU_stop_motor(i);
         motors[i].setPins(PIN_NONE, PIN_NONE);
         if (i < applied_channels && applied_io.microswitch[i] != PIN_NONE)
             pinMode_PCF8575(applied_io.microswitch[i], INPUT);
-        auto &ch = channel_state[i];
-        ch.previous_motion = waiting;
-        ch.msw_previous = ch.msw_raw = -1;
-        ch.msw_raw_time = 0;
+        if (i < applied_channels && applied_io.buffer_switch[i] != PIN_NONE)
+            pinMode_PCF8575(applied_io.buffer_switch[i], INPUT);
     }
     if (clutch_changed) shared_motor.setPins(PIN_NONE, PIN_NONE);
     hal_console_begin(); // 旧通道已释放，新通道接管引脚前完成控制台切换
@@ -457,9 +487,9 @@ static void apply_io_config() {
         } else {
             motors[i].setPins(IO_CONFIG.motor[i][0], IO_CONFIG.motor[i][1]);
         }
-        const int pin = IO_CONFIG.microswitch[i];
-        if (pin != PIN_NONE)
-            pinMode_PCF8575(pin, IS_PCF8575_VIRTUAL_PIN(pin) ? INPUT : INPUT_PULLUP);
+        for (const int pin : {IO_CONFIG.microswitch[i], IO_CONFIG.buffer_switch[i]}) {
+            if (pin != PIN_NONE) pinMode_PCF8575(pin, IS_PCF8575_VIRTUAL_PIN(pin) ? INPUT : INPUT_PULLUP);
+        }
     }
     if (switch_changed && IO_CONFIG.switch_pin != PIN_NONE)
         pinMode_PCF8575(IO_CONFIG.switch_pin,
@@ -475,6 +505,7 @@ static void apply_io_config() {
         }
     }
     applied_switch_active_level = TOTAL_SWITCH_ACTIVE_LEVEL;
+    if (io_apply_pending) BMCU_apply_channel_modes();
     io_apply_pending = false;
 }
 
@@ -514,37 +545,49 @@ int BMCU_channel_filament_state(const int motorNum) {
 }
 
 /**
+ * 读取通道微动的触发状态
+ * @param pin 已校验的主控或扩展输入引脚，允许 PIN_NONE
+ * @param active_level 配置的触发电平
+ * @return 1=触发，0=恢复，-1=未配置或读取失败
+ * 扩展器可能在读操作中离线，不能把读失败返回的 LOW 当作有效输入
+ */
+static int8_t read_channel_switch(const int pin, const int active_level) {
+    if (pin == PIN_NONE) return -1;
+    const int level = digitalRead_PCF8575(pin);
+    if (IS_PCF8575_VIRTUAL_PIN(pin) && !PCF8575_pin_is_online(pin)) return -1;
+    return level == active_level ? 1 : 0;
+}
+
+/**
  * 按通道模式刷新在线状态
- * 在线模式直接标记有料；自动模式读取微动后检查所属芯片状态，离线或读取失败时标记无料；其余模式标记无料
+ * 在线模式直接标记有料；自动模式按进料微动触发电平检测，输入离线或读取失败时标记无料；其余模式标记无料
  */
 void BMCU_apply_channel_modes() {
     for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; i++) {
         const bool enabled = i < active_channel_count();
         bool online_now = enabled && CHANNEL_MODE[i] == CHANNEL_MODE_ONLINE;
-        if (enabled && CHANNEL_MODE[i] == CHANNEL_MODE_AUTO &&
-            IO_CONFIG.microswitch[i] != PIN_NONE) {
-            int pin = IO_CONFIG.microswitch[i];
-            online_now = !digitalRead_PCF8575(pin) &&
-                         (!IS_PCF8575_VIRTUAL_PIN(pin) || PCF8575_pin_is_online(pin));
-        }
+        if (enabled && CHANNEL_MODE[i] == CHANNEL_MODE_AUTO)
+            online_now = read_channel_switch(IO_CONFIG.microswitch[i], IO_CONFIG.microswitch_active_level) == 1;
         set_filament_online(i / 4, i % 4, online_now);
     }
 }
 
 /**
- * 判断当前是否允许维护操作
- * @return true 表示可以安全修改配置或升级
- * 要求没有电机排队或运行、离合释放稳定期已结束、所有通道处于停止且打印机状态为 waiting；局域网换料等待确认时也禁止维护
+ * 判断当前是否允许维护操作或启动自动局域网换料
+ * @param allow_buffer_feed 仅自动局域网换料可设为 true，允许抢占正在补料的缓冲微动
+ * @return 没有冲突的运行、排队或换料动作时返回 true
+ * 改配置和升级要求所有通道停止且离合稳定；换料可在缓冲补料期间开始，主循环让出电机后仍按原离合时序驱动
  */
-bool BMCU_can_maintain() {
-    if (lan_ams_busy()) return false;
-    // 手动维护不再因为打印机总线近期有通信而被拒绝，只检查本地运动状态
-    if (BMCU_running_count() || motor_queued) return false;
-    if (applied_io.clutch_enabled && clutch_drive.phase != ClutchPhase::idle) return false;
+bool BMCU_can_maintain(const bool allow_buffer_feed) {
+    if (lan_ams_busy() || motor_queued) return false;
+    bool buffer_running = false;
     for (int i = 0; i < active_channel_count(); i++) {
-        if (!motors[i].getStopState() || get_filament_motion(i) != waiting) return false;
+        const auto &m = channel_state[i].motor;
+        const bool buffer_only = allow_buffer_feed && m.source == MOTOR_BUFFER_SWITCH;
+        if (get_filament_motion(i) != waiting || (!buffer_only && (m.direction || !motors[i].getStopState()))) return false;
+        buffer_running |= buffer_only;
     }
-    return true;
+    return buffer_running || !applied_io.clutch_enabled || clutch_drive.phase == ClutchPhase::idle;
 }
 
 /**
@@ -710,7 +753,8 @@ void BMCU_request_stop_motor(const int motorNum) {
  * @param cmd 1=进料，-1=退料
  * @param duration_ms 点动时长（毫秒）
  * @return true 表示已加入电机队列，等待主循环启动
- * 检查本地运行、停止请求、排队和引脚状态，局域网换料期间拒绝点动；网页停止后的重复打印机进料不接管点动，有效的新动作仍可接管
+ * 检查本地运行、停止请求、排队和引脚状态，局域网换料期间拒绝点动；缓冲补料可由已入队的手动点动抢占
+ * 网页停止后的重复打印机进料不接管点动，有效的新动作仍可接管
  */
 bool BMCU_manual_pulse(const int motorNum, const int cmd, const uint32_t duration_ms) {
     if (lan_ams_busy()) return false;
@@ -718,7 +762,7 @@ bool BMCU_manual_pulse(const int motorNum, const int cmd, const uint32_t duratio
         duration_ms >= MAX_PULSE_MS)
         return false;
     const auto &ch = channel_state[motorNum];
-    if (ch.motor.direction || ch.stop_requested || queue_position(motorNum) ||
+    if ((ch.motor.direction && ch.motor.source != MOTOR_BUFFER_SWITCH) || ch.stop_requested || queue_position(motorNum) ||
         !BMCU_channel_motor_ready(motorNum))
         return false;
     return queue_motor_job(motorNum, cmd, MOTOR_MANUAL, duration_ms);
@@ -729,10 +773,10 @@ bool BMCU_manual_pulse(const int motorNum, const int cmd, const uint32_t duratio
  * @param motorNum 通道编号
  * @param cmd 1=正转，-1=反转，0=停止
  * @param source 动作来源
- * @param duration_ms 限时动作时长，0 表示不自动停止
+ * @param duration_ms 限时动作时长，0 表示不按时长停止
  * @return true 表示命令已执行或已排队
  * 打印机可接管本通道；同方向不重复驱动，同来源重复命令不续期；普通电机直接换向，离合模式先停车、释放并重新吸合后换向
- * 并发名额不足时通道和五通微动辅助均拒绝，其他来源按通道合并排队并在启动后计时；故障总线不能启动打印机任务，局域网任务仅允许当前会话通道
+ * 并发名额不足时所有微动辅助均不排队，其他来源按通道合并排队并在启动后计时；故障总线不能启动打印机任务，局域网任务仅允许当前会话通道
  * 网页停止后的打印机进料在恢复条件满足前拒绝启动或排队，手动进退料不受此限制；离合稳定期独占共享电机，限时动作从实际转动后计时
  * 五通间歇补料从本轮电机实际停止后开始计间隔
  */
@@ -771,7 +815,7 @@ bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const
     if (source != MOTOR_PRINTER &&
         ((m.direction && m.source != source) || (pos && motor_queue[pos - 1].source != source))) return false;
     if (!m.direction && (BMCU_running_count() >= BMCU_motor_limit() || (motor_queued && pos != 1))) {
-        if (source == MOTOR_AUTOLOAD || source == MOTOR_TOTAL_SWITCH) return false;
+        if (source == MOTOR_AUTOLOAD || source == MOTOR_TOTAL_SWITCH || source == MOTOR_BUFFER_SWITCH) return false;
         return queue_motor_job(motorNum, cmd, source, duration_ms);
     }
     if (pos) remove_job(pos - 1);
@@ -843,6 +887,7 @@ static void motor_tick() {
         auto &ch = channel_state[i];
         auto &m = ch.motor;
         if (ch.stop_requested) {
+            if (IO_CONFIG.buffer_switch[i] != PIN_NONE) ch.buffer_switch.stopped = true;
             if (TOTAL_SWITCH_REPEAT && (total_switch_feed.channel == i ||
                 (total_switch_triggered && i == (lan_ams_enabled() ? lan_ams_active_channel() : get_now_filament_num())))) {
                 total_switch_feed = {};
@@ -1195,7 +1240,7 @@ static bool autoload_blocked(const int motorNum) {
 /**
  * 检测微动开关并触发自动进料
  * 轮询各通道微动状态，读取后检查所属扩展芯片状态并做 30ms 防抖；自动模式下由无料变有料触发辅助进料
- * 离线或读取失败时清除有料及防抖状态，恢复后的首次读数只建立基线；五通进料不受通道自吸设置影响，通道无料时仍停止
+ * 按进料微动的配置电平判断有料；输入离线或读取失败时清除有料及防抖，恢复后的首次读数只建立基线；五通进料不受通道自吸设置影响，通道无料时仍停止
  */
 void check_microswitch_status() {
     const uint32_t now = millis();
@@ -1218,20 +1263,16 @@ void check_microswitch_status() {
             ch.msw_previous = ch.msw_raw = -1;
             continue;
         }
-        // sw 微动高低电平 默认拉低是在线；离线读取不访问总线
-        const bool sw = digitalRead_PCF8575(pin);
-        // 读取本身也可能发现断线，不能把失败返回的低电平当作有料
-        if (IS_PCF8575_VIRTUAL_PIN(pin) && !PCF8575_pin_is_online(pin)) {
+        const int8_t raw = read_channel_switch(pin, IO_CONFIG.microswitch_active_level);
+        if (raw < 0) {
             ch.msw_previous = ch.msw_raw = -1;
             set_filament_online(i / 4, i % 4, false);
             continue;
         }
 
-        const bool online = !sw;
-        set_filament_online(i / 4, i % 4, online); // 通道状态立即生效，界面实时刷新
+        set_filament_online(i / 4, i % 4, raw == 1); // 通道状态立即生效，界面实时刷新
 
         // 无料→有料需要稳定一段时间才算有效插入，避免开关抖动反复触发
-        const int8_t raw = online ? 1 : 0;
         if (raw != ch.msw_raw) {
             ch.msw_raw = raw;
             ch.msw_raw_time = now;
@@ -1251,6 +1292,64 @@ void check_microswitch_status() {
 }
 
 // ------------------------------ 总微动(五通) end ------------------------------
+
+/**
+ * 轮询一个已配置的缓冲微动输入并处理停车
+ * 每轮最多读取一个通道，限制额外的 I2C 事务；触发需防抖，读到恢复或无效立即停车
+ * 网页停止后的互锁仅在有效的恢复电平稳定后清除，不因扩展器掉线而解锁
+ */
+static void sample_buffer_switch() {
+    static int next_channel = 0;
+    const int count = active_channel_count();
+    for (int scanned = 0; scanned < count; ++scanned) {
+        if (next_channel >= count) next_channel = 0;
+        const int channel = next_channel++;
+        const int pin = IO_CONFIG.buffer_switch[channel];
+        if (pin == PIN_NONE) continue;
+        auto &ch = channel_state[channel];
+        auto &sw = ch.buffer_switch;
+        const int8_t raw = read_channel_switch(pin, IO_CONFIG.buffer_switch_active_level);
+        const uint32_t now = millis();
+        if (raw != sw.raw) {
+            sw.raw = raw;
+            sw.changed_at = now;
+        }
+        const bool stable = now - sw.changed_at >= MSW_DEBOUNCE_MS;
+        sw.active = raw == 1 && stable;
+        if (raw == 0 && stable) sw.stopped = false;
+        if (!sw.active && ch.motor.source == MOTOR_BUFFER_SWITCH) motorCmd(channel, 0);
+        break;
+    }
+}
+
+/**
+ * 在优先动作和队列处理后，尝试使用空闲电机为持续触发的缓冲微动补料
+ * 不排队，启动前复核输入；局域网换料或输入芯片离线仅停止缓冲来源的动作，不干扰其他来源
+ */
+static void service_buffer_feed() {
+    const bool lan_busy = lan_ams_busy();
+    for (int channel = 0; channel < active_channel_count(); ++channel) {
+        const int pin = IO_CONFIG.buffer_switch[channel];
+        if (pin == PIN_NONE) continue;
+        auto &ch = channel_state[channel];
+        if (IS_PCF8575_VIRTUAL_PIN(pin) && !PCF8575_pin_is_online(pin)) {
+            ch.buffer_switch.active = false;
+            ch.buffer_switch.raw = -1;
+        }
+        if (lan_busy || !ch.buffer_switch.active) {
+            if (ch.motor.source == MOTOR_BUFFER_SWITCH) motorCmd(channel, 0);
+            continue;
+        }
+        if (ch.motor.direction || ch.buffer_switch.stopped || get_filament_motion(channel) != waiting ||
+            motor_queued || BMCU_running_count() >= BMCU_motor_limit() || !BMCU_channel_motor_ready(channel)) continue;
+        if (read_channel_switch(pin, IO_CONFIG.buffer_switch_active_level) != 1) {
+            ch.buffer_switch.active = false;
+            ch.buffer_switch.raw = -1;
+            continue;
+        }
+        motorCmd(channel, 1, MOTOR_BUFFER_SWITCH);
+    }
+}
 
 /**
  * BMCU系统初始化
@@ -1279,13 +1378,14 @@ void BMCU_init() {
 /**
  * BMCU主运行逻辑
  * 先应用待处理接线并探测扩展芯片，采样五通状态并按最新打印机状态检查暂停及补料；处理停止请求、打印机目标和共用队列，有线总线故障取消打印机运行及排队，保留本地手动任务
- * 双空接线时由局域网会话提供换料目标，跳过有线状态机，仍使用共用定时和队列保护；所有动作提交完成后推进非阻塞离合切换
+ * 双空接线时由局域网会话提供换料目标，跳过有线状态机；两种模式都轮询缓冲微动，让补料避让打印机、手动和换料，最后推进非阻塞离合切换
  */
 void BMCU_run() {
     if (io_apply_pending) apply_io_config();
     PCF8575_poll();
     sample_total_switch();
     motor_tick();
+    sample_buffer_switch();
     if (lan_ams_enabled()) {
         lan_ams_run();
         update_total_switch_pause(millis());
@@ -1293,6 +1393,7 @@ void BMCU_run() {
         track_total_switch_feed(channel);
         try_total_switch_feed(channel);
         run_motor_queue();
+        service_buffer_feed();
         run_clutch_drive();
         return;
     }
@@ -1361,6 +1462,7 @@ void BMCU_run() {
 
     BMCU_motion(); // 处理电机运动
     run_motor_queue();
+    service_buffer_feed();
     run_clutch_drive();
 }
 
@@ -1368,7 +1470,7 @@ void BMCU_run() {
  * 电机运动逻辑
  * 按打印机目标方向接管或切换电机；重复请求保持运行，达到当前驱动模式的有效并发上限时排队；离合稳定中的预约动作同样参与停止和接管
  * 网页停止后的重复进料跳过整个进料分支，保持停止且不接管或中断手动点动
- * 明确的 07/00 停止供料跳过普通进料结束延迟；定时退料仅可被在线通道的新进料请求切换，待机时保留手动、通道和五通微动的限时动作，并允许尝试下一轮五通补料
+ * 明确的 07/00 停止供料跳过普通进料结束延迟；定时退料仅可被在线通道的新进料请求切换，待机时保留手动、进料和五通微动的限时动作以及缓冲补料，并允许尝试下一轮五通补料
  */
 void BMCU_motion() {
     if (printer_bus_fault) {
@@ -1405,7 +1507,8 @@ void BMCU_motion() {
     }
 
     const bool execute_motion = channel_switch_ready(cur) || m.direction != 0;
-    if (act == waiting && (m.source == MOTOR_MANUAL || m.source == MOTOR_AUTOLOAD || m.source == MOTOR_TOTAL_SWITCH)) return;
+    if (act == waiting && (m.source == MOTOR_MANUAL || m.source == MOTOR_AUTOLOAD ||
+                           m.source == MOTOR_TOTAL_SWITCH || m.source == MOTOR_BUFFER_SWITCH)) return;
 
     switch (act) {
         case need_pull_back:

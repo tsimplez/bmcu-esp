@@ -112,9 +112,17 @@ static_assert(sizeof(HallDetectionConfig) == 8 && sizeof(LanAmsConfig) == 68, "�
 constexpr size_t LEGACY_CLUTCH_RECORD_SIZE = 980;
 constexpr size_t LEGACY_PAUSE_RECORD_SIZE = 984;
 constexpr size_t LEGACY_NAMED_RECORD_SIZE = 1116;
-static_assert(offsetof(SettingsData, checksum) == 144 && offsetof(SettingsData, total_switch_pause_timeout_s) == LEGACY_CLUTCH_RECORD_SIZE &&
-              offsetof(SettingsData, total_switch_repeat) == LEGACY_PAUSE_RECORD_SIZE &&
-              sizeof(SettingsData) == LEGACY_PAUSE_RECORD_SIZE + 8, "与历史设置共用的记录前缀发生变化");
+constexpr size_t LEGACY_REPEAT_RECORD_SIZE = 992;
+constexpr size_t LEGACY_CLUTCH_IO_END = 692; // 离合版旧布局的 IO 结束位置，也是 I2C 字段的起点
+constexpr size_t CHANNEL_SWITCH_IO_SIZE = sizeof(IoConfig::buffer_switch) + 2 * sizeof(int32_t);
+constexpr size_t SETTINGS_READ_CAPACITY = sizeof(SettingsData) > LEGACY_NAMED_RECORD_SIZE
+                                              ? sizeof(SettingsData) : LEGACY_NAMED_RECORD_SIZE;
+static_assert(offsetof(SettingsData, checksum) == 144 &&
+              offsetof(SettingsData, io_config) + offsetof(IoConfig, buffer_switch) == LEGACY_CLUTCH_IO_END &&
+              offsetof(SettingsData, pcf_sda) == LEGACY_CLUTCH_IO_END + CHANNEL_SWITCH_IO_SIZE &&
+              offsetof(SettingsData, total_switch_pause_timeout_s) == LEGACY_CLUTCH_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE &&
+              offsetof(SettingsData, total_switch_repeat) == LEGACY_PAUSE_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE &&
+              sizeof(SettingsData) == LEGACY_REPEAT_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE, "与历史设置共用的记录布局发生变化");
 struct LegacyFormat {
     uint32_t magic;
     size_t size;
@@ -197,7 +205,7 @@ int32_t migrate_pin(const int32_t pin, const bool single_device) {
  * @param bytes 已校验的原始记录
  * @param format 对应历史布局
  * @param out 已填入当前默认值的候选设置
- * 仅覆盖旧布局已有字段，新增离合、身份、霍尔及五通参数使用候选默认值，不写入持久化存储
+ * 仅覆盖旧布局已有字段，新增离合、身份、霍尔、五通参数和通道微动字段使用候选默认值，不写入持久化存储
  */
 void copy_legacy(const uint8_t *bytes, const LegacyFormat &format, SettingsData &out) {
     memcpy(out.pullback_timeout, bytes, 64);
@@ -244,24 +252,38 @@ void copy_legacy(const uint8_t *bytes, const LegacyFormat &format, SettingsData 
 }
 
 /**
+ * 复制已校验的离合版历史记录，跳过新插入的通道微动设置
+ * @param bytes 已通过原布局校验的历史记录
+ * @param size 旧布局中需要保留的前缀长度，不包括废弃的项目名
+ * @param out 已填入当前默认值的迁移目标
+ */
+void copy_legacy_clutch(const uint8_t *bytes, const size_t size, SettingsData &out) {
+    auto *dest = reinterpret_cast<uint8_t *>(&out);
+    memcpy(dest, bytes, LEGACY_CLUTCH_IO_END);
+    memcpy(dest + offsetof(SettingsData, pcf_sda), bytes + LEGACY_CLUTCH_IO_END, size - LEGACY_CLUTCH_IO_END);
+}
+
+/**
  * 校验并迁移已发布及开发提交的历史设置记录
  * @param bytes 原始记录缓冲区
  * @param length 实际读取的字节数
  * @param out 使用当前默认值初始化的候选设置
  * @param padded 是否允许固定 Flash 扇区的全 0xFF 尾部填充
  * @return 找到原格式且完整 CRC 正确时返回 true，否则保留候选和原始记录
- * 先按原布局验证，再迁移字段；兼容同魔数不同长度和早期序列号对齐，旧记录沿用单次补料及默认间隔，不执行写入
+ * 先按原布局验证，再迁移字段；兼容同魔数不同长度和早期序列号对齐，保留已有五通补料模式和间隔，旧布局没有的字段使用默认值，不执行写入
  */
 bool settings_migrate_record(const uint8_t *bytes, const size_t length, SettingsData &out, const bool padded = false) {
     if (!bytes) return false;
     // 离合版起共用同一前缀；v26.11.25 的项目名虽不使用，仍须按含项目名的原长度校验 CRC
     constexpr size_t checksum = offsetof(SettingsData, checksum);
-    if (matches_format(bytes, length, 0x53415432, LEGACY_CLUTCH_RECORD_SIZE, checksum, padded)) {
-        memcpy(&out, bytes, LEGACY_CLUTCH_RECORD_SIZE);
+    if (matches_format(bytes, length, 0x53415436, LEGACY_REPEAT_RECORD_SIZE, checksum, padded)) {
+        copy_legacy_clutch(bytes, LEGACY_REPEAT_RECORD_SIZE, out);
+    } else if (matches_format(bytes, length, 0x53415432, LEGACY_CLUTCH_RECORD_SIZE, checksum, padded)) {
+        copy_legacy_clutch(bytes, LEGACY_CLUTCH_RECORD_SIZE, out);
     } else if (matches_format(bytes, length, 0x53415433, LEGACY_PAUSE_RECORD_SIZE, checksum, padded) ||
                matches_format(bytes, length, 0x53415434, LEGACY_NAMED_RECORD_SIZE, checksum, padded) ||
                matches_format(bytes, length, 0x53415435, LEGACY_PAUSE_RECORD_SIZE, checksum, padded)) {
-        memcpy(&out, bytes, LEGACY_PAUSE_RECORD_SIZE);
+        copy_legacy_clutch(bytes, LEGACY_PAUSE_RECORD_SIZE, out);
     } else {
         for (const LegacyFormat &format : LEGACY_FORMATS) {
             if (!matches_format(bytes, length, format.magic, format.size, format.checksum_offset, padded)) continue;
@@ -476,6 +498,10 @@ static void apply_settings_values(const SettingsData& data) {
 
     // 先加载整组候选接线，再交叉校验，避免用旧总线引脚误判新配置
     IoConfig loaded = data.io_config;
+    if (loaded.microswitch_active_level != LOW && loaded.microswitch_active_level != HIGH)
+        loaded.microswitch_active_level = LOW;
+    if (loaded.buffer_switch_active_level != LOW && loaded.buffer_switch_active_level != HIGH)
+        loaded.buffer_switch_active_level = LOW;
     if (!io_config_clutch_valid(loaded)) {
         if (loaded.clutch_enabled != 0 && loaded.clutch_enabled != 1) loaded.clutch_enabled = 0;
         if (loaded.clutch_active_level != LOW && loaded.clutch_active_level != HIGH) loaded.clutch_active_level = HIGH;
@@ -501,7 +527,7 @@ static void apply_settings_values(const SettingsData& data) {
     io_config_set_clutch_defaults(unused);
     unused.switch_pin = PIN_NONE;
     for (int ch = 0; ch < IO_CONFIG_MAX_CHANNELS; ++ch) {
-        unused.motor[ch][0] = unused.motor[ch][1] = unused.microswitch[ch] = unused.hall[ch] = PIN_NONE;
+        unused.motor[ch][0] = unused.motor[ch][1] = unused.microswitch[ch] = unused.hall[ch] = unused.buffer_switch[ch] = PIN_NONE;
     }
     String io_error;
     IoBusConfig bus{BUS_RX, BUS_TX, BUS_DE, RS485_MODE, PCF_SDA, PCF_SCL};
@@ -540,7 +566,7 @@ static bool load_settings_record(SettingsData &data, bool &empty) {
 #if defined(ARDUINO_ARCH_RP2040)
     padded = true;
 #endif
-    uint8_t bytes[LEGACY_NAMED_RECORD_SIZE];
+    uint8_t bytes[SETTINGS_READ_CAPACITY];
     if (!padded && stored_size > sizeof(bytes)) return false;
     const size_t length = min(static_cast<size_t>(stored_size), sizeof(bytes));
     hal_storage_read(HAL_REGION_SETTINGS, bytes, static_cast<uint32_t>(length));
@@ -701,7 +727,8 @@ bool settings_save_snapshot(const SettingsData &candidate) {
 
 /**
  * 恢复所有设置默认值
- * 接线和 AMS 数量复用平台默认项目；霍尔检测使用默认值，全部 AMS 使用自动序列号和默认版本，OTA 恢复默认发布目录
+ * 接线和 AMS 数量复用平台默认项目；两类通道微动恢复低电平触发，缓冲微动引脚不配置
+ * 霍尔检测使用默认值，全部 AMS 使用自动序列号和默认版本，OTA 恢复默认发布目录
  * 清空局域网配对凭据并恢复默认换料参数；五通总微动恢复 LOW 压下、单次补料及默认进料时长、间隔和暂停超时
  * 本函数不直接写存储
  */
@@ -791,6 +818,8 @@ void settings_log_all() {
                  AMS_VERSION[ams][0], AMS_VERSION[ams][1], AMS_VERSION[ams][2], AMS_VERSION[ams][3]);
     }
     LOG_MAIN("[settings] AMS 数量=%d，手动进退料点动时长=%dms", AMS_COUNT, MANUAL_PULSE_MS);
+    LOG_MAIN("[settings] 通道微动触发电平：进料=%s，缓冲=%s",
+             IO_CONFIG.microswitch_active_level == HIGH ? "HIGH" : "LOW", IO_CONFIG.buffer_switch_active_level == HIGH ? "HIGH" : "LOW");
     LOG_MAIN("[settings] 电磁离合=%s，同时运行电机上限=%d", IO_CONFIG.clutch_enabled ? "已启用" : "已关闭",
              IO_CONFIG.clutch_enabled ? 1 : MOTOR_LIMIT);
     if (IO_CONFIG.clutch_enabled)
@@ -804,14 +833,16 @@ void settings_log_all() {
         LOG_MAIN("[settings] I2C 总线未配置，PCF8575/温湿度模块不启用");
     for (int i = 0; i < active_channel_count(); i++) {
         if (IO_CONFIG.clutch_enabled)
-            LOG_MAIN("[settings] 通道 %d IO=离合%s/微动%s/霍尔%s", i + 1,
+            LOG_MAIN("[settings] 通道 %d IO=离合%s/进料微动%s/缓冲微动%s/霍尔%s", i + 1,
                      io_config_pin_label(IO_CONFIG.clutch[i]).c_str(),
                      io_config_pin_label(IO_CONFIG.microswitch[i]).c_str(),
+                     io_config_pin_label(IO_CONFIG.buffer_switch[i]).c_str(),
                      io_config_pin_label(IO_CONFIG.hall[i]).c_str());
-        else LOG_MAIN("[settings] 通道 %d IO=进料%s/退料%s/微动%s/霍尔%s", i + 1,
+        else LOG_MAIN("[settings] 通道 %d IO=进料%s/退料%s/进料微动%s/缓冲微动%s/霍尔%s", i + 1,
                  io_config_pin_label(IO_CONFIG.motor[i][0]).c_str(),
                  io_config_pin_label(IO_CONFIG.motor[i][1]).c_str(),
                  io_config_pin_label(IO_CONFIG.microswitch[i]).c_str(),
+                 io_config_pin_label(IO_CONFIG.buffer_switch[i]).c_str(),
                  io_config_pin_label(IO_CONFIG.hall[i]).c_str());
         LOG_MAIN("[settings] 通道 %d 霍尔下限=%u，上限=%u，超时=%lu 秒（0=关闭）", i + 1,
                  static_cast<unsigned>(HALL_DETECTION[i].lower), static_cast<unsigned>(HALL_DETECTION[i].upper),
