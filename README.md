@@ -7,7 +7,10 @@
 
 非常欢迎大家来根据本项目做出独属于自己的 BMCU
 
-[交流群 1093447641 欢迎加入](https://qm.qq.com/q/hrK8NNwo6Y)
+- [交流群 1093447641 欢迎加入](https://qm.qq.com/q/hrK8NNwo6Y)
+- [BOM清单 https://b.242499.xyz/bmcu](https://b.242499.xyz/bmcu)
+- [pcb https://oshwhub.com/tz_simple/project_vsifmgrt](https://oshwhub.com/tz_simple/project_vsifmgrt)
+- [挤出机模型地址 https://makerworld.com.cn/zh/models/3120969](https://makerworld.com.cn/zh/models/3120969)
 
 团子 BMCU 是一套面向 3D 打印机的自动材料更换控制单元固件，实现了与 Bambu Lab 打印机的 BambuBus 通信协议
 
@@ -108,6 +111,18 @@ BMCU 先不和打印机连接 打印机
 - 霍尔
 一般都是用来实现缓冲功能（可以减少对打印头的压力，打印机拉耗材更轻松）
 也可以用来实现耗材空打和检测（本项目就是）
+
+### 网页布局与日志
+
+- 页头「网页连接」同时显示当前模式（WebSocket 或 HTTP 轮询）与连接状态，点击可打开「网页设置」并定位到「网页通信方式」
+- 右上角「网页设置 → 布局方式」可选自动、水平优先或垂直，只保存在当前浏览器。自动在窗口宽度达到 1200 CSS 像素时并排，水平优先从 960 CSS 像素开始，低于该宽度仍用单列
+- 横排时状态、设置和日志都铺满窗口可用宽度。状态页左侧为「通道」，右侧上下排列「I2C 设备与温湿度」和「运行状态」；设置页左列为通信方式、I2C 总线和五通总微动，中列为通道配置，右列为 AMS 序列号与版本、设备操作
+- 日志页宽窗默认同时显示主板和 BambuBus 日志，也可单独查看一路；窄窗可点「同时显示」上下查看。两路各自筛选、滚动、清空和下载，同时显示不会开启 BambuBus 原始报文记录
+
+### Home Assistant 打印机状态
+
+- 在「选择打印机实体」中选择一台打印机，可填入同机的当前阶段、打印状态和挤出机耗材实体。找不到或有多项匹配的字段留空，也可手动调整；点「保存实体选择」才生效
+- 挤出机耗材状态可留空。保存 `binary_sensor.*_extruder_filament` 后，页头显示有料、无料或未知，只用于显示，不参与电机控制；升级保留原 HA 连接和两项打印状态实体
 
 ## 关于挤出机
 ### 进料问题
@@ -292,7 +307,7 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 | 接口 | 方法 | 用途 |
 |---|---|---|
 | `/manifest.webmanifest`、`/sw.js`、`/offline.html`、`/icons/*` | GET | 构建时编入固件的应用清单、Service Worker、离线说明和图标 |
-| `/api/status` | GET | 运行状态、通道与电机状态、耗材颜色与透明度、并发上限等；`mdns` 为配置名称，`mdns_active` 为实际名称（离线或待更新时为空）；`total_switch` 中 `pressed_elapsed_s` 为持续压下秒数，`pause_elapsed_s` / `pause_timeout_s` 为暂停计时进度与对应超时，未压下或未开始对应计时的时长为 `-1` |
+| `/api/status` | GET | 运行状态、通道与电机状态、耗材颜色与透明度、并发上限等；`home_assistant.filament_selected` 表示是否选择耗材实体，`extruder_filament` 为 `true`（有料）、`false`（无料）或 `null`（未选、过期或未知）；`mdns` 为配置名称，`mdns_active` 为实际名称（离线或待更新时为空）；`total_switch` 中 `pressed_elapsed_s` 为持续压下秒数，`pause_elapsed_s` / `pause_timeout_s` 为暂停计时进度与对应超时，未压下或未开始对应计时的时长为 `-1` |
 | `/api/ws-token` | GET | 获取本次启动的 WebSocket 连接凭据，沿用 HTTP 同源与 localhost 跨域限制，禁止缓存 |
 | `/api/ws` | WebSocket，端口 81 | 订阅状态与霍尔增量历史，数据字段与对应 HTTP 接口一致 |
 | `/api/settings` | GET | 统一读取设置；不再接受通用 POST，按下列入口分别保存 |
@@ -305,10 +320,10 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 | `/api/log/bus` | POST | 独立提交 BambuBus 原始报文日志开关 `buslog`（0 或 1） |
 | `/api/ota/options` | POST | 提交更新源地址 `otaurl` 和自动检查开关 `otanotify`（0 或 1）中的一个或两个，不触发升级 |
 | `/api/project-name` | GET / POST | 读取或保存网页项目名；POST 只接受表单字段 `project_name`（UTF-8，去掉首尾空白后最多 128 字节，空值恢复默认名）；成功响应返回当前 `project_name` |
-| `/api/home-assistant` | GET | 读取 HA 配置，包含连接代次 `generation` 和是否已选两个状态实体 `selected`；令牌只返回是否已配置 |
+| `/api/home-assistant` | GET | 读取 HA 配置，包含连接代次 `generation`、是否已选两个打印状态实体 `selected` 及可选的 `filament_entity`；令牌只返回是否已配置 |
 | `/api/home-assistant` | POST | 第一步保存连接，只提交 `enabled`、`url`、`token`；空令牌保留原值 |
-| `/api/home-assistant/selection` | POST | 第二步保存 `stage_entity`、`status_entity` 和当前连接的 `generation` |
-| `/api/home-assistant/entities` | GET | 按 `offset`、`generation` 异步读取实体候选；首次刷新附 `refresh=1`，按 `ready` 和 `next_offset` 逐页获取 |
+| `/api/home-assistant/selection` | POST | 第二步保存 `stage_entity`、`status_entity` 和当前连接的 `generation`；`filament_entity` 可选，省略保留，空串清除 |
+| `/api/home-assistant/entities` | GET | 按 `offset`、`generation` 异步读取实体候选，`printer_id` 用于同机分组；首次刷新附 `refresh=1`，按 `ready` 和 `next_offset` 逐页获取 |
 | `/api/home-assistant/channels` | GET | HA 已启用且设备已联网时返回 `id`、有效通道列表（含 `timeout` / `ready`）及设备 IP、运行秒数、固件与编译信息、Wi-Fi 信号和已检测环境传感器读数 |
 | `/api/home-assistant/channels/{id}/motor` | POST | 提交单次点动，表单 `motor` 为从 0 起的通道，`dir` 为 1 或 -1；202 表示已排队 |
 | `/api/home-assistant/channels/{id}/timeout` | POST | 仅接受单个 `toN` 表单字段，N 为从 0 起的有效通道，值为 3–30 的整数秒 |

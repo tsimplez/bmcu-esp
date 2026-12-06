@@ -55,6 +55,8 @@
       .icon-button .icon-moon,[data-theme="light"] .icon-button .icon-sun{display:none}
       [data-theme="light"] .icon-button .icon-moon{display:block}
       .printer-summary{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
+      button.data-summary{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px 4px;max-width:100%;min-height:28px;padding:2px 8px;border-radius:999px;color:var(--dim);font-size:inherit}
+      #data-mode-label,#data-state{color:var(--fg)}
       .ha-summary{display:inline-flex;gap:4px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
       .ha-summary b{font-weight:500;color:var(--fg)}
       .ha-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
@@ -71,7 +73,6 @@
       @media(max-width:640px){.ha-fields{grid-template-columns:1fr}}
       .preferences-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
       .preferences-fields label{display:block;margin-bottom:4px;color:var(--dim);font-weight:500}
-      #data-state{display:block;margin-top:4px;font-size:12px;color:var(--dim)}
       .project-preview{width:700px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);box-shadow:0 18px 60px var(--shadow)}
       .project-preview.preferences{width:460px}
       .project-preview::backdrop{background:var(--backdrop)}
@@ -89,6 +90,13 @@
       nav button.on{color:var(--accent-fg);border-bottom-color:var(--acc)}
       main{padding:16px;max-width:920px;margin:0 auto}
       .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+      [data-layout="horizontal"] main:has(>.layout-page:not(.hide)){max-width:none}
+      [data-layout="horizontal"] .card-layout{display:grid;gap:14px;align-items:start}
+      [data-layout="horizontal"] #t-status{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
+      [data-layout="horizontal"] #t-settings{grid-template-columns:minmax(0,1fr) minmax(0,1.8fr) minmax(0,1fr)}
+      [data-layout="horizontal"] .card-layout>.card{min-width:0;margin-bottom:0}
+      .card-stack{min-width:0}
+      [data-layout="horizontal"] .card-stack>.card:last-child{margin-bottom:0}
       .card-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
       .card-heading h2{margin:0;font-size:14px;color:var(--dim);font-weight:600}
       .card-collapse{display:grid;place-items:center;flex:0 0 30px;width:30px;height:30px;margin:0;padding:0;color:var(--dim);font-size:19px;line-height:1}
@@ -135,13 +143,21 @@
       #t-logs>.card{display:flex;flex-direction:column;min-height:calc(100vh - var(--log-header-height) - 32px);min-height:calc(100dvh - var(--log-header-height) - 32px);margin-bottom:0}
       #t-logs>.card>.card-body{display:flex;flex-direction:column;flex:1;min-height:0}
       #t-logs>.card.collapsed>.card-body{display:none}
-      #t-logs>.card>.card-body>:not(.logbox){flex-shrink:0}
+      #t-logs>.card>.card-body>:not(.log-panels){flex-shrink:0}
+      .log-panels{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;flex:1;margin-top:12px}
+      [data-layout="horizontal"] .log-panels[data-view="both"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .log-panel{display:flex;flex-direction:column;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px}
+      .log-panel h3{margin:0 auto 0 0;font-size:14px;font-weight:600}
+      .log-panel button{padding:5px 9px;font-size:12px}
+      .log-capture-tools{margin-top:8px}
+      .log-capture-tools .hint{flex:1 1 180px;margin:0}
+      #log-state:empty{display:none}
       .logbox{white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12px;line-height:1.5;flex:1 0 180px;min-height:180px;overflow:auto;background:var(--log-bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0 0}
       .logspace{position:relative;overflow-anchor:none}
       .logline{position:absolute;left:0;right:0;min-height:18px;white-space:pre-wrap;word-break:break-all}
       .logbox{overflow-anchor:none}
       .logfilters{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;margin-top:8px}
-      .logfilter{display:inline-flex;align-items:center;gap:4px;color:var(--fg);font-size:12px;white-space:nowrap;cursor:pointer}
+      .logfilter{display:inline-flex;align-items:center;gap:4px;min-width:0;color:var(--fg);font-size:12px;overflow-wrap:anywhere;cursor:pointer}
       .logfilter input{width:auto;margin:0;padding:0;accent-color:var(--acc);cursor:pointer}
       .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--button);border:1px solid var(--toast-line);border-radius:8px;padding:10px 18px;font-size:13px;opacity:0;visibility:hidden;transition:opacity .25s,visibility .25s;pointer-events:none;max-width:86vw;text-align:center;cursor:pointer}
       .toast.on{opacity:1;visibility:visible;pointer-events:auto}
@@ -165,7 +181,9 @@
       .tbl button{padding:4px 10px;font-size:13px}
       .channel-group{margin-top:18px}
       .channel-group>h3{margin:0 0 10px;font-size:13px;color:var(--dim);font-weight:500}
+      #chbody{container-type:inline-size}
       .channel-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+      @container(max-width:400px){.channel-grid{grid-template-columns:1fr}}
       .channel-card{min-width:0;padding:14px;background:var(--channel-bg);border:1px solid var(--line);border-radius:10px;transition:border-color .2s,background .2s}
       .channel-card.is-online{border-color:var(--ok);background:var(--channel-online);box-shadow:inset 3px 0 var(--ok)}
       .channel-card.is-empty{border-color:var(--acc);background:var(--channel-empty);box-shadow:inset 3px 0 var(--acc)}
@@ -221,9 +239,10 @@
       .channel-card .motor-state{width:auto;min-width:0;white-space:normal;overflow:visible}
       .channel-io-table select{min-width:0;padding:7px 5px}
       .channel-io-table .io-swap-cell{width:1%;white-space:nowrap;text-align:center}
+      #io-config-box>.card-body{container-type:inline-size}
       .project-preview .tbl{table-layout:fixed;overflow-wrap:anywhere}
-      @media(max-width:640px){
-        .channel-grid{grid-template-columns:1fr}
+      @media(max-width:640px){.channel-grid{grid-template-columns:1fr}}
+      @container(max-width:610px){
         .channel-io-table,.channel-io-table tbody{display:block}
         .channel-io-table thead{display:none}
         .channel-io-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:8px;margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:8px}
@@ -259,9 +278,17 @@
     </div>
     <div class="printer-summary hint">
         <span id="printer" role="status">正在读取打印机状态…</span>
+        <button type="button" id="open-data-preferences" class="data-summary" aria-haspopup="dialog" aria-controls="ui-preferences"
+                aria-live="polite" aria-atomic="true" title="打开网页通信设置">
+            <span id="data-state-label"></span>
+            <span id="data-mode-label">—</span>
+            <span aria-hidden="true">·</span>
+            <span id="data-state">连接中</span>
+        </button>
         <span id="ha-summary" class="ha-summary hide" role="status">
             <span>当前阶段：<b id="ha-stage">等待状态</b></span>
             <span>打印状态：<b id="ha-print-status">等待状态</b></span>
+            <span id="ha-filament-summary" class="hide">挤出机耗材状态：<b id="ha-filament-status">未知</b></span>
         </span>
     </div>
     <nav>
@@ -282,7 +309,7 @@
 <main>
 
     <!-- ================= 状态 ================= -->
-    <div id="t-status">
+    <div id="t-status" class="layout-page card-layout">
         <div class="card">
             <div class="channel-card-heading">
                 <h2>通道</h2>
@@ -295,172 +322,176 @@
             <div id="chbody"></div>
             <div id="manual-state" class="hint">正在读取设备状态…</div>
         </div>
-        <div class="card">
-            <h2>I2C 设备与温湿度</h2>
-            <div class="kv"><span>I2C 总线</span><b id="s-i2c">-</b></div>
-            <div class="kv"><span>PCF8575（0x20）</span><b id="s-pcf">-</b></div>
-            <div class="kv"><span>PCF8575（0x21）</span><b id="s-pcf-1">-</b></div>
-            <div class="kv"><span>PCF8575（0x22）</span><b id="s-pcf-2">-</b></div>
-            <div class="kv"><span>PCF8575（0x23）</span><b id="s-pcf-3">-</b></div>
-            <div class="kv"><span>AHT20（0x38）</span><b id="s-aht">-</b></div>
-            <div class="kv"><span>BMP280（0x76/0x77）</span><b id="s-bmp">-</b></div>
-            <div class="kv"><span>AHT20 温度</span><b id="s-aht-temp">-</b></div>
-            <div class="kv"><span>AHT20 湿度</span><b id="s-aht-hum">-</b></div>
-            <div class="kv"><span>BMP280 温度</span><b id="s-bmp-temp">-</b></div>
-            <div class="kv"><span>大气压</span><b id="s-bmp-press">-</b></div>
-            <div class="hint">未检测到的传感器会自动停用并定期重试；网页显示“未检测到”时不会使用旧读数</div>
-        </div>
-        <div class="card">
-            <h2>运行状态</h2>
-            <div class="kv"><span>WiFi 模式</span><b id="s-mode">-</b></div>
-            <div class="kv"><span>IP 地址</span><b><a id="s-ip" target="_blank" rel="noopener">-</a></b></div>
-            <div class="kv"><span>mDNS 地址</span><b><a id="s-mdns" target="_blank" rel="noopener">-</a></b></div>
-            <div class="kv"><span>当前网络</span><b id="s-ssid">-</b></div>
-            <div class="kv"><span>信号强度</span><b id="s-rssi">-</b></div>
-            <div class="kv"><span>MAC</span><b id="s-mac">-</b></div>
-            <div class="kv"><span>运行时长</span><b id="s-uptime">-</b></div>
-            <div class="kv"><span>空闲内存/总内存</span><b id="s-heap">-</b></div>
-            <div class="kv"><span>芯片</span><b id="s-chip">-</b></div>
-            <div class="kv"><span>RS485 模式</span><b id="s-rs485">-</b></div>
-            <div class="kv"><span>固件版本</span><b id="s-fw">-</b></div>
-            <div class="kv"><span>编译时间</span><b id="s-build">-</b></div>
+        <div class="card-stack">
+            <div class="card">
+                <h2>I2C 设备与温湿度</h2>
+                <div class="kv"><span>I2C 总线</span><b id="s-i2c">-</b></div>
+                <div class="kv"><span>PCF8575（0x20）</span><b id="s-pcf">-</b></div>
+                <div class="kv"><span>PCF8575（0x21）</span><b id="s-pcf-1">-</b></div>
+                <div class="kv"><span>PCF8575（0x22）</span><b id="s-pcf-2">-</b></div>
+                <div class="kv"><span>PCF8575（0x23）</span><b id="s-pcf-3">-</b></div>
+                <div class="kv"><span>AHT20（0x38）</span><b id="s-aht">-</b></div>
+                <div class="kv"><span>BMP280（0x76/0x77）</span><b id="s-bmp">-</b></div>
+                <div class="kv"><span>AHT20 温度</span><b id="s-aht-temp">-</b></div>
+                <div class="kv"><span>AHT20 湿度</span><b id="s-aht-hum">-</b></div>
+                <div class="kv"><span>BMP280 温度</span><b id="s-bmp-temp">-</b></div>
+                <div class="kv"><span>大气压</span><b id="s-bmp-press">-</b></div>
+                <div class="hint">未检测到的传感器会自动停用并定期重试；网页显示“未检测到”时不会使用旧读数</div>
+            </div>
+            <div class="card">
+                <h2>运行状态</h2>
+                <div class="kv"><span>WiFi 模式</span><b id="s-mode">-</b></div>
+                <div class="kv"><span>IP 地址</span><b><a id="s-ip" target="_blank" rel="noopener">-</a></b></div>
+                <div class="kv"><span>mDNS 地址</span><b><a id="s-mdns" target="_blank" rel="noopener">-</a></b></div>
+                <div class="kv"><span>当前网络</span><b id="s-ssid">-</b></div>
+                <div class="kv"><span>信号强度</span><b id="s-rssi">-</b></div>
+                <div class="kv"><span>MAC</span><b id="s-mac">-</b></div>
+                <div class="kv"><span>运行时长</span><b id="s-uptime">-</b></div>
+                <div class="kv"><span>空闲内存/总内存</span><b id="s-heap">-</b></div>
+                <div class="kv"><span>芯片</span><b id="s-chip">-</b></div>
+                <div class="kv"><span>RS485 模式</span><b id="s-rs485">-</b></div>
+                <div class="kv"><span>固件版本</span><b id="s-fw">-</b></div>
+                <div class="kv"><span>编译时间</span><b id="s-build">-</b></div>
+            </div>
         </div>
     </div>
 
     <!-- ================= 设置 ================= -->
-    <div id="t-settings" class="hide">
-        <div class="card">
-            <h2>和打印机通信方式</h2>
-            <div class="row" id="bus-mode-row">
-                <button id="r1" onclick="setRs485(1)">模式 1：只用 RXD / TXD</button>
-                <button id="r2" onclick="setRs485(2)">模式 2：RO / DI / RE / DE</button>
-            </div>
-            <div class="hint" id="bus-mode-hint">
-                模式 1 (默认) 适合只有 RXD / TXD 的自动收发模块，固件不再驱动 DE 引脚<br>
-                模式 2 由 DE 引脚控制收发方向（RE 与 DE 并在一起）
-            </div>
-            <div class="row" style="margin-top:12px">
-                <label for="bus-rx">RX（接模块 RO/TXD）</label><select id="bus-rx" style="max-width:260px"
-                                                                     onchange="updateBusLabels()" disabled></select>
-                <label for="bus-tx">TX（接模块 DI/RXD）</label><select id="bus-tx" style="max-width:260px"
-                                                                     onchange="updateBusLabels()" disabled></select>
-            </div>
-            <div class="row hide" id="bus-de-row" style="margin-top:8px">
-                <label for="bus-de">DE（接 RE / DE）</label><select id="bus-de" style="max-width:260px"
-                                                                  onchange="updateBusLabels()" disabled></select>
-            </div>
-            <div id="lan-pairing" class="hide" style="margin-top:16px">
-                <h3>局域网配对</h3>
-                <div class="hint">设备与打印机需连接同一局域网，打印机需允许局域网控制</div>
-                <div class="row" style="margin-top:8px">
-                    <label for="lan-ip">打印机 IP</label><input id="lan-ip" placeholder="192.168.1.100" maxlength="15"
-                                                                inputmode="decimal" autocomplete="off"
-                                                                oninput="updateBusLabels()">
-                    <label for="lan-code">访问码（配对码）</label><input id="lan-code" maxlength="8"
-                                                                       placeholder="8 位访问码" autocomplete="off"
-                                                                       oninput="updateBusLabels()">
+    <div id="t-settings" class="layout-page card-layout hide">
+        <div class="card-stack">
+            <div class="card">
+                <h2>和打印机通信方式</h2>
+                <div class="row" id="bus-mode-row">
+                    <button id="r1" onclick="setRs485(1)">模式 1：只用 RXD / TXD</button>
+                    <button id="r2" onclick="setRs485(2)">模式 2：RO / DI / RE / DE</button>
                 </div>
-                <div class="row" style="margin-top:8px">
-                    <label for="lan-serial">打印机序列号</label><input id="lan-serial" class="grow" maxlength="31"
-                                                                       autocomplete="off"
-                                                                       aria-describedby="lan-serial-hint"
-                                                                       oninput="updateBusLabels()">
-                    <button id="pair-lan" class="primary" onclick="saveBus(true)" disabled>保存并配对</button>
+                <div class="hint" id="bus-mode-hint">
+                    模式 1 (默认) 适合只有 RXD / TXD 的自动收发模块，固件不再驱动 DE 引脚<br>
+                    模式 2 由 DE 引脚控制收发方向（RE 与 DE 并在一起）
                 </div>
-                <div id="lan-serial-hint" class="hint">打印机序列号区分大小写，必须与打印机显示完全一致</div>
-                <div id="lan-state" class="hint" role="status">保存并重启后启用局域网</div>
-                <details style="margin-top:12px">
-                    <summary>局域网换料设置</summary>
-                    <div class="row" style="margin-top:10px">
-                        <label for="lan-feed-ms">进料时间（毫秒）</label><input id="lan-feed-ms" type="number" min="100"
-                                                                              max="29999" step="100" value="6000"
-                                                                              oninput="updateBusLabels()">
-                        <label for="lan-nozzle-temp">换料温度（℃）</label><input id="lan-nozzle-temp" type="number"
-                                                                               min="170" max="300" step="1" value="250"
-                                                                               oninput="updateBusLabels()">
+                <div class="row" style="margin-top:12px">
+                    <label for="bus-rx">RX（接模块 RO/TXD）</label><select id="bus-rx" style="max-width:260px"
+                                                                         onchange="updateBusLabels()" disabled></select>
+                    <label for="bus-tx">TX（接模块 DI/RXD）</label><select id="bus-tx" style="max-width:260px"
+                                                                         onchange="updateBusLabels()" disabled></select>
+                </div>
+                <div class="row hide" id="bus-de-row" style="margin-top:8px">
+                    <label for="bus-de">DE（接 RE / DE）</label><select id="bus-de" style="max-width:260px"
+                                                                      onchange="updateBusLabels()" disabled></select>
+                </div>
+                <div id="lan-pairing" class="hide" style="margin-top:16px">
+                    <h3>局域网配对</h3>
+                    <div class="hint">设备与打印机需连接同一局域网，打印机需允许局域网控制</div>
+                    <div class="row" style="margin-top:8px">
+                        <label for="lan-ip">打印机 IP</label><input id="lan-ip" placeholder="192.168.1.100" maxlength="15"
+                                                                    inputmode="decimal" autocomplete="off"
+                                                                    oninput="updateBusLabels()">
+                        <label for="lan-code">访问码（配对码）</label><input id="lan-code" maxlength="8"
+                                                                           placeholder="8 位访问码" autocomplete="off"
+                                                                           oninput="updateBusLabels()">
                     </div>
-                    <div class="hint">进料时间和温度随配对配置一起保存；退料时长使用各通道的“退料超时”</div>
-                    <div class="row" style="margin-top:10px">
-                        <label for="lan-channel">当前装料通道</label><select id="lan-channel"
-                                                                             onchange="LAN_CHANNEL_DIRTY=true"
-                                                                             disabled></select>
-                        <button id="lan-channel-save" onclick="submitLanAction('channel')" disabled>确认当前通道
-                        </button>
-                        <button id="lan-cancel" class="danger" onclick="submitLanAction('cancel')" disabled>
-                            停止局域网换料
-                        </button>
+                    <div class="row" style="margin-top:8px">
+                        <label for="lan-serial">打印机序列号</label><input id="lan-serial" class="grow" maxlength="31"
+                                                                           autocomplete="off"
+                                                                           aria-describedby="lan-serial-hint"
+                                                                           oninput="updateBusLabels()">
+                        <button id="pair-lan" class="primary" onclick="saveBus(true)" disabled>保存并配对</button>
                     </div>
-                    <div class="hint">确认通道只记录热端当前的耗材来源，不会启动电机；重启或异常后需重新确认，并配置
-                        Top-AMS 换料 G-code 才能自动换色
-                    </div>
-                </details>
+                    <div id="lan-serial-hint" class="hint">打印机序列号区分大小写，必须与打印机显示完全一致</div>
+                    <div id="lan-state" class="hint" role="status">保存并重启后启用局域网</div>
+                    <details style="margin-top:12px">
+                        <summary>局域网换料设置</summary>
+                        <div class="row" style="margin-top:10px">
+                            <label for="lan-feed-ms">进料时间（毫秒）</label><input id="lan-feed-ms" type="number" min="100"
+                                                                                  max="29999" step="100" value="6000"
+                                                                                  oninput="updateBusLabels()">
+                            <label for="lan-nozzle-temp">换料温度（℃）</label><input id="lan-nozzle-temp" type="number"
+                                                                                   min="170" max="300" step="1" value="250"
+                                                                                   oninput="updateBusLabels()">
+                        </div>
+                        <div class="hint">进料时间和温度随配对配置一起保存；退料时长使用各通道的“退料超时”</div>
+                        <div class="row" style="margin-top:10px">
+                            <label for="lan-channel">当前装料通道</label><select id="lan-channel"
+                                                                                 onchange="LAN_CHANNEL_DIRTY=true"
+                                                                                 disabled></select>
+                            <button id="lan-channel-save" onclick="submitLanAction('channel')" disabled>确认当前通道
+                            </button>
+                            <button id="lan-cancel" class="danger" onclick="submitLanAction('cancel')" disabled>
+                                停止局域网换料
+                            </button>
+                        </div>
+                        <div class="hint">确认通道只记录热端当前的耗材来源，不会启动电机；重启或异常后需重新确认，并配置
+                            Top-AMS 换料 G-code 才能自动换色
+                        </div>
+                    </details>
+                </div>
+                <div class="row" style="margin-top:10px">
+                    <button id="save-bus" class="primary" onclick="saveBus()" disabled>保存总线配置并重启</button>
+                    <span id="bus-state" class="hint" role="status">正在读取总线配置…</span>
+                </div>
+                <div class="hint" id="bus-wiring-hint">主控 RX 接模块的数据输出，TX 接模块的数据输入；模式与接线一起保存，重启生效，修改后请断电换线；RX/TX
+                    同时选“无”可使用局域网通信
+                </div>
             </div>
-            <div class="row" style="margin-top:10px">
-                <button id="save-bus" class="primary" onclick="saveBus()" disabled>保存总线配置并重启</button>
-                <span id="bus-state" class="hint" role="status">正在读取总线配置…</span>
+            <div class="card io-config" id="card-pcf">
+                <h2>I2C 总线配置（PCF8575 / 温湿度模块）</h2>
+                <div class="row">
+                    <label for="pcf-sda">SDA（数据）</label><select id="pcf-sda" style="max-width:260px"
+                                                                  onchange="updatePcfLabels()" disabled></select>
+                    <label for="pcf-scl">SCL（时钟）</label><select id="pcf-scl" style="max-width:260px"
+                                                                  onchange="updatePcfLabels()" disabled></select>
+                    <button id="save-pcf" class="primary" onclick="savePcf()" disabled>保存并重启</button>
+                </div>
+                <div class="hint">PCF8575、AHT20 和 BMP280 共用这一条 I2C 总线，只需要 SDA、SCL 两根线
+                    SDA 和 SCL 必须同时选择或同时选“无”；只配置其中一个不能保存。最多支持 4 个 PCF8575，地址分别设为
+                    0x20、0x21、0x22、0x23，共 64 个扩展脚；编号分别为 50～57 / 60～67、70～77 / 80～87、90～97 / 100～107、110～117 /
+                    120～127，尾数 8、9 留空；下拉选项显示编号、扩展器序号和 Px，
+                    扫描不到的设备会自动停用并在状态页提示保存后重启，请先断电换线
+                </div>
+                <div class="hint" id="pcf-state" role="status">正在读取接线配置…</div>
             </div>
-            <div class="hint" id="bus-wiring-hint">主控 RX 接模块的数据输出，TX 接模块的数据输入；模式与接线一起保存，重启生效，修改后请断电换线；RX/TX
-                同时选“无”可使用局域网通信
-            </div>
-        </div>
-        <div class="card io-config" id="card-pcf">
-            <h2>I2C 总线配置（PCF8575 / 温湿度模块）</h2>
-            <div class="row">
-                <label for="pcf-sda">SDA（数据）</label><select id="pcf-sda" style="max-width:260px"
-                                                              onchange="updatePcfLabels()" disabled></select>
-                <label for="pcf-scl">SCL（时钟）</label><select id="pcf-scl" style="max-width:260px"
-                                                              onchange="updatePcfLabels()" disabled></select>
-                <button id="save-pcf" class="primary" onclick="savePcf()" disabled>保存并重启</button>
-            </div>
-            <div class="hint">PCF8575、AHT20 和 BMP280 共用这一条 I2C 总线，只需要 SDA、SCL 两根线
-                SDA 和 SCL 必须同时选择或同时选“无”；只配置其中一个不能保存。最多支持 4 个 PCF8575，地址分别设为
-                0x20、0x21、0x22、0x23，共 64 个扩展脚；编号分别为 50～57 / 60～67、70～77 / 80～87、90～97 / 100～107、110～117 /
-                120～127，尾数 8、9 留空；下拉选项显示编号、扩展器序号和 Px，
-                扫描不到的设备会自动停用并在状态页提示保存后重启，请先断电换线
-            </div>
-            <div class="hint" id="pcf-state" role="status">正在读取接线配置…</div>
-        </div>
-        <div class="card io-config" id="total-switch-config">
-            <h2>五通总微动</h2>
-            <div class="row">
-                <label for="io-switch">输入引脚</label>
-                <span id="total-switch-state" class="hint" role="status" style="margin:0">状态待确认</span>
-                <span id="io-switch-control">
-                    <select id="io-switch" disabled><option value="255">加载中…</option></select>
-                </span>
-                <label for="total-switch-level">压下电平</label>
-                <select id="total-switch-level" disabled onchange="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
-                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
-                </select>
-            </div>
-            <div class="row" style="margin-top:10px">
-                <label for="total-switch-repeat">补料模式</label>
-                <select id="total-switch-repeat" disabled onchange="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
-                    <option value="0">压下补料一次</option><option value="1">压住间歇补料</option>
-                </select>
-                <label for="total-switch-feed-ms">进料时长（毫秒）</label>
-                <input id="total-switch-feed-ms" type="number" min="1" max="29999" step="1" value="200"
-                       style="width:110px" disabled oninput="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
-                <span id="total-switch-interval-control" class="hide">
-                    <label for="total-switch-interval-ms">间隔时间（毫秒）</label>
-                    <input id="total-switch-interval-ms" type="number" min="1" max="29999" step="1" value="200"
+            <div class="card io-config" id="total-switch-config">
+                <h2>五通总微动</h2>
+                <div class="row">
+                    <label for="io-switch">输入引脚</label>
+                    <span id="total-switch-state" class="hint" role="status" style="margin:0">状态待确认</span>
+                    <span id="io-switch-control">
+                        <select id="io-switch" disabled><option value="255">加载中…</option></select>
+                    </span>
+                    <label for="total-switch-level">压下电平</label>
+                    <select id="total-switch-level" disabled onchange="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
+                        <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
+                    </select>
+                </div>
+                <div class="row" style="margin-top:10px">
+                    <label for="total-switch-repeat">补料模式</label>
+                    <select id="total-switch-repeat" disabled onchange="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
+                        <option value="0">压下补料一次</option><option value="1">压住间歇补料</option>
+                    </select>
+                    <label for="total-switch-feed-ms">进料时长（毫秒）</label>
+                    <input id="total-switch-feed-ms" type="number" min="1" max="29999" step="1" value="200"
                            style="width:110px" disabled oninput="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
-                </span>
+                    <span id="total-switch-interval-control" class="hide">
+                        <label for="total-switch-interval-ms">间隔时间（毫秒）</label>
+                        <input id="total-switch-interval-ms" type="number" min="1" max="29999" step="1" value="200"
+                               style="width:110px" disabled oninput="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
+                    </span>
+                </div>
+                <div class="row" style="margin-top:10px">
+                    <label for="total-switch-pause-timeout-s">持续压下暂停超时（秒）</label>
+                    <input id="total-switch-pause-timeout-s" type="number" min="1" max="3600" step="1" value="5"
+                           style="width:100px" disabled oninput="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
+                </div>
+                <div class="hint">选“无”关闭；支持主控 GPIO 和已配置 I2C 的 PCF8575 扩展脚。压下时让当前选中、有料且空闲的通道尝试补料一次；间歇模式下，停机达到间隔后仍压着才尝试下一轮，松开不打断本轮
+                    默认 LOW 压下、单次补料；进料时长和间隔均默认 200 毫秒，可设 1～29999 毫秒
+                    HA 确认打印中且有通道正在使用时，五通总微动持续压下达到设定时长后请求暂停；默认 5 秒，可设 1～3600 秒
+                </div>
+                <div class="row" style="margin-top:10px">
+                    <button id="save-total-switch" class="primary" onclick="saveTotalSwitchConfig()" disabled>保存五通总微动</button>
+                    <span id="total-switch-save-state" class="hint" role="status">设置未加载</span>
+                </div>
+                <div class="hint">五通总微动与通道接线独立保存，按另一张卡片已保存的接线校验冲突</div>
             </div>
-            <div class="row" style="margin-top:10px">
-                <label for="total-switch-pause-timeout-s">持续压下暂停超时（秒）</label>
-                <input id="total-switch-pause-timeout-s" type="number" min="1" max="3600" step="1" value="5"
-                       style="width:100px" disabled oninput="IO_DIRTY = TOTAL_SWITCH_DIRTY = true; updateIoWarnings()">
-            </div>
-            <div class="hint">选“无”关闭；支持主控 GPIO 和已配置 I2C 的 PCF8575 扩展脚。压下时让当前选中、有料且空闲的通道尝试补料一次；间歇模式下，停机达到间隔后仍压着才尝试下一轮，松开不打断本轮
-                默认 LOW 压下、单次补料；进料时长和间隔均默认 200 毫秒，可设 1～29999 毫秒
-                HA 确认打印中且有通道正在使用时，五通总微动持续压下达到设定时长后请求暂停；默认 5 秒，可设 1～3600 秒
-            </div>
-            <div class="row" style="margin-top:10px">
-                <button id="save-total-switch" class="primary" onclick="saveTotalSwitchConfig()" disabled>保存五通总微动</button>
-                <span id="total-switch-save-state" class="hint" role="status">设置未加载</span>
-            </div>
-            <div class="hint">五通总微动与通道接线独立保存，按另一张卡片已保存的接线校验冲突</div>
         </div>
         <div class="card io-config" id="io-config-box">
             <h2>通道配置</h2>
@@ -510,10 +541,10 @@
                 <thead>
                 <tr>
                     <th>通道</th>
-                    <th>进料微动(自吸和耗材在线)</th>
                     <th>进料</th>
                     <th aria-label="交换进退料引脚"></th>
                     <th>退料</th>
+                    <th>进料微动(自吸和耗材在线)</th>
                     <th>缓冲微动</th>
                     <th>霍尔 ADC</th>
                 </tr>
@@ -528,73 +559,92 @@
                 <span id="io-state" class="hint">引脚配置未加载</span>
             </div>
         </div>
-        <div class="card">
-            <h2>AMS 序列号与版本</h2>
-            <div class="hint">AMS 1～4 对应协议编号 0～3。完整序列号为 0EA + 编号 + 12 位后缀；留空时使用芯片 ID
-                后缀，并把末位改为该编号。自定义后缀完整保留。
+        <div class="card-stack">
+            <div class="card">
+                <h2>AMS 序列号与版本</h2>
+                <div class="hint">AMS 1～4 对应协议编号 0～3。完整序列号为 0EA + 编号 + 12 位后缀；留空时使用芯片 ID
+                    后缀，并把末位改为该编号。自定义后缀完整保留。
+                </div>
+                <div class="hint">版本格式为 A.B.C.D，每段 0..255，修改后打印机需重新查询才能更新显示；未启用 AMS
+                    的设置仍会保存。
+                </div>
+                <div id="ams-identities" class="ams-identities"></div>
             </div>
-            <div class="hint">版本格式为 A.B.C.D，每段 0..255，修改后打印机需重新查询才能更新显示；未启用 AMS
-                的设置仍会保存。
+            <div class="card">
+                <h2>设备操作</h2>
+                <div class="row">
+                    <button onclick="doReboot()">重启设备</button>
+                    <button id="btn-config-reset" class="danger" onclick="doConfigReset()">恢复默认配置</button>
+                    <button class="danger" onclick="doFactory()">恢复出厂设置</button>
+                </div>
+                <div class="hint">恢复默认配置会重置接线、通道参数、AMS 身份和更新设置，保留 WiFi 与 HA 配置，并重启设备</div>
+                <div class="hint">恢复出厂设置会清空 WiFi 凭据、HA 配置和通道参数，并重启进入配网模式</div>
             </div>
-            <div id="ams-identities" class="ams-identities"></div>
-        </div>
-        <div class="card">
-            <h2>设备操作</h2>
-            <div class="row">
-                <button onclick="doReboot()">重启设备</button>
-                <button id="btn-config-reset" class="danger" onclick="doConfigReset()">恢复默认配置</button>
-                <button class="danger" onclick="doFactory()">恢复出厂设置</button>
-            </div>
-            <div class="hint">恢复默认配置会重置接线、通道参数、AMS 身份和更新设置，保留 WiFi 与 HA 配置，并重启设备</div>
-            <div class="hint">恢复出厂设置会清空 WiFi 凭据、HA 配置和通道参数，并重启进入配网模式</div>
         </div>
     </div>
 
     <!-- ================= 日志 ================= -->
-    <div id="t-logs" class="hide">
+    <div id="t-logs" class="layout-page hide">
         <div class="card">
             <h2>日志</h2>
             <div class="row">
-                <button class="on" data-log="0" onclick="showLog(0)">主板日志</button>
-                <button data-log="1" onclick="showLog(1)">BambuBus 报文</button>
-                <button id="btn-buscap" class="bus-only-control hide" onclick="startBusCapture()">抓取 30 秒</button>
+                <button class="on" data-log="main" aria-pressed="true" onclick="showLog('main')">主板日志</button>
+                <button data-log="bus" aria-pressed="false" onclick="showLog('bus')">BambuBus 报文</button>
+                <button data-log="both" aria-pressed="false" onclick="showLog('both')">同时显示</button>
                 <span class="spacer"></span>
                 <button id="btn-pause" onclick="togglePause()">暂停</button>
-                <button onclick="clearLog()">清空</button>
-                <button onclick="downloadLog()">下载</button>
             </div>
-            <div class="row bus-only-control hide" style="margin-top:8px">
-                <span style="color:var(--dim)">BambuBus 原始报文日志</span>
-                <button id="b1" onclick="setBusLog(1)">开</button>
-                <button id="b0" onclick="setBusLog(0)">关</button>
-                <span class="hint" style="margin:0;flex:1;min-width:200px">关闭后不再记录 TX/RX 十六进制报文，可降低高波特率下的 CPU 占用</span>
+            <div id="log-state" class="hint" role="status"></div>
+            <div id="log-panels" class="log-panels" data-view="main">
+                <section id="log-panel-0" class="log-panel" aria-labelledby="log-title-0">
+                    <div class="row">
+                        <h3 id="log-title-0">主板日志</h3>
+                        <button aria-label="清空主板日志" onclick="clearLog(0)">清空</button>
+                        <button aria-label="下载主板日志" onclick="downloadLog(0)">下载</button>
+                    </div>
+                    <div class="logfilters">
+                        <span style="color:var(--dim);font-size:12px">显示类型</span>
+                        <div id="main-log-filters" class="logfilters" style="margin:0"></div>
+                        <button onclick="setAllMainLogFilters(true)">全选</button>
+                        <button onclick="setAllMainLogFilters(false)">全不选</button>
+                    </div>
+                    <div id="log0" data-ui-raw-content class="logbox" tabindex="0" aria-label="主板日志"></div>
+                    <div id="log-cache-0" class="hint"></div>
+                    <div class="hint">主板日志按模块筛选，勾选结果保存在当前浏览器；霍尔每个已配置通道每秒记录一次当前
+                        ADC 值或读取失败
+                    </div>
+                </section>
+                <section id="log-panel-1" class="log-panel hide" aria-labelledby="log-title-1">
+                    <div class="row">
+                        <h3 id="log-title-1">BambuBus 报文</h3>
+                        <button id="btn-buscap" onclick="startBusCapture()">抓取 30 秒</button>
+                        <button aria-label="清空 BambuBus 日志" onclick="clearLog(1)">清空</button>
+                        <button aria-label="下载 BambuBus 日志" onclick="downloadLog(1)">下载</button>
+                    </div>
+                    <div class="row log-capture-tools">
+                        <span style="color:var(--dim)">BambuBus 原始报文日志</span>
+                        <button id="b1" onclick="setBusLog(1)">开</button>
+                        <button id="b0" onclick="setBusLog(0)">关</button>
+                        <span class="hint">关闭后不再记录 TX/RX 十六进制报文，可降低高波特率下的 CPU 占用</span>
+                    </div>
+                    <div class="logfilters">
+                        <span style="color:var(--dim);font-size:12px">显示类型</span>
+                        <div id="bus-log-filters" class="logfilters" style="margin:0"></div>
+                        <button onclick="setAllBusLogFilters(true)">全选</button>
+                        <button onclick="setAllBusLogFilters(false)">全不选</button>
+                    </div>
+                    <div id="log1" data-ui-raw-content class="logbox" tabindex="0" aria-label="BambuBus 日志"></div>
+                    <div id="log-cache-1" class="hint"></div>
+                    <div class="hint">BambuBus 面板显示 RS485 上的原始十六进制报文：<b>RX</b> =
+                        收到、<b>TX</b> = 发出，以及解析出的包类型「抓取 30 秒」按当前勾选的显示类型抓取未来 30 秒的报文，抓完自动下载
+                        .log 文件
+                    </div>
+                </section>
             </div>
-            <div class="logfilters main-only-control">
-                <span style="color:var(--dim);font-size:12px">显示类型</span>
-                <div id="main-log-filters" class="logfilters" style="margin:0"></div>
-                <button onclick="setAllMainLogFilters(true)">全选</button>
-                <button onclick="setAllMainLogFilters(false)">全不选</button>
-            </div>
-            <div class="logfilters bus-only-control hide">
-                <span style="color:var(--dim);font-size:12px">显示类型</span>
-                <div id="bus-log-filters" class="logfilters" style="margin:0"></div>
-                <button onclick="setAllBusLogFilters(true)">全选</button>
-                <button onclick="setAllBusLogFilters(false)">全不选</button>
-            </div>
-            <div id="log0" data-ui-raw-content class="logbox" tabindex="0" aria-label="主板日志"></div>
-            <div id="log1" data-ui-raw-content class="logbox hide" tabindex="0" aria-label="BambuBus 日志"></div>
-            <div id="log-cache" class="hint" role="status"></div>
             <div class="hint">浏览器临时缓存：主板 1 MB、BambuBus 2
                 MB；写满后覆盖最早日志，刷新或关闭网页后释放。暂停只冻结显示，下载包含当前通道的全部缓存。
             </div>
             <div class="hint">日志行首显示浏览器本地时间；设备没有实时时钟，时间由日志里的开机毫秒数结合浏览器时钟换算
-            </div>
-            <div class="hint main-only-control">主板日志按模块筛选，勾选结果保存在当前浏览器；霍尔每个已配置通道每秒记录一次当前
-                ADC 值或读取失败
-            </div>
-            <div class="hint bus-only-control hide">BambuBus 面板显示 RS485 上的原始十六进制报文：<b>RX</b> =
-                收到、<b>TX</b> = 发出，以及解析出的包类型「抓取 30 秒」按当前勾选的显示类型抓取未来 30 秒的报文，抓完自动下载
-                .log 文件
             </div>
         </div>
     </div>
@@ -682,8 +732,13 @@
                     <button id="ha-entities-refresh" type="button" onclick="loadHomeAssistantEntities(true)" disabled>刷新实体列表</button>
                 </div>
                 <div id="ha-entities-state" class="hint" role="status">保存连接后获取实体列表</div>
-                <div class="ha-fields" id="ha-entity-pickers"></div>
-                <div class="hint">仅列出打印机的当前阶段和打印状态，选中一项后优先显示同机选项</div>
+                <div class="ha-fields" id="ha-entity-pickers">
+                    <div class="ha-picker ha-wide">
+                        <label class="ha-picker-label" for="ha-printer-select">打印机</label>
+                        <select id="ha-printer-select" disabled></select>
+                    </div>
+                </div>
+                <div class="hint">选择打印机会填入找到的同机实体，也可手动调整；挤出机耗材状态可留空，保存后生效</div>
                 <div class="row" style="margin-top:12px">
                     <button id="ha-selection-save" type="submit" class="primary" disabled>保存实体选择</button>
                 </div>
@@ -762,6 +817,14 @@
             </select>
         </div>
         <div>
+            <label for="layout-mode">布局方式</label>
+            <select id="layout-mode">
+                <option value="auto">自动</option>
+                <option value="horizontal">水平优先</option>
+                <option value="vertical">垂直</option>
+            </select>
+        </div>
+        <div>
             <label for="project-select">项目配置</label>
             <select id="project-select" onchange="selectProject()" disabled>
                 <option value="">正在读取…</option>
@@ -773,7 +836,6 @@
                 <option value="ws">WebSocket</option>
                 <option value="http">HTTP 轮询</option>
             </select>
-            <span id="data-state" role="status">连接中</span>
         </div>
     </div>
 </dialog>
@@ -786,9 +848,9 @@
             <thead>
             <tr>
                 <th>通道</th>
-                <th>进料微动</th>
                 <th>进料</th>
                 <th>退料</th>
+                <th>进料微动</th>
                 <th>缓冲微动</th>
                 <th>霍尔</th>
             </tr>
@@ -1224,15 +1286,16 @@
   // HA 连接和实体选择分别保留草稿，状态推送不覆盖表单
   let haConfigLoaded = false, haConfigLoading = false, haConfigSaving = false, haConfigDirty = false, haTokenSet = false
   let haGeneration = 0, haConnectionConfigured = false, haConnectionUrl = '', haSelectionSaving = false, haSelectionDirty = false
-  let haSelection = {stage: '', status: ''}, haSelectionSaved = {...haSelection}, haPreferredPrinter = ''
+  let haSelection = {stage: '', status: '', filament: ''}, haSelectionSaved = {...haSelection}, haPreferredPrinter = ''
   // 实体按需分段加载，只有完整成功的列表才用于判断已选实体是否消失
   let haEntities = new Map(), haEntitiesComplete = false, haEntitiesLoading = false, haEntitiesTotal = 0
   let haEntitiesRequest = 0, haEntitiesAbort = null
   const HA_ENTITY_PICKERS = [
     {key: 'stage', label: '当前阶段', field: 'stage_entity'},
-    {key: 'status', label: '打印状态', field: 'status_entity'}
+    {key: 'status', label: '打印状态', field: 'status_entity'},
+    {key: 'filament', label: '挤出机耗材状态（可选）', field: 'filament_entity', optional: true}
   ]
-  const HA_ENTITY_LABELS = {stage: '当前阶段', status: '打印状态'}
+  const HA_ENTITY_LABELS = {stage: '当前阶段', status: '打印状态', filament: '挤出机耗材状态'}
   const HA_STAGE_NAMES = {
     printing: '打印中', idle: '空闲', offline: '离线', unknown: '未知', unavailable: '不可用',
     auto_bed_leveling: '自动调平', heatbed_preheating: '热床预热', sweeping_xy_mech_mode: '振动补偿',
@@ -1259,8 +1322,8 @@
   const homeAssistantStateText = (names, value) => typeof value !== 'string' || !value ? '等待状态' :
           Object.prototype.hasOwnProperty.call(names, value) ? names[value] : value
   /**
-   * 刷新 HA 阶段、打印状态和连接信息
-   * 顶部仅在已配置时显示，设备或 HA 状态过期时清除旧读数；不修改正在编辑的配置字段
+   * 刷新 HA 阶段、打印状态、已选耗材实体和连接信息
+   * 顶部仅在已配置时显示，耗材实体未选时不显示，过期或读取失败时不沿用旧读数
    */
   const renderHomeAssistant = () => {
     const ha = S?.home_assistant, deviceFresh = statusAt > 0 && performance.now() - statusAt < 4000
@@ -1270,6 +1333,10 @@
             !ha?.connected ? '等待连接' : '状态已过期'
     UI.setText($('ha-stage'), fresh ? homeAssistantStateText(HA_STAGE_NAMES, ha.stage) : unavailable)
     UI.setText($('ha-print-status'), fresh ? homeAssistantStateText(HA_PRINT_STATUS_NAMES, ha.print_status) : unavailable)
+    const filament = fresh ? ha.extruder_filament : null, filamentStatus = $('ha-filament-status')
+    $('ha-filament-summary').classList.toggle('hide', ha?.filament_selected !== true)
+    UI.setText(filamentStatus, filament === true ? '有料' : filament === false ? '无料' : '未知')
+    filamentStatus.style.color = typeof filament === 'boolean' ? 'var(--fg)' : 'var(--dim)'
     UI.setAttr($('ha-summary'), 'title', fresh ? 'HA 当前阶段：' + (ha.stage || 'unknown') + ' · 打印状态：' + (ha.print_status || 'unknown') : ha?.error || unavailable)
     for (const id of ['ha-stage', 'ha-print-status']) $(id).style.color = fresh ? 'var(--fg)' : 'var(--dim)'
     const busy = haConfigLoading || haConfigSaving || haSelectionSaving
@@ -1280,6 +1347,8 @@
     $('ha-save').disabled = !haConfigLoaded || busy || otaBusy
     $('ha-reload').disabled = busy || otaBusy
     const selectionBlocked = !haConfigLoaded || !haConnectionConfigured || busy || haConfigDirty || otaBusy
+    const printerSelect = $('ha-printer-select')
+    printerSelect.disabled = selectionBlocked || !haEntitiesComplete || printerSelect.options.length <= 1
     for (const picker of HA_ENTITY_PICKERS) $('ha-' + picker.key + '-select').disabled = selectionBlocked
     $('ha-selection-save').disabled = selectionBlocked || !haSelection.stage || !haSelection.status
     $('ha-entities-refresh').disabled = selectionBlocked || haEntitiesLoading
@@ -1301,30 +1370,53 @@
     return entity.printer ? entity.printer + ' · ' + label : label
   }
   /**
-   * 筛选并排序一个选择框的候选实体
-   * @param {string} key stage 或 status
+   * 按用途筛选并排序已校验类型和实体域的候选实体
+   * @param {string} key stage、status 或 filament
    * @return {Array<Object>} 仅包含对应类型、同机优先的实体列表
    */
   const homeAssistantEntityOptions = (key) => {
-    const candidates = [...haEntities.values()].filter(entity => entity.kind === key && entity.entity_id.startsWith('sensor.'))
+    const candidates = [...haEntities.values()].filter(entity => entity.kind === key)
     candidates.sort((a, b) => {
-      const same = Number(!!haPreferredPrinter && b.printer === haPreferredPrinter) - Number(!!haPreferredPrinter && a.printer === haPreferredPrinter)
+      const same = Number(!!haPreferredPrinter && b.printerId === haPreferredPrinter) - Number(!!haPreferredPrinter && a.printerId === haPreferredPrinter)
       return same ||
               homeAssistantEntityName(a).localeCompare(homeAssistantEntityName(b), 'zh-CN') || a.entity_id.localeCompare(b.entity_id)
     })
     return candidates
   }
   /**
-   * 刷新原生下拉框的实体选项、已选值和缺失提示
+   * 为同一台打印机收集各用途唯一匹配的实体，缺失或重复时留空
+   * @param {string} printerId 打印机分组标识
+   * @return {Object<string,string>} 各用途对应的实体 ID
+   */
+  const homeAssistantPrinterSelection = (printerId) => {
+    const candidates = [...haEntities.values()].filter(entity => entity.printerId === printerId)
+    return Object.fromEntries(HA_ENTITY_PICKERS.map(({key}) => {
+      const matches = candidates.filter(entity => entity.kind === key)
+      return [key, matches.length === 1 ? matches[0].entity_id : '']
+    }))
+  }
+  /**
+   * 刷新打印机分组、各实体的原生下拉框及缺失提示
    * 完整列表获取失败时保留 ID，不把尚未获取到的实体判为失踪，所有名称按文本输出
    */
   const renderHomeAssistantPickers = () => {
+    const printers = new Map()
+    for (const entity of haEntities.values()) if (entity.printerId) printers.set(entity.printerId, entity.printer || entity.printerId)
+    const printerSelect = $('ha-printer-select'), names = new Map()
+    for (const name of printers.values()) names.set(name, (names.get(name) || 0) + 1)
+    printerSelect.replaceChildren(UI.option('请选择打印机', ''))
+    const ordered = [...printers].sort(([a, nameA], [b, nameB]) => nameA.localeCompare(nameB, 'zh-CN') || a.localeCompare(b))
+    for (const [id, name] of ordered) printerSelect.add(new Option(names.get(name) > 1 ? name + ' · ' + id : name, id))
+    const picked = new Set(Object.values(haSelection).filter(Boolean).map(id => haEntities.get(id)?.printerId || ''))
+    const printerId = picked.size === 1 ? [...picked][0] : ''
+    const complete = printerId && homeAssistantPrinterSelection(printerId)
+    printerSelect.value = complete && HA_ENTITY_PICKERS.every(({key}) => haSelection[key] === complete[key]) ? printerId : ''
     for (const picker of HA_ENTITY_PICKERS) {
       const id = haSelection[picker.key], entity = haEntities.get(id), prefix = 'ha-' + picker.key
       const select = $(prefix + '-select'), options = homeAssistantEntityOptions(picker.key)
       const placeholder = document.createElement('option')
       placeholder.value = ''
-      UI.setText(placeholder, '请选择' + picker.label)
+      UI.setText(placeholder, picker.optional ? '不读取耗材状态' : '请选择' + picker.label)
       select.replaceChildren(placeholder)
       if (id && !options.some(option => option.entity_id === id)) {
         const saved = document.createElement('option')
@@ -1335,7 +1427,7 @@
       for (const entity of options) {
         const option = document.createElement('option')
         option.value = entity.entity_id
-        option.textContent = homeAssistantEntityName(entity) + ' · ' + entity.entity_id
+        UI.setText(option, homeAssistantEntityName(entity) + ' · ' + entity.entity_id)
         select.appendChild(option)
       }
       select.value = id
@@ -1346,15 +1438,9 @@
     }
   }
   /**
-   * 选择实体并更新独立草稿
-   * @param {string} key stage 或 status
-   * @param {string} id 实体 ID
-   * 仅调整候选实体的同机优先顺序，不自动改变其他选择
+   * 标记实体草稿是否已变更并重绘表单，不提交到设备
    */
-  const selectHomeAssistantEntity = (key, id) => {
-    haSelection[key] = id
-    const entity = haEntities.get(id)
-    if (entity?.printer) haPreferredPrinter = entity.printer
+  const updateHomeAssistantSelectionDraft = () => {
     haSelectionDirty = HA_ENTITY_PICKERS.some(picker => haSelection[picker.key] !== haSelectionSaved[picker.key])
     UI.setText($('ha-selection-state'), haSelectionDirty ? '实体选择尚未保存' : '实体选择与已保存配置一致')
     $('ha-selection-state').classList.remove('error')
@@ -1362,10 +1448,33 @@
     renderHomeAssistant()
   }
   /**
-   * 创建当前阶段和打印状态的原生下拉框并绑定选择事件
+   * 填入同一台打印机各用途唯一匹配的实体；缺失或有多个匹配时留空
+   * @param {string} printerId 打印机关联标识，空值不改变当前草稿
+   */
+  const selectHomeAssistantPrinter = (printerId) => {
+    if (!printerId || !haEntitiesComplete) return
+    haPreferredPrinter = printerId
+    haSelection = homeAssistantPrinterSelection(printerId)
+    updateHomeAssistantSelectionDraft()
+  }
+  /**
+   * 选择实体并更新独立草稿
+   * @param {string} key stage、status 或 filament
+   * @param {string} id 实体 ID
+   * 仅调整候选实体的同机优先顺序，不自动改变其他选择
+   */
+  const selectHomeAssistantEntity = (key, id) => {
+    haSelection[key] = id
+    const entity = haEntities.get(id)
+    if (entity?.printerId) haPreferredPrinter = entity.printerId
+    updateHomeAssistantSelectionDraft()
+  }
+  /**
+   * 绑定打印机下拉框并创建阶段、打印状态和可选耗材实体的下拉框
    */
   const initHomeAssistantPickers = () => {
     const container = $('ha-entity-pickers')
+    $('ha-printer-select').addEventListener('change', event => selectHomeAssistantPrinter(event.currentTarget.value))
     for (const picker of HA_ENTITY_PICKERS) {
       const prefix = 'ha-' + picker.key, wrapper = document.createElement('div'), label = document.createElement('label')
       const select = document.createElement('select'), warning = document.createElement('div')
@@ -1375,7 +1484,7 @@
       UI.setText(label, picker.label)
       select.id = prefix + '-select'
       select.name = picker.field
-      select.required = true
+      select.required = !picker.optional
       select.disabled = true
       select.setAttribute('aria-describedby', prefix + '-warning')
       warning.id = prefix + '-warning'
@@ -1446,12 +1555,15 @@
           continue
         }
         for (const entity of data.entities) {
-          if (!entity || typeof entity.entity_id !== 'string' || !/^sensor\.[a-z0-9_]+$/.test(entity.entity_id) ||
-                  entity.entity_id.length > 127 || !['stage', 'status'].includes(entity.kind))
+          const domain = entity?.kind === 'filament' ? /^binary_sensor\.[a-z0-9_]+$/ : /^sensor\.[a-z0-9_]+$/
+          if (!entity || typeof entity.entity_id !== 'string' || !domain.test(entity.entity_id) || entity.entity_id.length > 127 ||
+                  !HA_ENTITY_PICKERS.some(picker => picker.key === entity.kind) ||
+                  typeof entity.printer_id !== 'string' || !/^[a-z0-9_]{0,120}$/.test(entity.printer_id))
             throw Error('HA 实体列表包含无效条目')
           collected.set(entity.entity_id, {
             entity_id: entity.entity_id, kind: entity.kind,
             name: typeof entity.name === 'string' ? entity.name : '', printer: typeof entity.printer === 'string' ? entity.printer : '',
+            printerId: entity.printer_id,
             state: typeof entity.state === 'string' ? entity.state : ''
           })
         }
@@ -2075,13 +2187,21 @@
     } else if (performance.now() - socketSeenAt > 8000 || (statusAt && performance.now() - statusAt > 8000)) retryDataSocket()
   }
   /**
-   * 切换并保存当前设备的连接偏好，首次使用默认 WebSocket
+   * 同步页头的通信模式和网页设置中的选项
+   */
+  const syncDataMode = () => {
+    const select = $('data-mode')
+    select.value = dataMode
+    UI.setText($('data-mode-label'), UI.source(select.selectedOptions[0]))
+  }
+  /**
+   * 切换并保存当前设备的连接偏好，同时更新页头模式；首次使用默认 WebSocket
    * @param {string} mode ws 或 http
    */
   const changeDataMode = mode => {
     stopDataTransport()
     dataMode = mode === 'http' ? 'http' : 'ws'
-    $('data-mode').value = dataMode
+    syncDataMode()
     try {
       localStorage.setItem(dataModeKey, dataMode)
     } catch (error) {
@@ -2797,7 +2917,7 @@
       body.textContent = ''
       preset.pins.forEach((pins, index) => {
         const tr = document.createElement('tr')
-        for (const value of [String(index + 1), pinLabel(pins[2] ?? 255), ...pins.slice(0, 2).map(pinLabel), pinLabel(pins[4] ?? 255), pinLabel(pins[3] ?? 255)]) {
+        for (const value of [String(index + 1), ...pins.slice(0, 3).map(pinLabel), pinLabel(pins[4] ?? 255), pinLabel(pins[3] ?? 255)]) {
           const td = document.createElement('td');
           UI.setText(td, value);
           tr.appendChild(td)
@@ -3510,7 +3630,7 @@
     body.textContent = ''
     const table = body.closest('table'), inputs = ['进料微动', '缓冲微动', '霍尔 ADC']
     const labels = [...(IO_RENDERED_CLUTCH ? ['进退料（离合 IO）'] : ['进料', '退料']), ...inputs]
-    const headings = ['通道', '进料微动(自吸和耗材在线)', ...(IO_RENDERED_CLUTCH ? ['进退料（离合 IO）'] : ['进料', '', '退料']), ...inputs.slice(1)]
+    const headings = ['通道', ...(IO_RENDERED_CLUTCH ? ['进退料（离合 IO）'] : ['进料', '', '退料']), '进料微动(自吸和耗材在线)', ...inputs.slice(1)]
     table.classList.toggle('clutch-layout', IO_RENDERED_CLUTCH)
     table.tHead.rows[0].replaceChildren(...headings.map(label => {
       const th = document.createElement('th')
@@ -3529,7 +3649,7 @@
         ioMakeSelect('io-sw' + i, sw[i] ?? 255, true), ioMakeSelect('io-buffer' + i, values.buffer_switch?.[i] ?? 255, true),
         ioMakeSelect('io-h' + i, values.hall?.[i] ?? 255, true, IO_HALL_PIN_OPTIONS)]
       for (let k = 0; k < cells.length; k++) {
-        if (!IO_RENDERED_CLUTCH && k === 2) {
+        if (!IO_RENDERED_CLUTCH && k === 1) {
           const swapCell = document.createElement('td'), swap = document.createElement('button')
           swapCell.className = 'io-swap-cell';
           swap.type = 'button';
@@ -4699,7 +4819,7 @@
   const logEncoder = new TextEncoder(), logDecoder = new TextDecoder()
   const logMeasure = document.createElement('canvas').getContext('2d')
   logMeasure.font = '12px Consolas, "Courier New", monospace'
-  let activeLog = 0, paused = false, logRenderFrame = 0, logBoot = null
+  let logView = 'auto', paused = false, logRenderFrame = 0, logBoot = null
 
   /**
    * 保存有字节上限的日志记录，并用树状数组索引可见行的高度
@@ -4725,6 +4845,7 @@
       this.pending = new Uint8Array(0);
       this.discard = false
       this.width = 600;
+      this.viewHeight = 0;
       this.height = 18;
       this.follow = true;
       this.anchor = 0;
@@ -4780,6 +4901,15 @@
     offset(id) {
       const slot = id % LOG_SLOTS, first = this.head % LOG_SLOTS
       return this.sum(slot) - this.sum(first) + (slot < first ? this.totalHeight() : 0)
+    }
+
+    /**
+     * 读取当前阅读位置；换行变少时将偏移限制在原记录内
+     * @return {number} 阅读位置，没有锚点时返回零
+     */
+    anchorTop() {
+      const rec = this.get(this.anchor)
+      return rec ? this.offset(rec.id) + Math.min(this.anchorDelta, Math.max(0, rec.height - 1)) : 0
     }
 
     /**
@@ -5024,13 +5154,14 @@
     requestLogRender()
   }
   /**
-   * 合并一帧内的显示更新，隐藏页和暂停期间不操作日志 DOM
+   * 合并一帧内的更新，只绘制可见日志面板，隐藏页和暂停期间不更新列表
    */
   const requestLogRender = () => {
     if (logRenderFrame || TAB !== 'logs' || paused || document.hidden) return
     logRenderFrame = requestAnimationFrame(() => {
       logRenderFrame = 0;
-      if (TAB === 'logs' && !paused && !document.hidden) renderLogViewport(LOGS[activeLog])
+      if (TAB !== 'logs' || paused || document.hidden) return
+      for (const L of LOGS) if (!L.panel.classList.contains('hide')) renderLogViewport(L)
     })
   }
   /**
@@ -5045,7 +5176,16 @@
     }
   }
   /**
-   * 按日志框实际内边距计算可视区，按所属通道的类型着色并复用行节点校正换行高度
+   * 更新单路缓存统计或清空同步提示，不覆盖另一路的状态
+   * @param {LogRing} L 日志通道缓存
+   */
+  const renderLogCache = (L) => {
+    const count = (L.bytes / 1048576).toFixed(2) + ' / ' + (L.capacity / 1048576) + ' MB · ' + (L.next - L.head) + ' 行'
+    UI.setText($('log-cache-' + L.ch), L.clearPending ? '已清空浏览器缓存，正在同步设备' :
+            count + (L.evicted ? ' · 已淘汰 ' + L.evicted + ' 行' : ''))
+  }
+  /**
+   * 按实际宽高更新单路日志的可视区，按类型着色并复用行节点校正换行高度
    * @param {LogRing} L 当前显示的通道缓存
    */
   const renderLogViewport = (L) => {
@@ -5056,14 +5196,14 @@
       L.reindex()
     }
     const style = getComputedStyle(L.el)
-    const viewport = Math.max(0, L.el.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom))
-    let top = L.follow ? Math.max(0, L.totalHeight() - viewport) : Math.max(0, L.offset(Math.max(L.head, Math.min(L.anchor, L.next - 1))) + L.anchorDelta)
+    L.viewHeight = L.el.clientHeight
+    const viewport = Math.max(0, L.viewHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom))
     if (!L.get(L.anchor) && !L.follow) {
-      top = 0;
       L.anchor = L.head;
       L.anchorDelta = 0
     }
-    top = Math.min(top, Math.max(0, L.totalHeight() - viewport))
+    const maxTop = Math.max(0, L.totalHeight() - viewport)
+    let top = L.follow ? maxTop : Math.min(L.anchorTop(), maxTop)
     const wanted = new Map();
     let rec = L.atPixel(Math.max(0, top - 180)), count = 0
     while (rec && count++ < 256) {
@@ -5095,12 +5235,11 @@
     for (const [id, node] of wanted) node.style.transform = 'translateY(' + L.offset(id) + 'px)'
     L.space.style.height = L.totalHeight() + 'px'
     if (L.follow) top = Math.max(0, L.totalHeight() - viewport)
-    else if (L.get(L.anchor)) top = Math.max(0, L.offset(L.anchor) + L.anchorDelta)
+    else top = L.anchorTop()
     L.el.scrollTop = top;
     L.programmaticTop = L.el.scrollTop
     rememberLogAnchor(L)
-    UI.setText($('log-cache'), (L.bytes / 1048576).toFixed(2) + ' / ' + (L.capacity / 1048576) + ' MB · ' + (L.next - L.head) + ' 行' +
-            (L.evicted ? ' · 已淘汰 ' + L.evicted + ' 行' : '') + ' · ' + (logPollError ? '连接中断，正在重试' : paused ? '显示已暂停，仍在收集' : '正在收集'))
+    renderLogCache(L)
     if (corrected) requestLogRender()
   }
   /**
@@ -5117,6 +5256,7 @@
     syncLogLayout()
     new ResizeObserver(syncLogLayout).observe(document.querySelector('header'))
     for (const L of LOGS) {
+      L.panel = $('log-panel-' + L.ch)
       L.el = $('log' + L.ch);
       L.space = document.createElement('div');
       L.space.className = 'logspace';
@@ -5127,30 +5267,52 @@
           return
         }
         L.programmaticTop = null;
+        // 折叠、切换或调整尺寸后，下一帧仍按原记录锚点重新定位
+        if (L.space.clientWidth !== L.width || L.el.clientHeight !== L.viewHeight) return
         L.follow = L.el.scrollHeight - L.el.scrollTop - L.el.clientHeight < 24
         rememberLogAnchor(L);
         requestLogRender()
       }, {passive: true})
       new ResizeObserver(() => requestLogRender()).observe(L.el)
+      renderLogCache(L)
     }
     logMeasure.font = getComputedStyle(LOGS[0].el).font
+    window.addEventListener('bmcu-layoutchange', syncLogView)
+    syncLogView()
     document.addEventListener('visibilitychange', () => {
       requestLogRender();
       if (!document.hidden && logStarted) scheduleLogPoll(0)
     })
   }
   /**
-   * 切换两路日志的显示及各自筛选控制栏，历史缓冲和勾选状态保持不变
-   * @param {number} ch 主板为 0，总线为 1
+   * 按视口或当前页面的手动选择显示日志，不改变缓存、筛选或设备日志开关
    */
-  const showLog = (ch) => {
-    activeLog = ch
-    $('log0').classList.toggle('hide', ch !== 0);
-    $('log1').classList.toggle('hide', ch !== 1)
-    for (const control of document.querySelectorAll('.main-only-control')) control.classList.toggle('hide', ch !== 0)
-    for (const control of document.querySelectorAll('.bus-only-control')) control.classList.toggle('hide', ch !== 1)
-    for (const button of document.querySelectorAll('[data-log]')) button.classList.toggle('on', Number(button.dataset.log) === ch)
+  const syncLogView = () => {
+    const view = logView === 'auto' ? (UI.wideLayout || UI.horizontalLayout ? 'both' : 'main') : logView
+    $('log-panels').dataset.view = view
+    LOGS[0].panel.classList.toggle('hide', view === 'bus')
+    LOGS[1].panel.classList.toggle('hide', view === 'main')
+    for (const button of document.querySelectorAll('[data-log]')) {
+      const selected = button.dataset.log === view
+      button.classList.toggle('on', selected)
+      button.setAttribute('aria-pressed', String(selected))
+    }
     requestLogRender()
+  }
+  /**
+   * 在本次打开的页面内手动选择日志面板，窗口宽度变化时仍保留该选择
+   * @param {string} view main、bus 或 both
+   */
+  const showLog = (view) => {
+    logView = view
+    syncLogView()
+  }
+  /**
+   * 同步双路共用的连接和暂停提示，重连成功后恢复正常提示
+   */
+  const syncLogState = () => {
+    UI.setText($('log-state'), logPollError ? '日志连接中断，正在重试；已收到的日志仍保留' :
+            paused ? '显示已暂停，后台继续收集；继续后可查看仍在缓存中的日志' : '')
   }
   /**
    * 暂停或恢复显示，后台轮询和环形缓冲继续工作
@@ -5159,7 +5321,7 @@
     paused = !paused;
     UI.setText($('btn-pause'), paused ? '继续' : '暂停');
     $('btn-pause').classList.toggle('on', paused)
-    UI.setText($('log-cache'), paused ? '显示已暂停，后台继续收集；继续后可查看仍在缓存中的日志' : '')
+    syncLogState()
     requestLogRender()
   }
   /**
@@ -5222,11 +5384,12 @@
     L.pending = L.discard ? new Uint8Array(0) : tail.slice()
   }
   /**
-   * 清空当前通道并将设备清空操作排入下一次合并请求
+   * 清空指定通道并将设备清空操作排入下一次合并请求
+   * @param {number} ch 主板为 0，BambuBus 为 1
    * 请求代次防止较早的在途响应重新填入已清空日志
    */
-  const clearLog = () => {
-    const L = LOGS[activeLog];
+  const clearLog = (ch) => {
+    const L = LOGS[ch];
     L.epoch++;
     L.clearPending = true;
     L.clear();
@@ -5238,7 +5401,7 @@
       busCaptureRefresh();
       toast('总线日志已清空，抓取已取消')
     }
-    UI.setText($('log-cache'), '已清空浏览器缓存，正在同步设备');
+    renderLogCache(L)
     requestLogRender();
     scheduleLogPoll(0)
   }
@@ -5252,13 +5415,14 @@
     return (ch === 1 ? 'bambubus-' : 'main-') + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + '.log'
   }
   /**
-   * 导出当前通道的全部缓存记录，不受虚拟显示和筛选影响
+   * 导出指定通道的全部缓存记录，不受虚拟显示和筛选影响
+   * @param {number} ch 主板为 0，BambuBus 为 1
    */
-  const downloadLog = () => {
-    const L = LOGS[activeLog], parts = []
+  const downloadLog = (ch) => {
+    const L = LOGS[ch], parts = []
     if (L.evicted) parts.push('[浏览器] 环形缓冲已淘汰 ' + L.evicted + ' 行较早日志\n')
     for (let id = L.head; id < L.next; id++) parts.push(L.get(id).text + '\n')
-    saveTextFile(logFileName(activeLog), parts.join(''))
+    saveTextFile(logFileName(ch), parts.join(''))
   }
 
   // 一个轮询器负责普通收集、清空及抓取；请求失败时不推进任何游标。
@@ -5390,7 +5554,10 @@
       }
       logBoot = boot;
       setLogClock(uptime);
-      logPollError = false
+      if (logPollError) {
+        logPollError = false
+        syncLogState()
+      }
       if (restarted) for (const L of LOGS) if (epochs[L.ch] === L.epoch && !L.clearPending) addLogNotice(L, '设备已重启，以下为新的启动周期')
       if (starting && busCapturePending && captureVersion === busCaptureVersion) {
         busCapturePending = false
@@ -5422,7 +5589,10 @@
         }
         appendLogBytes(L, data, part.seq);
         L.seq = part.seq
-        if (clearMask & (1 << ch)) L.clearPending = false
+        if (clearMask & (1 << ch)) {
+          L.clearPending = false
+          renderLogCache(L)
+        }
         backlog = backlog || part.seq !== part.total
       }
       if (busCapture && busCapture.stopSeq !== null && ((LOGS[1].seq - busCapture.stopSeq) >>> 0) < 0x80000000) finishBusCapture()
@@ -5434,7 +5604,7 @@
       logPollError = true;
       delay = 1000
       if (busCapture && Date.now() > busCapture.until + 10000) finishBusCapture('连接中断')
-      if (TAB === 'logs') UI.setText($('log-cache'), '日志连接中断，正在重试；已收到的日志仍保留')
+      syncLogState()
     } finally {
       clearTimeout(timeout);
       logPollBusy = false
@@ -5506,14 +5676,16 @@
   }
 
   /**
-   * 绑定页头快捷切换与设置面板，不刷新页面或重建表单
+   * 绑定页头快捷切换和网页设置，不刷新页面或重建表单
+   * 从网页连接按钮打开时聚焦通信方式下拉框
    * 支持关闭按钮、点击遮罩和原生 Esc；从面板内拖到遮罩不关闭
    */
   const initPreferences = () => {
     const toggle = $('theme-toggle'), appearance = $('theme-mode'), language = $('language-mode')
-    const dialog = $('ui-preferences')
+    const dialog = $('ui-preferences'), layout = $('layout-mode')
     appearance.value = UI.themeMode
     language.value = UI.languageMode
+    layout.value = UI.layoutMode
 
     /**
      * 同步快捷按钮的可读名称，并按主题重绘霍尔曲线
@@ -5529,6 +5701,10 @@
       appearance.value = UI.themeMode
     }
     $('open-preferences').onclick = () => dialog.showModal()
+    $('open-data-preferences').onclick = () => {
+      dialog.showModal()
+      $('data-mode').focus()
+    }
     $('close-preferences').onclick = () => dialog.close()
 
     /**
@@ -5552,8 +5728,10 @@
 
     appearance.onchange = () => UI.setTheme(appearance.value)
     language.onchange = () => UI.setLanguage(language.value)
+    layout.onchange = () => UI.setLayout(layout.value)
     window.addEventListener('bmcu-themechange', updateTheme)
     window.addEventListener('bmcu-languagechange', renderHallCharts)
+    window.addEventListener('bmcu-layoutchange', renderHallCharts)
     updateTheme()
   }
 
@@ -5579,8 +5757,8 @@
   } catch (e) {
     console.error('恢复标签页失败', e)
   }
-  $('data-mode').value = dataMode
   UI.init(UI_MESSAGES, UI_TEMPLATES)
+  syncDataMode()
   initCollapsibleCards()
   initPreferences()
   initMainLogFilters()

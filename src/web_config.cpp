@@ -81,12 +81,15 @@ static bool maintenance_required() {
 // ------------------------------ home assistant start ------------------------------
 
 // HA 配置独立存放，避免增加网络凭据时改变电机和接线记录格式
-static constexpr uint32_t HA_RECORD_MAGIC = 0x48413032;
+static constexpr uint32_t HA_RECORD_MAGIC_V2 = 0x48413032;
+static constexpr uint32_t HA_RECORD_MAGIC = 0x48413033;
 static constexpr uint32_t HA_FRESH_MS = 6000;
 static constexpr uint32_t HA_REQUEST_MS = 4000;
+static constexpr uint32_t HA_FILAMENT_REQUEST_MS = 500;
+static constexpr uint32_t HA_FILAMENT_POLL_MS = 2000;
 static constexpr size_t HA_BODY_LIMIT = 8192;
 namespace {
-    struct HaConfig {
+    struct HaConfigV2 {
         char url[192] = {};
         char token[512] = {};
         char stage_entity[128] = {};
@@ -94,14 +97,30 @@ namespace {
         uint8_t enabled = 0;
         uint8_t reserved[3] = {};
     };
+    struct HaConfig : HaConfigV2 {
+        char filament_entity[128] = {};
+    };
+    struct HaRecordV2 {
+        uint32_t magic = HA_RECORD_MAGIC_V2;
+        HaConfigV2 config;
+        uint32_t checksum = 0;
+    };
     struct HaRecord {
         uint32_t magic = HA_RECORD_MAGIC;
-        HaConfig config;
+        HaConfigV2 config;
+        char filament_entity[128] = {};
         uint32_t checksum = 0;
+    };
+    static_assert(sizeof(HaRecordV2) == 972 && sizeof(HaRecord) == 1100);
+    enum class HaFilament : uint8_t { Unknown, Absent, Present };
+    struct HaFilamentSample {
+        uint32_t received = 0;
+        HaFilament value = HaFilament::Unknown;
     };
     struct HaStatus {
         bool connected = false, sampled = false;
         uint32_t received = 0;
+        HaFilamentSample filament;
         char stage[96] = {}, print_status[40] = {};
         char error[160] = {};
     };
@@ -116,16 +135,22 @@ namespace {
     // HTTPClient 的正文循环可能在空读后继续等待，由底层客户端统一终止过期连接
     class HaClient final : public WiFiClient {
         uint32_t started = millis();
+        const uint32_t request_ms;
         /**
-     * 检查本次请求的总期限，过期时关闭连接
-     * @return 请求仍在期限内时返回 true
-     */
+         * 检查本次请求的总期限，过期时关闭连接
+         * @return 请求仍在期限内时返回 true
+         */
         bool within_deadline() {
-            if (millis() - started < HA_REQUEST_MS) return true;
+            if (millis() - started < request_ms) return true;
             WiFiClient::stop();
             return false;
         }
     public:
+        /**
+         * 初始化带总期限的 HA 客户端
+         * @param timeout_ms 请求时限（毫秒）
+         */
+        explicit HaClient(const uint32_t timeout_ms) : request_ms(timeout_ms) {}
         /**
      * 查询请求期限内可读取的字节数
      * @return 连接过期时为 0，否则为网络缓冲字节数
@@ -205,16 +230,19 @@ static TaskHandle_t ha_task = nullptr;
 static HaEntityPage ha_entity_page;
 static SemaphoreHandle_t ha_entity_mutex = nullptr;
 
-// 在 HA 侧只筛选打印机的阶段和状态传感器，ESP32 每次接收一个小页
+// 在 HA 侧只筛选打印机的阶段、打印状态和挤出机耗材传感器，ESP32 每次接收一个小页
 static constexpr char HA_ENTITY_TEMPLATE[] = R"HA(
 {%- set offset = offset | int(0) -%}
 {%- set sensors = states.sensor | list -%}
-{%- set candidates = sensors | selectattr('entity_id', 'match', '^sensor\\.[a-z0-9_]+_(current_stage|print_status)$') | selectattr('entity_id', 'match', '^sensor\\.[a-z0-9_]{1,120}$') | sort(attribute='entity_id') | list -%}
+{%- set print_sensors = sensors | selectattr('entity_id', 'match', '^sensor\\.[a-z0-9_]+_(current_stage|print_status)$') | selectattr('entity_id', 'match', '^sensor\\.[a-z0-9_]{1,120}$') | list -%}
+{%- set filament_sensors = states.binary_sensor | selectattr('entity_id', 'match', '^binary_sensor\\.[a-z0-9_]+_extruder_filament$') | selectattr('entity_id', 'match', '^binary_sensor\\.[a-z0-9_]{1,113}$') | list -%}
+{%- set candidates = (print_sensors + filament_sensors) | sort(attribute='entity_id') -%}
 {%- set printers = sensors | selectattr('entity_id', 'search', '_printer_name$') | list -%}
 {%- set related = namespace(entities=[]) -%}
 {%- for entity in candidates -%}
     {%- set identity = entity.entity_id -%}
-    {%- set object_id = identity[7:] -%}
+    {%- set filament = identity.startswith('binary_sensor.') -%}
+    {%- set object_id = identity[14:] if filament else identity[7:] -%}
     {%- set printer = namespace(name='', prefix_length=0) -%}
     {%- for item in printers -%}
       {%- set prefix = item.entity_id[7:-13] -%}
@@ -223,9 +251,9 @@ static constexpr char HA_ENTITY_TEMPLATE[] = R"HA(
         {%- set printer.prefix_length = prefix | length -%}
       {%- endif -%}
     {%- endfor -%}
-    {%- if printer.prefix_length -%}
-      {%- set kind = 'stage' if object_id.endswith('_current_stage') else 'status' -%}
-      {%- set related.entities = related.entities + [{'entity_id': identity, 'name': (entity.name | default(identity, true) | string)[:48], 'state': (entity.state | string)[:48], 'printer': printer.name, 'kind': kind}] -%}
+    {%- if printer.prefix_length or filament -%}
+      {%- set kind = 'filament' if filament else 'stage' if object_id.endswith('_current_stage') else 'status' -%}
+      {%- set related.entities = related.entities + [{'entity_id': identity, 'name': (entity.name | default(identity, true) | string)[:48], 'state': (entity.state | string)[:48], 'printer': printer.name, 'printer_id': object_id[:printer.prefix_length], 'kind': kind}] -%}
     {%- endif -%}
 {%- endfor -%}
 {%- set total = related.entities | length -%}
@@ -295,7 +323,7 @@ static bool ha_url_valid(const char *url) {
  * @param config 已校验的配置
  * @return 地址和令牌均已填写时返回 true
  */
-static bool ha_configured(const HaConfig &config) {
+static bool ha_configured(const HaConfigV2 &config) {
     return config.url[0] && config.token[0];
 }
 
@@ -327,11 +355,11 @@ static bool ha_entities_selected(const HaConfig &config) {
 }
 
 /**
- * 校验 HA 当前格式的配置范围
+ * 校验已发布 HA02 格式和新格式共用的字段
  * @param config 待检查的配置
  * @return 字符串有界、格式有效且启用时连接信息完整则返回 true；实体允许稍后选择
  */
-static bool ha_config_valid(const HaConfig &config) {
+static bool ha_base_config_valid(const HaConfigV2 &config) {
     if (!memchr(config.url, 0, sizeof(config.url)) || !memchr(config.token, 0, sizeof(config.token)) ||
         !memchr(config.stage_entity, 0, sizeof(config.stage_entity)) ||
         !memchr(config.status_entity, 0, sizeof(config.status_entity)) || config.enabled > 1 ||
@@ -344,14 +372,24 @@ static bool ha_config_valid(const HaConfig &config) {
 }
 
 /**
+ * 检查可选的挤出机耗材实体
+ * @param entity 固定长度的实体 ID 字段
+ * @return 已终止的空串或合法二元传感器 ID 时返回 true
+ */
+static bool ha_filament_entity_valid(const char (&entity)[128]) {
+    return memchr(entity, 0, sizeof(entity)) && ha_entity_valid(entity, "binary_sensor.");
+}
+
+/**
  * 计算 HA 记录格式标识与配置的 CRC32
  * @param record 待检查的记录
+ * @param length 从格式标识到 checksum 字段之前的字节数
  * @return 不包含 checksum 字段的 CRC32
  */
-static uint32_t ha_record_crc(const HaRecord &record) {
+static uint32_t ha_record_crc(const void *record, const size_t length) {
     uint32_t crc = 0xFFFFFFFFu;
-    const auto *bytes = reinterpret_cast<const uint8_t *>(&record);
-    for (size_t i = 0; i < offsetof(HaRecord, checksum); ++i) {
+    const auto *bytes = static_cast<const uint8_t *>(record);
+    for (size_t i = 0; i < length; ++i) {
         crc ^= bytes[i];
         for (int bit = 0; bit < 8; ++bit)
             crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
@@ -365,48 +403,80 @@ static uint32_t ha_record_crc(const HaRecord &record) {
  * @return 当前格式且内容完整时返回 true
  */
 static bool ha_record_valid(const HaRecord &record) {
-    return record.magic == HA_RECORD_MAGIC && ha_config_valid(record.config) &&
-           record.checksum == ha_record_crc(record);
+    return record.magic == HA_RECORD_MAGIC && ha_base_config_valid(record.config) &&
+           ha_filament_entity_valid(record.filament_entity) &&
+           record.checksum == ha_record_crc(&record, offsetof(HaRecord, checksum));
 }
 
 /**
  * 加载独立 HA 配置
- * 只接受当前长度、格式及 CRC；缺失或损坏时保持未配置默认值，不迁移旧记录
+ * 按原格式验证 HA02 后只在内存迁移，耗材实体留空；缺失、损坏或未知格式不写回
  */
 static void ha_load_config() {
     ha_connection_generation = esp_random();
     if (!ha_connection_generation) ha_connection_generation = 1;
     Preferences prefs;
-    HaRecord record;
     if (!prefs.begin("home_assistant", true)) return;
-    const bool valid = prefs.getBytesLength("config") == sizeof(record) &&
-                       prefs.getBytes("config", &record, sizeof(record)) == sizeof(record) && ha_record_valid(record);
+    const size_t length = prefs.getBytesLength("config");
+    if (length == sizeof(HaRecord)) {
+        HaRecord record;
+        if (prefs.getBytes("config", &record, sizeof(record)) == sizeof(record) && ha_record_valid(record)) {
+            static_cast<HaConfigV2 &>(ha_config) = record.config;
+            memcpy(ha_config.filament_entity, record.filament_entity, sizeof(record.filament_entity));
+        }
+    } else if (length == sizeof(HaRecordV2)) {
+        HaRecordV2 record;
+        if (prefs.getBytes("config", &record, sizeof(record)) == sizeof(record) && record.magic == HA_RECORD_MAGIC_V2 &&
+            ha_base_config_valid(record.config) && record.checksum == ha_record_crc(&record, offsetof(HaRecordV2, checksum))) {
+            static_cast<HaConfigV2 &>(ha_config) = record.config;
+            memset(ha_config.filament_entity, 0, sizeof(ha_config.filament_entity));
+        }
+    }
     prefs.end();
-    if (valid) ha_config = record.config;
+}
+
+/**
+ * 核对 NVS 回读数据与预期记录逐字节一致
+ * @param prefs 已打开的 HA 命名空间
+ * @param expected 候选记录或原始备份
+ * @param buffer 容量至少为 length 的临时缓冲
+ * @param length 预期记录的完整长度
+ * @return 长度和完整字节一致时返回 true
+ */
+static bool ha_record_matches(Preferences &prefs, const void *expected, void *buffer, const size_t length) {
+    return prefs.getBytesLength("config") == length && prefs.getBytes("config", buffer, length) == length &&
+           !memcmp(expected, buffer, length);
 }
 
 /**
  * 保存 HA 候选记录并回读验证
  * @param config 已校验的新配置
- * @return 写入及回读一致时返回 true；失败时尝试回写原配置并保持运行配置不变
+ * @return 写入及回读一致时返回 true；失败时恢复原始记录字节或删除新增键，并保持运行配置不变
  */
 static bool ha_save_config(const HaConfig &config) {
-    HaRecord candidate, previous, verified;
+    HaRecord candidate;
     candidate.config = config;
-    candidate.checksum = ha_record_crc(candidate);
-    previous.config = ha_config;
-    previous.checksum = ha_record_crc(previous);
+    memcpy(candidate.filament_entity, config.filament_entity, sizeof(candidate.filament_entity));
+    candidate.checksum = ha_record_crc(&candidate, offsetof(HaRecord, checksum));
+    if (!ha_record_valid(candidate)) return false;
     Preferences prefs;
     if (!prefs.begin("home_assistant", false)) return false;
+    const size_t previous_size = prefs.getBytesLength("config");
+    const std::unique_ptr<uint8_t[]> previous(previous_size ? new (std::nothrow) uint8_t[previous_size] : nullptr);
+    const std::unique_ptr<uint8_t[]> verified(new (std::nothrow) uint8_t[previous_size > sizeof(candidate) ? previous_size : sizeof(candidate)]);
+    if (!verified || (previous_size ? !previous || prefs.getBytes("config", previous.get(), previous_size) != previous_size
+                                   : prefs.isKey("config"))) {
+        prefs.end();
+        return false;
+    }
     const bool saved = prefs.putBytes("config", &candidate, sizeof(candidate)) == sizeof(candidate) &&
-                       prefs.getBytesLength("config") == sizeof(verified) &&
-                       prefs.getBytes("config", &verified, sizeof(verified)) == sizeof(verified) &&
-                       ha_record_valid(verified) && !memcmp(&candidate, &verified, sizeof(candidate));
+                       ha_record_matches(prefs, &candidate, verified.get(), sizeof(candidate));
     if (!saved) {
-        const bool restored = prefs.putBytes("config", &previous, sizeof(previous)) == sizeof(previous) &&
-                              prefs.getBytesLength("config") == sizeof(verified) &&
-                              prefs.getBytes("config", &verified, sizeof(verified)) == sizeof(verified) &&
-                              ha_record_valid(verified) && !memcmp(&previous, &verified, sizeof(previous));
+        const bool restored = previous_size ?
+            (ha_record_matches(prefs, previous.get(), verified.get(), previous_size) ||
+             (prefs.putBytes("config", previous.get(), previous_size) == previous_size &&
+              ha_record_matches(prefs, previous.get(), verified.get(), previous_size))) :
+            (!prefs.isKey("config") || (prefs.remove("config") && !prefs.isKey("config")));
         LOG_MAIN("[ha] 配置保存或回读失败，原记录回滚%s", restored ? "成功" : "失败，需重新保存");
     }
     prefs.end();
@@ -420,15 +490,18 @@ static bool ha_save_config(const HaConfig &config) {
  * @param payload 非空时发送 POST，否则发送 GET
  * @param body 输出响应正文
  * @param error 输出不包含令牌和响应正文的错误信息
+ * @param request_ms 请求总时限（毫秒），可选状态使用更短的时限
  * @return HTTP 状态码；传输或正文读取失败时返回负数
  * 禁止跟随重定向；连接及空闲读写限时，客户端总期限终止迟迟不结束的正文
  * HTTPClient 借用客户端指针，先构造客户端，使其在请求及 HTTPClient 析构期间始终存活
  */
-static int ha_http(const HaConfig &config, const String &path, const char *payload, String &body, String &error) {
-    HaClient client;
+static int ha_http(const HaConfig &config, const String &path, const char *payload, String &body, String &error,
+                   const uint32_t request_ms = HA_REQUEST_MS) {
+    HaClient client(request_ms);
     HTTPClient http;
-    http.setConnectTimeout(1500);
-    http.setTimeout(1500);
+    const uint16_t socket_ms = request_ms < 1500u ? request_ms : 1500u;
+    http.setConnectTimeout(socket_ms);
+    http.setTimeout(socket_ms);
     http.setReuse(false);
     http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
     if (!http.begin(client, String(config.url) + path)) {
@@ -464,11 +537,13 @@ static int ha_http(const HaConfig &config, const String &path, const char *paylo
  * @param state 输出原始状态
  * @param capacity 状态缓冲容量
  * @param error 输出错误原因
+ * @param request_ms 请求总时限（毫秒）
  * @return HTTP、JSON、实体 ID 和状态字符串全部有效时返回 true
  */
-static bool ha_read_entity(const HaConfig &config, const char *entity, char *state, const size_t capacity, String &error) {
+static bool ha_read_entity(const HaConfig &config, const char *entity, char *state, const size_t capacity, String &error,
+                           const uint32_t request_ms = HA_REQUEST_MS) {
     String body;
-    const int code = ha_http(config, String("/api/states/") + entity, nullptr, body, error);
+    const int code = ha_http(config, String("/api/states/") + entity, nullptr, body, error, request_ms);
     if (code < 200 || code >= 300) return false;
     const auto json = Json::parse(body.c_str(), body.length());
     String id, value;
@@ -485,7 +560,7 @@ static bool ha_read_entity(const HaConfig &config, const char *entity, char *sta
 }
 
 /**
- * 提交当前代次的网络读取结果
+ * 提交当前代次的必选实体结果；读取成功时保留独立的耗材样本，断线或失败时清除
  * @param generation 请求使用的配置代次
  * @param status 新的实体快照
  * @return 配置仍一致且快照已发布时返回 true
@@ -494,7 +569,11 @@ static bool ha_read_entity(const HaConfig &config, const char *entity, char *sta
 static bool ha_publish_status(const uint32_t generation, const HaStatus &status) {
     portENTER_CRITICAL(&ha_lock);
     const bool current = generation == ha_generation;
-    if (current) ha_status = status;
+    if (current) {
+        const HaFilamentSample filament = ha_status.filament;
+        ha_status = status;
+        if (status.sampled) ha_status.filament = filament;
+    }
     portEXIT_CRITICAL(&ha_lock);
     return current;
 }
@@ -506,7 +585,7 @@ static bool ha_publish_status(const uint32_t generation, const HaStatus &status)
  * @param status 输出实体快照
  * @return 两个传感器读取成功且配置代次未改变时返回 true
  */
-static bool ha_poll(const HaConfig &config,const  uint32_t generation, HaStatus &status) {
+static bool ha_poll(const HaConfig &config, const uint32_t generation, HaStatus &status) {
     const uint32_t started = millis();
     String error;
     status = HaStatus();
@@ -520,6 +599,26 @@ static bool ha_poll(const HaConfig &config,const  uint32_t generation, HaStatus 
         copy_str(status.error, sizeof(status.error), error.c_str());
     }
     return ha_publish_status(generation, status) && valid;
+}
+
+/**
+ * 读取用户已选的耗材二元传感器，不影响两项打印状态的有效性
+ * @param config 本轮配置
+ * @param generation 配置代次，读取期间修改选择时丢弃结果
+ */
+static void ha_poll_filament(const HaConfig &config, const uint32_t generation) {
+    if (!config.filament_entity[0]) return;
+    HaFilamentSample sample;
+    sample.received = millis();
+    String error;
+    char state[16] = {};
+    if (ha_read_entity(config, config.filament_entity, state, sizeof(state), error, HA_FILAMENT_REQUEST_MS)) {
+        if (!strcmp(state, "on")) sample.value = HaFilament::Present;
+        else if (!strcmp(state, "off")) sample.value = HaFilament::Absent;
+    }
+    portENTER_CRITICAL(&ha_lock);
+    if (generation == ha_generation) ha_status.filament = sample;
+    portEXIT_CRITICAL(&ha_lock);
 }
 
 /**
@@ -550,11 +649,13 @@ static bool ha_entity_page_valid(const String &body,const  uint32_t offset) {
         String id, kind;
         if (!Json::read_string(row, "entity_id", id) || id.isEmpty() || id.length() >= 128 ||
             !Json::read_string(row, "kind", kind)) { valid = false; break; }
-        if ((kind != "stage" && kind != "status") || !ha_entity_valid(id.c_str(), "sensor.")) {
+        const bool filament = kind == "filament";
+        if ((!filament && kind != "stage" && kind != "status") ||
+            !ha_entity_valid(id.c_str(), filament ? "binary_sensor." : "sensor.")) {
             valid = false;
             break;
         }
-        for (const char *fields[] = {"name", "state", "printer"}; const char *field : fields) {
+        for (const char *fields[] = {"name", "state", "printer", "printer_id"}; const char *field : fields) {
             if (String value; !Json::read_string(row, field, value) || value.length() > 192) valid = false;
         }
     }
@@ -646,13 +747,13 @@ static void ha_discover_entities(const HaConfig &config,const  uint32_t generati
 }
 
 /**
- * 在后台持续读取 HA 当前阶段和打印状态
+ * 在后台持续读取 HA 当前阶段和打印状态，有用户选择时再读取挤出机耗材状态
  * @param arg 未使用的任务参数
  * 按需分页发现实体，选择齐全后轮询打印状态；代次改变后丢弃旧响应
  */
 static void ha_worker(void *arg) {
     (void)arg;
-    uint32_t seen_generation = 0, next_poll = 0;
+    uint32_t seen_generation = 0, next_poll = 0, next_filament = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(100));
         HaConfig config;
@@ -661,7 +762,7 @@ static void ha_worker(void *arg) {
         const uint32_t generation = ha_generation;
         const uint32_t connection_generation = ha_connection_generation;
         portEXIT_CRITICAL(&ha_lock);
-        if (seen_generation != generation) { seen_generation = generation; next_poll = 0; }
+        if (seen_generation != generation) { seen_generation = generation; next_poll = next_filament = 0; }
         if (!ha_configured(config)) continue;
         ha_discover_entities(config, generation, connection_generation);
         portENTER_CRITICAL(&ha_lock);
@@ -669,6 +770,7 @@ static void ha_worker(void *arg) {
         portEXIT_CRITICAL(&ha_lock);
         if (changed || !config.enabled || !ha_entities_selected(config)) continue;
         if (WiFi.status() != WL_CONNECTED) {
+            next_filament = 0;
             HaStatus offline;
             copy_str(offline.error, sizeof(offline.error), "WiFi 未连接，等待恢复");
             ha_publish_status(generation, offline);
@@ -676,8 +778,14 @@ static void ha_worker(void *arg) {
         }
         if (next_poll && static_cast<int32_t>(millis() - next_poll) < 0) continue;
         HaStatus status;
-        ha_poll(config, generation, status);
-        next_poll = millis() + 1000u;
+        const bool valid = ha_poll(config, generation, status);
+        const uint32_t now = millis();
+        next_poll = now + 1000u;
+        if (!valid) next_filament = 0;
+        else if (config.filament_entity[0] && (!next_filament || static_cast<int32_t>(now - next_filament) >= 0)) {
+            next_filament = now + HA_FILAMENT_POLL_MS;
+            ha_poll_filament(config, generation);
+        }
     }
 }
 
@@ -711,6 +819,7 @@ static void handle_ha_get() {
         ",\"generation\":" + String(ha_connection_generation) +
         R"(,"url":")" + Json::escape(ha_config.url) + R"(","stage_entity":")" + ha_config.stage_entity +
         R"(","status_entity":")" + ha_config.status_entity +
+        R"(","filament_entity":")" + ha_config.filament_entity +
         R"(","token_set":)" + (ha_config.token[0] ? "true" : "false") + "}";
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", json);
@@ -760,8 +869,10 @@ static bool ha_argument_uint(const char *key, uint32_t &value) {
  * @param new_connection 是否开始新的连接与实体列表代次
  * @return 保存及回读成功时返回 true，失败时已回复错误并保留原配置
  */
-static bool ha_apply_config(const HaConfig &candidate,const  bool new_connection) {
-    if (memcmp(&candidate, &ha_config, sizeof(candidate)) != 0 && !ha_save_config(candidate)) {
+static bool ha_apply_config(const HaConfig &candidate, const bool new_connection) {
+    const bool changed = memcmp(static_cast<const HaConfigV2 *>(&candidate), static_cast<const HaConfigV2 *>(&ha_config),
+                                sizeof(HaConfigV2)) || strcmp(candidate.filament_entity, ha_config.filament_entity);
+    if (changed && !ha_save_config(candidate)) {
         server.send(500, "application/json", "{\"ok\":false,\"msg\":\"HA 保存或回读失败，原配置仍生效，请重试\"}");
         return false;
     }
@@ -793,6 +904,7 @@ static void handle_ha_save() {
         if (url != candidate.url) {
             memset(candidate.stage_entity, 0, sizeof(candidate.stage_entity));
             memset(candidate.status_entity, 0, sizeof(candidate.status_entity));
+            memset(candidate.filament_entity, 0, sizeof(candidate.filament_entity));
         }
         memset(candidate.url, 0, sizeof(candidate.url));
         copy_str(candidate.url, sizeof(candidate.url), url.c_str());
@@ -802,7 +914,7 @@ static void handle_ha_save() {
         }
         candidate.enabled = !server.hasArg("enabled") || server.arg("enabled") == "1";
     }
-    if (!valid || !ha_configured(candidate) || !ha_config_valid(candidate)) {
+    if (!valid || !ha_configured(candidate) || !ha_base_config_valid(candidate)) {
         server.send(400, "application/json", "{\"ok\":false,\"msg\":\"请填写有效的局域网 HTTP 地址和令牌，实体可在连接后选择\"}");
         return;
     }
@@ -815,7 +927,7 @@ static void handle_ha_save() {
 
 /**
  * 保存已选择的 HA 实体并开始状态轮询
- * 校验连接代次，两个传感器必须不同且完整选择，不从候选列表自动替换失踪实体
+ * 校验连接代次，两个打印传感器必选且不同；耗材实体可选，省略字段保留原选择，空串清除
  */
 static void handle_ha_selection() {
     uint32_t generation = 0;
@@ -823,8 +935,8 @@ static void handle_ha_selection() {
         server.send(409, "application/json", "{\"ok\":false,\"msg\":\"HA 连接配置已改变，请重新读取配置和实体列表\"}");
         return;
     }
-    const char *keys[] = {"stage_entity", "status_entity", "generation"};
-    bool valid = ha_fields_valid(keys, 3) && ha_configured(ha_config);
+    const char *keys[] = {"stage_entity", "status_entity", "filament_entity", "generation"};
+    bool valid = ha_fields_valid(keys, 4) && ha_configured(ha_config);
     HaConfig candidate = ha_config;
     char *destinations[] = {candidate.stage_entity, candidate.status_entity};
     for (unsigned i = 0; i < 2; ++i) {
@@ -834,10 +946,20 @@ static void handle_ha_selection() {
         memset(destinations[i], 0, sizeof(candidate.stage_entity));
         copy_str(destinations[i], sizeof(candidate.stage_entity), value.c_str());
     }
-    if (!valid || !ha_config_valid(candidate) || !ha_entities_selected(candidate) ||
+    if (!valid || !ha_base_config_valid(candidate) || !ha_entities_selected(candidate) ||
         !strcmp(candidate.stage_entity, candidate.status_entity)) {
         server.send(400, "application/json", "{\"ok\":false,\"msg\":\"请选择不同的当前阶段和打印状态传感器\"}");
         return;
+    }
+    if (server.hasArg("filament_entity")) {
+        const String value = server.arg("filament_entity");
+        if (value.length() >= sizeof(candidate.filament_entity) || value.length() != strlen(value.c_str()) ||
+            !ha_entity_valid(value.c_str(), "binary_sensor.")) {
+            server.send(400, "application/json", "{\"ok\":false,\"msg\":\"挤出机耗材状态必须选择二元传感器\"}");
+            return;
+        }
+        memset(candidate.filament_entity, 0, sizeof(candidate.filament_entity));
+        copy_str(candidate.filament_entity, sizeof(candidate.filament_entity), value.c_str());
     }
     if (!ha_apply_config(candidate, false)) return;
     LOG_MAIN("[ha] 实体选择已保存，状态读取%s", candidate.enabled ? "启用" : "停用");
@@ -902,7 +1024,7 @@ bool web_config_ha_printing() {
 /**
  * 向 HTTP 与 WebSocket 状态追加 HA 快照
  * @param json 正在构建的状态对象
- * 配置后即显示两个状态；WiFi 断开或数据过期时不把缓存值标为新鲜
+ * 耗材状态只为显示，未选、读取异常或过期时返回 null；不改变打印状态的有效性
  */
 static void append_ha_status(String &json) {
     HaStatus status;
@@ -910,17 +1032,22 @@ static void append_ha_status(String &json) {
     status = ha_status;
     const bool configured = ha_configured(ha_config);
     const bool selected = ha_entities_selected(ha_config);
+    const bool filament_selected = ha_config.filament_entity[0];
     const bool enabled = ha_config.enabled;
     portEXIT_CRITICAL(&ha_lock);
-    const uint32_t age = millis() - status.received;
+    const uint32_t now = millis(), age = now - status.received;
     const bool connected = enabled && WiFi.status() == WL_CONNECTED && status.connected;
     const bool fresh = connected && status.sampled && age < HA_FRESH_MS;
+    const bool filament_fresh = filament_selected && fresh && now - status.filament.received < HA_FRESH_MS;
+    const char *filament = !filament_fresh ? "null" : status.filament.value == HaFilament::Present ? "true" :
+                           status.filament.value == HaFilament::Absent ? "false" : "null";
     json += String(R"(,"home_assistant":{"configured":)") + (configured ? "true" : "false") +
         ",\"selected\":" + (selected ? "true" : "false") +
+        ",\"filament_selected\":" + (filament_selected ? "true" : "false") +
         ",\"enabled\":" + (enabled ? "true" : "false") + ",\"connected\":" + (connected ? "true" : "false") +
         ",\"fresh\":" + (fresh ? "true" : "false") + ",\"age_ms\":" + (status.sampled ? String(age) : String(-1)) +
         R"(,"stage":")" + Json::escape(status.stage) + R"(","print_status":")" + Json::escape(status.print_status) +
-        R"(","error":")" + Json::escape(status.error) + "\"}";
+        R"(","extruder_filament":)" + filament + R"(,"error":")" + Json::escape(status.error) + "\"}";
 }
 
 // ------------------------------ home assistant end ------------------------------

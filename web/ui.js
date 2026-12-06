@@ -1,4 +1,4 @@
-// 页头加载：在首帧前解析外观和语言，不依赖设备接口
+// 页头加载：在首帧前解析外观、语言和布局，不依赖设备接口
 /**
  * 初始化网页偏好并管理不改变控件状态的翻译绑定
  * @return {Object} 当前页面的偏好与翻译接口
@@ -6,14 +6,16 @@
 const UI = (() => {
   const root = document.documentElement
   const dark = matchMedia('(prefers-color-scheme: dark)')
-  const themeKey = 'bmcu-theme', langKey = 'bmcu-language'
+  const wideLayout = matchMedia('(min-width:1200px)'), compactLayout = matchMedia('(min-width:960px)')
+  const themeKey = 'bmcu-theme', langKey = 'bmcu-language', layoutKey = 'bmcu-layout'
   const themeModes = ['auto', 'light', 'dark'], langModes = ['auto', 'zh-CN', 'en']
+  const layoutModes = ['auto', 'horizontal', 'vertical']
   const sources = new WeakMap()
   const attributes = ['title', 'aria-label', 'placeholder', 'label', 'alt']
   let dictionary = new Map(), patterns = [], language
 
   /**
-   * 读取浏览器偏好，存储不可用或值非法时跟随系统
+   * 读取浏览器偏好，存储不可用或值非法时使用自动模式
    * @param {string} key 存储键
    * @param {string[]} modes 允许的选项
    * @return {string} 已保存的选项或 auto
@@ -28,9 +30,10 @@ const UI = (() => {
     return 'auto'
   }
   let themeMode = readMode(themeKey, themeModes), languageMode = readMode(langKey, langModes)
+  let layoutMode = readMode(layoutKey, layoutModes)
 
   /**
-   * 保存手动选择，恢复跟随系统时删除浏览器覆盖值
+   * 保存手动选择，恢复自动模式时删除浏览器覆盖值
    * @param {string} key 存储键
    * @param {string} value 当前选项
    */
@@ -193,6 +196,15 @@ const UI = (() => {
   }
 
   /**
+   * 根据视口宽度和浏览器偏好应用布局；水平优先也会在窄窗口回退
+   */
+  const applyLayout = () => {
+    const horizontal = layoutMode !== 'vertical' && (layoutMode === 'horizontal' ? compactLayout.matches : wideLayout.matches)
+    root.dataset.layout = horizontal ? 'horizontal' : 'vertical'
+    window.dispatchEvent(new Event('bmcu-layoutchange'))
+  }
+
+  /**
    * 切换外观偏好并保存到浏览器
    * @param {string} mode auto、light 或 dark
    */
@@ -212,6 +224,17 @@ const UI = (() => {
     languageMode = mode
     saveMode(langKey, mode)
     applyLanguage()
+  }
+
+  /**
+   * 切换布局偏好并保存到当前浏览器
+   * @param {string} mode auto、horizontal 或 vertical
+   */
+  const setLayout = mode => {
+    if (!layoutModes.includes(mode)) return
+    layoutMode = mode
+    saveMode(layoutKey, mode)
+    applyLayout()
   }
 
   /**
@@ -253,8 +276,13 @@ const UI = (() => {
 
   applyTheme()
   applyLanguage()
+  applyLayout()
   dark.addEventListener('change', applyTheme)
+  wideLayout.addEventListener('change', applyLayout)
+  compactLayout.addEventListener('change', applyLayout)
   window.addEventListener('languagechange', applyLanguage)
-  return {init, text, setText, setAttr, setHtml, option, source, attributeSource, setTheme, setLanguage,
-    get theme() { return root.dataset.theme }, get themeMode() { return themeMode }, get languageMode() { return languageMode }}
+  return {init, text, setText, setAttr, setHtml, option, source, attributeSource, setTheme, setLanguage, setLayout,
+    get theme() { return root.dataset.theme }, get themeMode() { return themeMode }, get languageMode() { return languageMode },
+    get layoutMode() { return layoutMode }, get wideLayout() { return wideLayout.matches },
+    get horizontalLayout() { return root.dataset.layout === 'horizontal' }}
 })()
