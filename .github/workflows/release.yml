@@ -58,11 +58,14 @@ jobs:
 
           pio = [sys.executable, "-m", "platformio"]
           config = json.loads(subprocess.check_output([*pio, "project", "config", "--json-output"]))
-          targets = [section.removeprefix("env:") for section, options in config
-                     if section.startswith("env:")
-                     and dict(options).get("platform", "").split("@", 1)[0].strip() == "espressif32"]
-          if not targets:
-              raise SystemExit("未找到可发布的 ESP32 构建环境")
+          # 发布范围与 README 的烧录表一致，新增本地测试环境不自动进入 Release 或 OTA
+          targets = ("esp32c3_air", "esp32s3", "esp32s3_8ams")
+          environments = {section.removeprefix("env:"): dict(options)
+                          for section, options in config if section.startswith("env:")}
+          for target in targets:
+              platform = environments.get(target, {}).get("platform", "").split("@", 1)[0].strip()
+              if platform != "espressif32":
+                  raise SystemExit(f"发布目标 {target} 缺失或不属于 espressif32")
           subprocess.run([*pio, "run", *(arg for target in targets for arg in ("-e", target))], check=True)
 
           version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
@@ -94,7 +97,7 @@ jobs:
           body: |
             ## 固件选择
 
-            按板型选文件名前缀，例如 ESP32-S3（16 MB Flash、OPI PSRAM）用 `esp32s3`，合宙 ESP32-C3 经典款 / 简约款用 `esp32c3_air`
+            按板型选择文件名前缀：ESP32-S3（16 MB Flash、OPI PSRAM）用 `esp32s3`，S3-8-AMS（16 MB Flash、无 PSRAM）用 `esp32s3_8ams`，合宙 ESP32-C3 经典款 / 简约款用 `esp32c3_air`
 
             - ESPHome Web 首次烧录：选择 `板型-版本.factory.bin`
             - BMCU 网页 OTA 更新：选择 `板型-版本.bin`

@@ -21,6 +21,7 @@
 | 板型 | ESPHome Web 首次烧录 | BMCU 网页 OTA 更新 |
 | --- | --- | --- |
 | ESP32-S3（16 MB Flash、OPI PSRAM） | `esp32s3-*.factory.bin` | `esp32s3-*.bin` |
+| [S3-8-AMS（16 MB Flash、无 PSRAM）](docs/s3-8-ams.md) | `esp32s3_8ams-*.factory.bin` | `esp32s3_8ams-*.bin` |
 | 合宙 ESP32-C3 经典款 / 简约款 | `esp32c3_air-*.factory.bin` | `esp32c3_air-*.bin` |
 
 ESPHome Web 手动选文件时会擦除 Flash 并从 `0x0` 写入；普通 `.bin` 只包含应用，不能用于这个烧录入口。已能正常启动且需要保留设置时，请使用 BMCU 网页 OTA
@@ -221,6 +222,9 @@ n20电机声音比tt(130)电机小一点，所以力也小一点（不推荐）
 - [tt模型 https://makerworld.com.cn/models/1418429](https://makerworld.com.cn/models/1418429)
 - [TTC模型 https://makerworld.com.cn/models/2226484](https://makerworld.com.cn/models/2226484)
 
+### S3-8-AMS(8色电磁离合)
+- [仓库 https://github.com/liu-85/S3-8-AMS](https://github.com/liu-85/S3-8-AMS)
+
 ### 孔明(主板使用ttl烧录)
 - 功能: 霍尔 双微动 370电机
 - 群 981889040
@@ -343,3 +347,5 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 | `/api/ota/pull` / `upload` | POST | 在线更新 / 本地上传，要求满足维护条件且没有正在执行的版本检查 |
 | `/api/reboot` | GET | 重启 |
 | `/api/factory` | POST | 恢复默认设置 |
+
+S3-8-AMS 的微动模式、ADC 校准字段、共享电机状态与保存重启规则见 [S3-8-AMS 接入与台架验收](docs/s3-8-ams.md)

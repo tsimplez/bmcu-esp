@@ -9,6 +9,9 @@
 
 #if defined(ARDUINO_ARCH_ESP32)
 #include <nvs.h>
+#if defined(BMCU_S3_8AMS)
+#include <driver/gpio.h>
+#endif
 #include "PCF8575_PinMap.h"
 #include "io_config.h"
 #include "settings_storage.h"
@@ -26,7 +29,10 @@
 namespace {
 #if defined(ARDUINO_ARCH_ESP32)
 bool console_enabled = false;
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#if defined(BMCU_S3_8AMS)
+constexpr int WIFI_STATUS_LED_PIN = PIN_NONE; // 板载 RGB 不是普通 GPIO 灯；GPIO48 为 485 TX
+constexpr uint8_t WIFI_STATUS_LED_ACTIVE_LEVEL = LOW;
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
 constexpr int WIFI_STATUS_LED_PIN = 48;
 constexpr uint8_t WIFI_STATUS_LED_ACTIVE_LEVEL = LOW;
 #else
@@ -376,7 +382,7 @@ bool hal_adc_pin_available(const int pin) {
 }
 
 /**
- * 初始化一个霍尔 ADC 输入
+ * 初始化一个主控 ADC 输入
  * @param pin 已通过整组接线校验的 GPIO 编号
  * @return true 表示引脚支持 ADC 并已设置采样参数
  * 在主循环应用接线时设置十二位分辨率和最高衰减默认值，供首次读取时初始化 ADC
@@ -406,6 +412,91 @@ bool hal_adc_read(const int pin, uint16_t &raw) {
 }
 
 /**
+ * 读取缓冲微动或共享电机的校准电压
+ * @param pin 已配置的 ADC1 GPIO
+ * @return 毫伏值；平台或引脚不支持时返回 -1，Arduino 采样失败可能返回 0
+ */
+int hal_adc_read_mv(const int pin) {
+#if defined(ARDUINO_ARCH_ESP32) && defined(BMCU_S3_8AMS)
+    if (hal_adc_pin_available(pin)) return static_cast<int>(analogReadMilliVolts(pin));
+#else
+    (void) pin;
+#endif
+    return -1;
+}
+
+/**
+ * 判断引脚能否驱动板载 H 桥的 PWM
+ * @param pin 待分配的方向 GPIO
+ * @return 当前目标的主控输出 GPIO 返回 true；接线占用仍由调用方检查
+ */
+bool hal_motor_pwm_pin_available(const int pin) {
+#if defined(ARDUINO_ARCH_ESP32) && defined(BMCU_S3_8AMS)
+    return GPIO_IS_VALID_OUTPUT_GPIO(pin);
+#else
+    (void) pin;
+    return false;
+#endif
+}
+
+/**
+ * 以零占空比绑定共享 H 桥的两个 20 kHz PWM 输出
+ * @param pin1 已拉低的进料 GPIO
+ * @param pin2 已拉低的退料 GPIO
+ * @return 两个输出均绑定并关断时返回 true，部分失败时撤销已绑定输出
+ */
+bool hal_motor_pwm_begin(const int pin1, const int pin2) {
+#if defined(ARDUINO_ARCH_ESP32) && defined(BMCU_S3_8AMS)
+    if (pin1 == pin2 || !hal_motor_pwm_pin_available(pin1) || !hal_motor_pwm_pin_available(pin2)) return false;
+    if (!ledcAttach(pin1, 20000, 8)) return false;
+    if (!ledcAttach(pin2, 20000, 8)) {
+        ledcDetach(pin1);
+        return false;
+    }
+    if (ledcWrite(pin1, 0) && ledcWrite(pin2, 0)) return true;
+    hal_motor_pwm_end(pin1, pin2);
+#else
+    (void) pin1;
+    (void) pin2;
+#endif
+    return false;
+}
+
+/**
+ * 写入已绑定的共享电机 PWM 输出
+ * @param pin 方向 GPIO
+ * @param duty 8 位占空比，0 表示关闭
+ * @return 写入成功时返回 true
+ */
+bool hal_motor_pwm_write(const int pin, const uint8_t duty) {
+#if defined(ARDUINO_ARCH_ESP32) && defined(BMCU_S3_8AMS)
+    return ledcWrite(pin, duty);
+#else
+    (void) pin;
+    (void) duty;
+    return false;
+#endif
+}
+
+/**
+ * 释放共享电机 PWM 引脚
+ * @param pin1 进料 GPIO
+ * @param pin2 退料 GPIO
+ * 关断占空比后解除 LEDC 绑定，由电机层恢复安全电平
+ */
+void hal_motor_pwm_end(const int pin1, const int pin2) {
+#if defined(ARDUINO_ARCH_ESP32) && defined(BMCU_S3_8AMS)
+    ledcWrite(pin1, 0);
+    ledcWrite(pin2, 0);
+    ledcDetach(pin1);
+    ledcDetach(pin2);
+#else
+    (void) pin1;
+    (void) pin2;
+#endif
+}
+
+/**
  * 生成本次启动的霍尔历史标识
  * @return 非零标识，用于使网页丢弃重启前的增量游标
  * ESP32 使用硬件随机源；没有网页的 RP2040 使用芯片标识和启动时刻混合
@@ -421,12 +512,14 @@ uint32_t hal_hall_epoch() {
 }
 
 /**
- * 获取项目预设使用的芯片标识
+ * 获取项目预设使用的板型标识
  * @return 与项目表 target 字段对应的标识
  * 板型差异留在平台层，网页只消费兼容项目列表
  */
 const char *hal_project_target() {
-#if defined(CONFIG_IDF_TARGET_ESP32C3)
+#if defined(ARDUINO_ARCH_ESP32) && defined(BMCU_S3_8AMS)
+    return "esp32s3_8ams";
+#elif defined(CONFIG_IDF_TARGET_ESP32C3)
     return "esp32c3";
 #elif defined(ARDUINO_ARCH_ESP32)
     return "esp32s3";
@@ -438,10 +531,12 @@ const char *hal_project_target() {
 /**
  * 获取平台默认项目接线
  * @return 生命周期覆盖整个固件运行期的默认预设
- * C3 直接复用项目表接线，其他平台由默认电机和微动数组生成接线及通道数
+ * S3-8-AMS 和 C3 直接复用项目表，其余平台由默认电机和微动数组生成接线及通道数
  */
 const ProjectPreset &hal_default_project_preset() {
-#if defined(CONFIG_IDF_TARGET_ESP32C3)
+#if defined(ARDUINO_ARCH_ESP32) && defined(BMCU_S3_8AMS)
+    return *project_preset_find("s3-8-ams");
+#elif defined(CONFIG_IDF_TARGET_ESP32C3)
     return PROJECT_PRESETS[0];
 #else
     static constexpr int motors[IO_CONFIG_MAX_CHANNELS][2] = {

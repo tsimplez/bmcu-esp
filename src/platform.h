@@ -38,6 +38,11 @@ constexpr uint8_t HAL_HALL_ADC_CAPACITY = 4;
 bool hal_adc_pin_available(int pin);
 bool hal_adc_prepare(int pin);
 bool hal_adc_read(int pin, uint16_t &raw);
+int hal_adc_read_mv(int pin);
+bool hal_motor_pwm_pin_available(int pin);
+bool hal_motor_pwm_begin(int pin1, int pin2);
+bool hal_motor_pwm_write(int pin, uint8_t duty);
+void hal_motor_pwm_end(int pin1, int pin2);
 uint32_t hal_hall_epoch();
 
 #if defined(ARDUINO_ARCH_RP2040)
@@ -101,6 +106,14 @@ static inline void hal_atomic_increment_u32(volatile uint32_t *value) {
 
 // 该平台未实现的通道使用的占位引脚
 #define PIN_NONE 255
+
+#if defined(ARDUINO_ARCH_ESP32) && defined(BMCU_S3_8AMS)
+constexpr bool HAL_ADC_BUFFER_SUPPORTED = true;
+constexpr int HAL_SHARED_MOTOR_CURRENT_PIN = 9; // S3-8-AMS 板载 ISEN，不参与可编辑接线
+#else
+constexpr bool HAL_ADC_BUFFER_SUPPORTED = false;
+constexpr int HAL_SHARED_MOTOR_CURRENT_PIN = PIN_NONE;
+#endif
 
 struct ProjectPreset;
 const char *hal_project_target();

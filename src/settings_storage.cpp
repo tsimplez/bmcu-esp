@@ -48,6 +48,7 @@ char OTA_URL[OTA_URL_MAX] = DEFAULT_OTA_URL;
 int OTA_NOTIFY = DEFAULT_OTA_NOTIFY;
 // 各通道电机、微动开关和霍尔 ADC 引脚的当前映射
 IoConfig IO_CONFIG = {};
+ChannelHardwareConfig CHANNEL_HARDWARE;
 // 启动时从设置加载；未校准前默认关闭霍尔停转检测
 HallDetectionConfig HALL_DETECTION[IO_CONFIG_MAX_CHANNELS] = {};
 // 局域网打印机凭据和换料参数；与其他设置一起保存，访问码不写日志
@@ -117,6 +118,7 @@ constexpr size_t LEGACY_REPEAT_RECORD_SIZE = 992;
 constexpr size_t LEGACY_CLUTCH_IO_END = 692; // 离合版旧布局的 IO 结束位置，也是 I2C 字段的起点
 constexpr size_t CHANNEL_SWITCH_IO_SIZE = sizeof(IoConfig::buffer_switch) + 2 * sizeof(int32_t);
 constexpr size_t LEGACY_BUFFER_RECORD_SIZE = LEGACY_REPEAT_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE;
+constexpr size_t LEGACY_FEED_INTERVAL_RECORD_SIZE = LEGACY_BUFFER_RECORD_SIZE + sizeof(int32_t);
 constexpr size_t SETTINGS_READ_CAPACITY = sizeof(SettingsData) > LEGACY_NAMED_RECORD_SIZE
                                               ? sizeof(SettingsData) : LEGACY_NAMED_RECORD_SIZE;
 static_assert(offsetof(SettingsData, checksum) == 144 &&
@@ -125,7 +127,8 @@ static_assert(offsetof(SettingsData, checksum) == 144 &&
               offsetof(SettingsData, total_switch_pause_timeout_s) == LEGACY_CLUTCH_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE &&
               offsetof(SettingsData, total_switch_repeat) == LEGACY_PAUSE_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE &&
               offsetof(SettingsData, feed_stop_interval_ms) == LEGACY_BUFFER_RECORD_SIZE &&
-              sizeof(SettingsData) == LEGACY_BUFFER_RECORD_SIZE + sizeof(int32_t), "与历史设置共用的记录布局发生变化");
+              offsetof(SettingsData, channel_hardware) == LEGACY_FEED_INTERVAL_RECORD_SIZE &&
+              sizeof(SettingsData) == LEGACY_FEED_INTERVAL_RECORD_SIZE + 7 * sizeof(int32_t), "与历史设置共用的记录布局发生变化");
 struct LegacyFormat {
     uint32_t magic;
     size_t size;
@@ -232,6 +235,7 @@ void copy_legacy(const uint8_t *bytes, const LegacyFormat &format, SettingsData 
     if (format.io_size >= 196) memcpy(&out.io_config.switch_pin, bytes + io + 192, 4);
     if (format.io_size >= 260) memcpy(out.io_config.hall, bytes + io + 196, 64);
     io_config_set_clutch_defaults(out.io_config);
+    for (auto &pin : out.io_config.buffer_switch) pin = PIN_NONE;
     if (format.continuous_pins) {
         for (int ch = 0; ch < IO_CONFIG_MAX_CHANNELS; ++ch) {
             for (int direction = 0; direction < 2; ++direction)
@@ -264,6 +268,7 @@ void copy_legacy_clutch(const uint8_t *bytes, const size_t size, SettingsData &o
     auto *dest = reinterpret_cast<uint8_t *>(&out);
     memcpy(dest, bytes, LEGACY_CLUTCH_IO_END);
     memcpy(dest + offsetof(SettingsData, pcf_sda), bytes + LEGACY_CLUTCH_IO_END, size - LEGACY_CLUTCH_IO_END);
+    for (auto &pin : out.io_config.buffer_switch) pin = PIN_NONE;
 }
 
 /**
@@ -273,12 +278,16 @@ void copy_legacy_clutch(const uint8_t *bytes, const size_t size, SettingsData &o
  * @param out 使用当前默认值初始化的候选设置
  * @param padded 是否允许固定 Flash 扇区的全 0xFF 尾部填充
  * @return 找到原格式且完整 CRC 正确时返回 true，否则保留候选和原始记录
- * 先按原布局验证，再迁移字段；兼容同魔数不同长度和早期序列号对齐，保留已有缓冲微动与五通补料设置，缺失的进料停止间隔保持默认值，不执行写入
+ * 先按原布局验证，再迁移字段；兼容同魔数不同长度和早期序列号对齐，保留已有缓冲微动与五通补料设置
+ * 旧接线一律按数字微动迁移，缺失的时长与新增硬件参数使用默认值，不执行写入
  */
 bool settings_migrate_record(const uint8_t *bytes, const size_t length, SettingsData &out, const bool padded = false) {
     if (!bytes) return false;
-    if (constexpr size_t checksum = offsetof(SettingsData, checksum); matches_format(bytes, length, 0x53415437, LEGACY_BUFFER_RECORD_SIZE, checksum, padded)) {
-        memcpy(&out, bytes, LEGACY_BUFFER_RECORD_SIZE);
+    constexpr size_t checksum = offsetof(SettingsData, checksum);
+    if (matches_format(bytes, length, 0x53415438, LEGACY_FEED_INTERVAL_RECORD_SIZE, checksum, padded)) {
+        memcpy(static_cast<void *>(&out), bytes, LEGACY_FEED_INTERVAL_RECORD_SIZE);
+    } else if (matches_format(bytes, length, 0x53415437, LEGACY_BUFFER_RECORD_SIZE, checksum, padded)) {
+        memcpy(static_cast<void *>(&out), bytes, LEGACY_BUFFER_RECORD_SIZE);
     } else if (matches_format(bytes, length, 0x53415436, LEGACY_REPEAT_RECORD_SIZE, checksum, padded)) {
         copy_legacy_clutch(bytes, LEGACY_REPEAT_RECORD_SIZE, out);
     } else if (matches_format(bytes, length, 0x53415432, LEGACY_CLUTCH_RECORD_SIZE, checksum, padded)) {
@@ -291,10 +300,12 @@ bool settings_migrate_record(const uint8_t *bytes, const size_t length, Settings
         for (const LegacyFormat &format : LEGACY_FORMATS) {
             if (!matches_format(bytes, length, format.magic, format.size, format.checksum_offset, padded)) continue;
             copy_legacy(bytes, format, out);
+            out.channel_hardware = {};
             return true;
         }
         return false;
     }
+    out.channel_hardware = {};
     out.magic = SETTINGS_MAGIC_NUMBER;
     out.checksum = 0;
     return true;
@@ -551,6 +562,26 @@ static void apply_settings_values(const SettingsData& data) {
         bus.rx = BUS_RX; bus.tx = BUS_TX; bus.de = BUS_DE; bus.mode = RS485_MODE;
         LOG_MAIN("[settings] BambuBus 接线无法继续使用，已调整总线字段：%s", io_error.c_str());
     }
+    CHANNEL_HARDWARE = data.channel_hardware;
+    const ChannelHardwareConfig hardware_defaults;
+    if (CHANNEL_HARDWARE.buffer_mode != BUFFER_INPUT_DIGITAL &&
+        (!HAL_ADC_BUFFER_SUPPORTED || CHANNEL_HARDWARE.buffer_mode != BUFFER_INPUT_ADC_DUAL)) {
+        // 无法判定这些输入原本的接线类型，不把模拟输入当数字开关读取
+        CHANNEL_HARDWARE.buffer_mode = BUFFER_INPUT_DIGITAL;
+        for (auto &pin : loaded.buffer_switch) pin = PIN_NONE;
+        LOG_MAIN("[settings] 微动采样模式不可用，已停用缓冲输入");
+    }
+    if (CHANNEL_HARDWARE.feed_pwm_pct < MIN_SHARED_FEED_PWM_PCT || CHANNEL_HARDWARE.feed_pwm_pct > 100)
+        CHANNEL_HARDWARE.feed_pwm_pct = hardware_defaults.feed_pwm_pct;
+    if (CHANNEL_HARDWARE.stall_ma < 0 || CHANNEL_HARDWARE.stall_ma > MAX_SHARED_STALL_MA)
+        CHANNEL_HARDWARE.stall_ma = hardware_defaults.stall_ma;
+    if (!io_config_channel_hardware_valid(CHANNEL_HARDWARE)) {
+        CHANNEL_HARDWARE.start_lo_mv = hardware_defaults.start_lo_mv;
+        CHANNEL_HARDWARE.start_hi_mv = hardware_defaults.start_hi_mv;
+        CHANNEL_HARDWARE.stop_lo_mv = hardware_defaults.stop_lo_mv;
+        CHANNEL_HARDWARE.stop_hi_mv = hardware_defaults.stop_hi_mv;
+        LOG_MAIN("[settings] 缓冲 ADC 电压窗口无效，已恢复默认窗口");
+    }
     const int cleared = io_config_sanitize_pins(loaded, active_channel_count(), &bus);
     if (cleared) LOG_MAIN("[settings] 已清空 %d 个不可用或重复引脚，其余设置保留", cleared);
     IO_CONFIG = loaded;
@@ -657,6 +688,7 @@ SettingsData settings_snapshot() {
     memcpy(data.ams_version, AMS_VERSION, sizeof(AMS_VERSION));
     memcpy(data.hall_detection, HALL_DETECTION, sizeof(HALL_DETECTION));
     data.lan_ams = LAN_AMS_CONFIG;
+    data.channel_hardware = CHANNEL_HARDWARE;
     data.checksum = calculate_crc32(&data);
     return data;
 }
@@ -700,7 +732,7 @@ bool settings_save_snapshot(const SettingsData &candidate) {
         (bus.sda != PIN_NONE && !io_config_i2c_validate(
              bus.sda, bus.scl, candidate.io_config, channels, nullptr,
              &bus)) ||
-        !io_config_validate(candidate.io_config, channels, nullptr, &bus))
+        !io_config_validate(candidate.io_config, channels, nullptr, &bus, &candidate.channel_hardware))
         return false;
     if (candidate.feed_stop_delay_ms < 0 || candidate.feed_stop_delay_ms >= MAX_PULSE_MS ||
         candidate.feed_stop_interval_ms < 0 || candidate.feed_stop_interval_ms >= MAX_PULSE_MS) return false;
@@ -721,7 +753,7 @@ bool settings_save_snapshot(const SettingsData &candidate) {
  * @param candidate 已校验的候选设置，不修改运行期变量
  * @return 写入并回读一致时返回 true
  * 接线改动须通过 settings_save_snapshot()；写入和回读缓冲区从堆分配，避免叠加调用方快照耗尽主循环栈
- * 保持原有记录布局、魔数与 CRC 规则；回读按原始字节比较，不重算 CRC
+ * 使用当前记录格式标识和 CRC；回读按原始字节比较，不重算 CRC
  */
 bool settings_write_validated_snapshot(const SettingsData &candidate) {
     struct SaveBuffers {
@@ -744,18 +776,21 @@ bool settings_write_validated_snapshot(const SettingsData &candidate) {
 
 /**
  * 恢复所有设置默认值
- * 接线和 AMS 数量复用平台默认项目；两类通道微动恢复低电平触发，缓冲微动引脚不配置
+ * 接线、AMS 数量及缓冲模式复用平台默认项目；数字微动恢复低电平触发，无独立进料微动的 ADC 通道默认在线
  * 霍尔检测使用默认值，全部 AMS 使用自动序列号和默认版本，OTA 恢复默认发布目录
  * 清空局域网配对凭据并恢复默认换料参数；五通总微动恢复 LOW 压下、单次补料及默认进料时长、间隔和暂停超时
  * 本函数不直接写存储
  */
 void settings_reset_to_defaults() {
+    const auto &preset = hal_default_project_preset();
     for (int i = 0; i < 16; i++) {
         PULLBACK_TIMEOUT[i] = DEFAULT_PULLBACK_TIMEOUT;
-        CHANNEL_MODE[i] = CHANNEL_MODE_AUTO;
+        CHANNEL_MODE[i] = preset.buffer_mode == BUFFER_INPUT_ADC_DUAL && i < preset.ams * 4 &&
+                          static_cast<size_t>(i) < preset.pins.size() && preset.pins[i].microswitch == PIN_NONE
+                          ? CHANNEL_MODE_ONLINE : CHANNEL_MODE_AUTO;
         HALL_DETECTION[i] = DEFAULT_HALL_DETECTION;
     }
-    AMS_COUNT = hal_default_project_preset().ams;
+    AMS_COUNT = preset.ams;
     MANUAL_PULSE_MS = DEFAULT_MANUAL_PULSE_MS;
     AUTO_LOAD_MS = DEFAULT_AUTO_LOAD_MS;
     FEED_STOP_DELAY_MS = DEFAULT_FEED_STOP_DELAY_MS;
@@ -780,6 +815,7 @@ void settings_reset_to_defaults() {
     memcpy(OTA_URL, DEFAULT_OTA_URL, sizeof(DEFAULT_OTA_URL));
     OTA_NOTIFY = DEFAULT_OTA_NOTIFY;
     io_config_set_defaults(IO_CONFIG);
+    CHANNEL_HARDWARE = {.buffer_mode = preset.buffer_mode};
     bus_defaults();
     pcf_defaults();
 }

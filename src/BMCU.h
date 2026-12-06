@@ -1,6 +1,7 @@
 #pragma once
 
 #include "main.h"
+#include "buffer_adc.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -103,6 +104,21 @@ int BMCU_motor_count();
 int BMCU_max_ams_count();
 
 int BMCU_channel_filament_state(int motorNum);
+
+struct BMCUBufferAdcStatus {
+    int mv;
+    BufferAdcState state;
+    BufferAdcFault fault;
+};
+
+struct BMCUSharedMotorStatus {
+    int current_ma;
+    bool pwm_ready;
+    bool stalled;
+};
+
+BMCUBufferAdcStatus BMCU_buffer_adc_status(int channel);
+BMCUSharedMotorStatus BMCU_shared_motor_status();
 
 // 主循环采样的五通总微动状态：1=已压下，0=未压下，-1=输入不可用或等待采样
 int BMCU_total_switch_state();

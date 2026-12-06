@@ -450,6 +450,29 @@ bool BambuBus_filament_stop_requested(const int num) {
 }
 
 /**
+ * 读取当前通道已解码的送料阶段
+ * @param num 全局通道号
+ * @return 新鲜的运动阶段，或无有效目标时的 inactive
+ * 只向 ADC 送料调度提供已有状态；不解析新组合、不改注册、回复或串口时序
+ * 已明确的停止和退料预告保留禁止正转的语义，不因通道采样超时放开
+ */
+PrinterBufferPhase BambuBus_buffer_phase(const int num) {
+    using Phase = PrinterBufferPhase;
+    if (num < 0 || num >= active_channel_count() || num != get_now_filament_num()) return Phase::inactive;
+    const auto &ext = filament_ext[num / 4][num % 4];
+    if (ext.motion == filament_motion_internal::stop_on_use) return Phase::stopped;
+    if (ext.motion == filament_motion_internal::before_pull_back) return Phase::retract_pending;
+    if (ext.motion == filament_motion_internal::pull_back) return Phase::retracting;
+    const uint32_t now = millis();
+    if (BambuBus_last_valid_packet_age_ms() > 1000u || !ext.last_time_valid || now - ext.last_time_ticks > 1000u)
+        return Phase::inactive;
+    if (ext.motion == filament_motion_internal::send_out) return Phase::initial;
+    if (ext.motion == filament_motion_internal::before_on_use) return Phase::arriving;
+    if (ext.motion == filament_motion_internal::on_use) return Phase::using_filament;
+    return Phase::inactive;
+}
+
+/**
  * 设置通道对外运动状态
  * @param num 全局通道编号 0-15
  * @param motion 新的对外状态

@@ -5,6 +5,23 @@
 // 固定存储容量；实际启用通道数由 AMS_COUNT × 4 决定
 #define IO_CONFIG_MAX_CHANNELS 16
 
+enum BufferInputMode : int32_t { BUFFER_INPUT_DIGITAL = 0, BUFFER_INPUT_ADC_DUAL = 1 };
+
+// 放在设置记录尾部，不改变已发布的 IoConfig 布局；缓冲输入脚仍由 IoConfig 管理
+struct ChannelHardwareConfig {
+    int32_t buffer_mode = BUFFER_INPUT_DIGITAL;
+    int32_t start_lo_mv = 700;
+    int32_t start_hi_mv = 1150;
+    int32_t stop_lo_mv = 1200;
+    int32_t stop_hi_mv = 2200;
+    int32_t feed_pwm_pct = 100; // 共享电机进料占空比；退料使用全速
+    int32_t stall_ma = 0;       // 0 仅监测，不启用电流堵转保护
+};
+
+constexpr int MAX_BUFFER_ADC_MV = 3300;
+constexpr int MIN_SHARED_FEED_PWM_PCT = 40;
+constexpr int MAX_SHARED_STALL_MA = 20000;
+
 struct IoConfig {
     int32_t motor[IO_CONFIG_MAX_CHANNELS][2]; // [通道][0=进料引脚, 1=退料引脚]，PIN_NONE 表示未配置
     int32_t microswitch[IO_CONFIG_MAX_CHANNELS]; // 各通道进料微动引脚，PIN_NONE 表示无输入
@@ -16,7 +33,7 @@ struct IoConfig {
     int32_t clutch_active_level; // 离合闭合电平（LOW/HIGH）
     int32_t clutch_engage_ms; // 吸合后等待稳定的时长（毫秒）
     int32_t clutch_release_ms; // 释放后等待稳定的时长（毫秒）
-    int32_t buffer_switch[IO_CONFIG_MAX_CHANNELS]; // 各通道缓冲微动引脚，PIN_NONE 表示不补料
+    int32_t buffer_switch[IO_CONFIG_MAX_CHANNELS]; // 各通道缓冲输入（数字或 ADC），PIN_NONE 表示不补料
     int32_t microswitch_active_level; // 所有通道的进料微动触发电平（LOW/HIGH）
     int32_t buffer_switch_active_level; // 所有通道的缓冲微动触发电平（LOW/HIGH）
 };
@@ -26,6 +43,7 @@ constexpr int MAX_CLUTCH_DELAY_MS = 2000;
 
 void io_config_set_clutch_defaults(IoConfig &config);
 bool io_config_clutch_valid(const IoConfig &config);
+bool io_config_channel_hardware_valid(const ChannelHardwareConfig &config);
 bool io_config_uses_pin(const IoConfig &config, int active_channels, int pin);
 
 // 整套候选总线接线；校验项目预设时不借用或修改运行期设置
@@ -58,7 +76,7 @@ bool io_config_pin_has_warning(int pin);
 
 // 校验整组配置error 可选，用于返回可读的拒绝原因
 bool io_config_validate(const IoConfig &config, int active_channels, String *error = nullptr,
-                        const IoBusConfig *bus = nullptr);
+                        const IoBusConfig *bus = nullptr, const ChannelHardwareConfig *hardware = nullptr);
 
 // 生成网页需要的可选引脚 JSON 数组
 void io_config_append_pin_options(String &json, bool i2c_only = false);

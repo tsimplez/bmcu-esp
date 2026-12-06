@@ -98,10 +98,13 @@ struct SettingsData {
     int32_t total_switch_repeat; // 0 为压下补料一次，1 为压住间歇补料
     int32_t total_switch_interval_ms; // 间歇补料两轮之间的停机时长（毫秒）
     int32_t feed_stop_interval_ms;  // 延迟内每段进料和停顿的时长（毫秒，0=连续进料）
+    ChannelHardwareConfig channel_hardware; // 缓冲输入模式、电压窗口及共享电机参数
 };
 
 // 已发布布局按原长度与 CRC 校验后迁移，保留原始记录直到用户保存
-#define SETTINGS_MAGIC_NUMBER    0x53415438
+#define SETTINGS_MAGIC_NUMBER    0x53415439
+
+extern ChannelHardwareConfig CHANNEL_HARDWARE;
 
 // 当前启用数量；数组容量使用 IO_CONFIG_MAX_CHANNELS
 /**

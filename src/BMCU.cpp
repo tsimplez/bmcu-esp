@@ -105,6 +105,13 @@ struct ChannelState {
 // 所有电机调用均在 Arduino loop 中串行执行，不在 ISR 中驱动
 // 每个通道的运行、互锁、延迟停车和微动状态集中保存在这里
 static ChannelState channel_state[IO_CONFIG_MAX_CHANNELS];
+static Motor shared_motor;
+static BufferAdcSample buffer_adc[IO_CONFIG_MAX_CHANNELS];
+static BufferAdcFeed adc_feed;
+static int adc_feed_channel = -1;
+static int shared_current_ma = -1;
+static bool shared_motor_stalled = false;
+static uint32_t shared_motor_started_ms = 0;
 // 打印机总线超时后禁止新的打印机动作，直到收到合法新帧
 static bool printer_bus_fault = false;
 // Web 只登记接线应用请求，由主循环释放旧引脚并绑定新引脚
@@ -229,7 +236,7 @@ static bool channel_switch_ready(const int motorNum) {
  * 检查通道电机引脚是否配置完整
  * @param motorNum 通道编号
  * @return true 表示当前驱动模式所需的引脚完整且所属扩展芯片在线
- * 普通模式检查两个方向引脚；离合模式检查共享电机、本通道离合及所有启用离合的扩展芯片，避免旧离合无法释放时启动其他通道
+ * 普通模式检查两个方向引脚；离合模式同时检查全部扩展离合、必要的硬件 PWM 和堵转锁定
  */
 bool BMCU_channel_motor_ready(const int motorNum) {
     if (!valid_channel(motorNum)) return false;
@@ -243,6 +250,7 @@ bool BMCU_channel_motor_ready(const int motorNum) {
         return false;
     }
     if (clutch_enabled) {
+        if (HAL_ADC_BUFFER_SUPPORTED && (shared_motor_stalled || !shared_motor.isPwmReady())) return false;
         if (IO_CONFIG.clutch[motorNum] == PIN_NONE) return false;
         for (int ch = 0; ch < active_channel_count(); ++ch) {
             const int pin = IO_CONFIG.clutch[ch];
@@ -299,7 +307,6 @@ static void run_motor_queue() {
 // 16 个通道的 Motor 实例，负责实际的 GPIO/PWM 输出
 static Motor motors[IO_CONFIG_MAX_CHANNELS];
 // 电磁离合模式只使用这一台电机，通道对象不绑定共享方向引脚
-static Motor shared_motor;
 // 已应用接线用于关闭旧输出，避免网页候选配置改变后错误操作新引脚
 static IoConfig applied_io = {};
 static int applied_channels = 0;
@@ -367,7 +374,7 @@ static void request_clutch_drive(const int channel, const int direction) {
 
 /**
  * 在主循环推进离合释放、吸合和共享电机启动
- * 每个阶段都重新检查扩展芯片；稳定期内保持电机关闭，实际启动后再开始限时动作的计时
+ * 每阶段检查电机和扩展芯片；稳定期内保持关闭，真实启动后再开始限时动作与启动电流屏蔽的计时
  */
 static void run_clutch_drive() {
     if (!applied_io.clutch_enabled || clutch_drive.phase == ClutchPhase::idle) return;
@@ -399,17 +406,53 @@ static void run_clutch_drive() {
         static_cast<int32_t>(now - clutch_drive.deadline) < 0) return;
     if (clutch_drive.direction > 0) shared_motor.forward();
     else shared_motor.backward();
-    if (!BMCU_channel_motor_ready(channel)) {
+    if (shared_motor.getStopState() || !BMCU_channel_motor_ready(channel)) {
         if (lan_ams_busy()) lan_ams_cancel();
         BMCU_stop_motor(channel);
         return;
     }
     auto &motor = channel_state[channel].motor;
     motor.pending_start = false;
-    motor.end = millis() + motor.duration;
+    shared_motor_started_ms = millis();
+    motor.end = shared_motor_started_ms + motor.duration;
     clutch_drive.phase = ClutchPhase::running;
     LOG_MAIN("[motor] 通道 %d 离合已吸合，共享电机开始%s", channel + 1,
              motor_direction_name(clutch_drive.direction));
+}
+
+/**
+ * 采样板载共享电机的 ISEN 并锁定持续堵转
+ * 采样间隔 10 ms，启动 800 ms 后连续 300 ms 越阈才停车；阈值为零只监测，故障锁定直到重启
+ */
+static void sample_shared_current() {
+    if (!HAL_ADC_BUFFER_SUPPORTED || !applied_io.clutch_enabled) return;
+    constexpr uint32_t POLL_MS = 10, BLANK_MS = 800, STALL_MS = 300;
+    constexpr int SENSE_RESISTOR_MOHM = 200;
+    static uint32_t sampled_at = 0, over_since = 0, started_at = 0;
+    static bool over = false;
+    const uint32_t now = millis();
+    const bool running = clutch_drive.phase == ClutchPhase::running && !shared_motor.getStopState();
+    if (!running || started_at != shared_motor_started_ms) {
+        over = false;
+        started_at = shared_motor_started_ms;
+    }
+    if (now - sampled_at < POLL_MS) return;
+    if (now - sampled_at > POLL_MS * 3) over = false;
+    sampled_at = now;
+    const int mv = hal_adc_read_mv(HAL_SHARED_MOTOR_CURRENT_PIN);
+    const int ma = mv >= 0 ? mv * 1000 / SENSE_RESISTOR_MOHM : -1;
+    shared_current_ma = ma < 0 || !running || shared_current_ma < 0 ? ma : (shared_current_ma * 7 + ma + 4) / 8;
+    if (!running || !CHANNEL_HARDWARE.stall_ma || now - started_at < BLANK_MS || shared_current_ma < CHANNEL_HARDWARE.stall_ma) {
+        over = false;
+        return;
+    }
+    if (!over) { over = true; over_since = now; }
+    if (now - over_since < STALL_MS) return;
+    shared_motor_stalled = true;
+    const int ch = clutch_drive.channel;
+    BMCU_stop_motor(ch);
+    if (lan_ams_busy()) lan_ams_cancel();
+    LOG_MAIN("[motor] 共享电机堵转，通道 %d，电流 %d mA；已锁定，检查后重启", ch + 1, shared_current_ma);
 }
 
 /**
@@ -423,7 +466,8 @@ void BMCU_apply_io_config() {
 /**
  * 在主循环应用通道与五通总微动接线及触发电平
  * 先释放所有变更输入和通道，再按接线切换控制台并绑定新引脚；离合模式、共享接线或离合接线变化时停止全部通道并清理排队，其余未变化通道保持运行
- * 通道微动电平变更时独立重置其采样，总微动改线或切换压下电平时重建基线并清除暂停计时；离合新接线先保持全部断开，等待释放稳定期后才允许吸合
+ * 通道微动电平或接线变更时重置采样，ADC 缓冲脚不启用数字上拉；总微动变更后重建基线并清除暂停计时
+ * 离合新接线保持全断，绑定共享电机并等待释放稳定期后才允许吸合
  */
 static void apply_io_config() {
     static int applied_switch_active_level = -1;
@@ -470,6 +514,7 @@ static void apply_io_config() {
         auto &ch = channel_state[i];
         if (changed[i] || feed_level_changed) ch.msw_previous = ch.msw_raw = -1;
         if (changed[i] || buffer_level_changed) {
+            buffer_adc[i] = {};
             const bool stopped = ch.buffer_switch.stopped;
             ch.buffer_switch = {};
             if (!buffer_changed && !buffer_level_changed) ch.buffer_switch.stopped = stopped;
@@ -496,8 +541,12 @@ static void apply_io_config() {
         } else {
             motors[i].setPins(IO_CONFIG.motor[i][0], IO_CONFIG.motor[i][1]);
         }
-        for (const int pin : {IO_CONFIG.microswitch[i], IO_CONFIG.buffer_switch[i]}) {
-            if (pin != PIN_NONE) pinMode_PCF8575(pin, IS_PCF8575_VIRTUAL_PIN(pin) ? INPUT : INPUT_PULLUP);
+        const int sw = IO_CONFIG.microswitch[i], buffer = IO_CONFIG.buffer_switch[i];
+        if (sw != PIN_NONE) pinMode_PCF8575(sw, IS_PCF8575_VIRTUAL_PIN(sw) ? INPUT : INPUT_PULLUP);
+        if (buffer != PIN_NONE) {
+            const bool adc = CHANNEL_HARDWARE.buffer_mode == BUFFER_INPUT_ADC_DUAL;
+            pinMode_PCF8575(buffer, adc || IS_PCF8575_VIRTUAL_PIN(buffer) ? INPUT : INPUT_PULLUP);
+            if (adc) hal_adc_prepare(buffer);
         }
     }
     if (switch_changed && IO_CONFIG.switch_pin != PIN_NONE)
@@ -508,7 +557,12 @@ static void apply_io_config() {
     if (clutch_changed) {
         clutch_drive = {};
         if (IO_CONFIG.clutch_enabled) {
-            shared_motor.setPins(IO_CONFIG.shared_motor[0], IO_CONFIG.shared_motor[1]);
+            shared_motor.setDutyCycle(CHANNEL_HARDWARE.feed_pwm_pct * 255 / 100);
+            shared_motor.setPins(IO_CONFIG.shared_motor[0], IO_CONFIG.shared_motor[1], HAL_ADC_BUFFER_SUPPORTED);
+            if (HAL_ADC_BUFFER_SUPPORTED) {
+                hal_adc_prepare(HAL_SHARED_MOTOR_CURRENT_PIN);
+                if (!shared_motor.isPwmReady()) LOG_MAIN("[motor] 共享电机 PWM 未就绪，禁止启动");
+            }
             clutch_drive.phase = ClutchPhase::releasing;
             clutch_drive.deadline = millis() + static_cast<uint32_t>(IO_CONFIG.clutch_release_ms);
         }
@@ -590,6 +644,7 @@ void BMCU_apply_channel_modes(const int channel) {
  * 改配置和升级要求所有通道停止且离合稳定；换料可在缓冲补料期间开始，主循环让出电机后仍按原离合时序驱动
  */
 bool BMCU_can_maintain(const bool allow_buffer_feed) {
+    if (HAL_ADC_BUFFER_SUPPORTED && adc_feed.armed()) return false;
     if (lan_ams_busy() || motor_queued) return false;
     bool buffer_running = false;
     for (int i = 0; i < active_channel_count(); i++) {
@@ -942,6 +997,7 @@ static void motor_tick() {
             const auto act = get_filament_motion(i);
             if (!lan_ams_enabled() && ch.printer_feed_state == PrinterFeedState::allowed &&
                 (act == need_send_out || act == act_send_mm ||
+                 (HAL_ADC_BUFFER_SUPPORTED && adc_feed_channel == i && adc_feed.armed()) ||
                  (m.source == MOTOR_PRINTER && m.direction > 0) ||
                  (pos && motor_queue[pos - 1].source == MOTOR_PRINTER && motor_queue[pos - 1].direction > 0))) {
                 ch.printer_feed_state = PrinterFeedState::wait_other_request;
@@ -1387,6 +1443,95 @@ static void service_buffer_feed() {
 }
 
 /**
+ * 轮流采样双微动 ADC，并为正在服务的通道优先采样
+ * 每轮至多一组 ADC1 转换，每路间隔至少 5 ms，取三次校准读数的中值，不启用数字上拉
+ */
+static void sample_buffer_adc() {
+    static int next = 0;
+    const uint32_t now = millis();
+    const int current = get_now_filament_num();
+    const int count = active_channel_count();
+    for (int i = 0; i <= count; ++i) {
+        if (i && next >= count) next = 0;
+        const int ch = i ? next++ : current;
+        if (!is_active_channel(ch)) continue;
+        const int pin = applied_io.buffer_switch[ch];
+        if (pin == PIN_NONE || now - buffer_adc[ch].sampled_at < 5u) continue;
+        const int a = hal_adc_read_mv(pin), b = hal_adc_read_mv(pin), c = hal_adc_read_mv(pin);
+        const int median = max(min(a, b), min(max(a, b), c));
+        buffer_adc[ch].update(median, CHANNEL_HARDWARE, now);
+        return;
+    }
+}
+
+/**
+ * 查询通道的双微动 ADC 诊断快照
+ * @param channel 全局通道编号
+ * @return 最新电压、判定档位和当前通道的送料保护原因；无采样时电压为 -1
+ */
+BMCUBufferAdcStatus BMCU_buffer_adc_status(const int channel) {
+    if (!is_active_channel(channel) || CHANNEL_HARDWARE.buffer_mode != BUFFER_INPUT_ADC_DUAL)
+        return {-1, BufferAdcState::invalid, BufferAdcFault::none};
+    const auto &sample = buffer_adc[channel];
+    return {sample.mv, sample.state(millis()), channel == adc_feed_channel ? adc_feed.fault : BufferAdcFault::none};
+}
+
+/**
+ * 查询板载共享电机的电流和保护状态
+ * @return 滤波电流（未读为 -1）、PWM 就绪状态和是否堵转锁定
+ */
+BMCUSharedMotorStatus BMCU_shared_motor_status() {
+    return {shared_current_ma, shared_motor.isPwmReady(), shared_motor_stalled};
+}
+
+/**
+ * 撤销指定通道的打印机正转，不影响手动点动及正在执行的退料
+ * @param channel 全局通道编号
+ */
+static void stop_adc_printer_feed(const int channel) {
+    if (!is_active_channel(channel)) return;
+    if (const int pos = queue_position(channel); pos && motor_queue[pos - 1].source == MOTOR_PRINTER &&
+        motor_queue[pos - 1].direction > 0) remove_job(pos - 1);
+    const auto &motor = channel_state[channel].motor;
+    if (motor.source == MOTOR_PRINTER && motor.direction > 0) motorCmd(channel, 0);
+}
+
+/**
+ * 在有线双微动模式下调度当前通道的初送、到位和打印中补料
+ * @param channel 已确认在启用范围内的当前通道
+ * @return true 表示本轮已处理，不应进入旧的打印机进料或延迟停车逻辑
+ * 正转只由当前通道新鲜状态和同路 ADC 决定，不排队；预退料先停车，正式退料沿用现有限时调度
+ */
+static bool service_adc_printer_feed(const int channel) {
+    using Phase = PrinterBufferPhase;
+    if (adc_feed_channel != channel) {
+        stop_adc_printer_feed(adc_feed_channel);
+        adc_feed_channel = channel;
+        adc_feed = {};
+    }
+    const auto phase = BambuBus_buffer_phase(channel);
+    const auto &ch = channel_state[channel];
+    const uint32_t now = millis();
+    const bool permitted = BMCU_channel_motor_ready(channel) && is_filament_online(channel) &&
+        ch.printer_feed_state == PrinterFeedState::allowed && !BMCU_manual_active();
+    const auto old_fault = adc_feed.fault;
+    const bool feed = adc_feed.run(phase, buffer_adc[channel].state(now), permitted, now);
+    if (adc_feed.fault != old_fault && adc_feed.fault != BufferAdcFault::none)
+        LOG_MAIN("[buffer] 通道 %d ADC 送料保护：%s，等待新的初送请求", channel + 1,
+                 adc_feed.fault == BufferAdcFault::timeout ? "连续送料超时" : "微动读数无效");
+    if (!feed) stop_adc_printer_feed(channel);
+    if (phase == Phase::retracting) return false;
+    const auto action = get_filament_motion(channel);
+    if (phase == Phase::inactive && (action == act_pull_mm || action == cancel || action == release_all)) return false;
+    if (feed && !motor_queued &&
+        ((ch.motor.source == MOTOR_PRINTER && ch.motor.direction > 0) ||
+         (!ch.motor.direction && BMCU_running_count() < BMCU_motor_limit() && channel_switch_ready(channel)))) {
+        motorCmd(channel, 1);
+    }
+    return true;
+}
+
+/**
  * BMCU系统初始化
  * 初始化四片扩展 IO、通道和总微动引脚、传感器和通信，逐地址记录检测结果
  */
@@ -1413,15 +1558,18 @@ void BMCU_init() {
 /**
  * BMCU主运行逻辑
  * 先应用待处理接线并探测扩展芯片，采样五通状态并按最新打印机状态检查暂停及补料；处理停止请求、打印机目标和共用队列，有线总线故障取消打印机运行及排队，保留本地手动任务
- * 双空接线时由局域网会话提供换料目标，跳过有线状态机；两种模式都轮询缓冲微动，让补料避让打印机、手动和换料，最后推进非阻塞离合切换
+ * 双空接线走局域网；数字缓冲保持空闲补料，双 ADC 只允许有线当前通道补料，最后推进非阻塞离合切换
  */
 void BMCU_run() {
     if (io_apply_pending) apply_io_config();
     PCF8575_poll();
     sample_total_switch();
+    sample_shared_current();
     motor_tick();
-    sample_buffer_switch();
+    const bool adc = HAL_ADC_BUFFER_SUPPORTED && CHANNEL_HARDWARE.buffer_mode == BUFFER_INPUT_ADC_DUAL;
+    if (!adc) sample_buffer_switch();
     if (lan_ams_enabled()) {
+        if (adc) sample_buffer_adc(); // 局域网模式只呈现 ADC 诊断，不做双微动补料
         for (int i = 0; i < active_channel_count(); ++i) {
             if (channel_state[i].feed_stop.duration_ms) motorCmd(i, 0);
         }
@@ -1431,11 +1579,13 @@ void BMCU_run() {
         track_total_switch_feed(channel);
         try_total_switch_feed(channel);
         run_motor_queue();
-        service_buffer_feed();
+        if (!adc) service_buffer_feed();
         run_clutch_drive();
         return;
     }
     const int bus_stu = BambuBus_run();
+    // 新报文可能改变目标，优先采样新通道后再计算是否允许初送
+    if (adc) sample_buffer_adc();
     update_total_switch_pause(millis());
     if (bus_stu < 0) {
         if (!printer_bus_fault)
@@ -1497,7 +1647,7 @@ void BMCU_run() {
 
     BMCU_motion(); // 处理电机运动
     run_motor_queue();
-    service_buffer_feed();
+    if (!adc) service_buffer_feed();
     run_clutch_drive();
 }
 
@@ -1506,10 +1656,11 @@ void BMCU_run() {
  * 按打印机目标方向接管或切换电机；重复请求保持运行，达到当前驱动模式的有效并发上限时排队；离合稳定中的预约动作同样参与停止和接管
  * 网页停止后的重复进料跳过整个进料分支，保持停止且不接管或中断手动点动
  * 普通待机可接续延迟进料；明确的 07/00 停止供料立即取消延迟，定时退料仅可被在线通道的新进料请求切换
- * 待机时保留手动和各类微动正在执行的动作，并允许尝试下一轮五通补料
+ * 数字模式待机时保留手动与微动任务；双 ADC 模式使用当前通道专用的有线送料阶段
  */
 void BMCU_motion() {
     if (printer_bus_fault) {
+        if (HAL_ADC_BUFFER_SUPPORTED) { adc_feed = {}; adc_feed_channel = -1; }
         for (int i = 0; i < active_channel_count(); i++) {
             if (channel_state[i].motor.source == MOTOR_PRINTER) motorCmd(i, 0);
         }
@@ -1517,6 +1668,7 @@ void BMCU_motion() {
     }
     const int cur = get_now_filament_num();
     if (!is_active_channel(cur)) {
+        if (HAL_ADC_BUFFER_SUPPORTED) { adc_feed = {}; adc_feed_channel = -1; }
         for (int i = 0; i < active_channel_count(); i++) {
             const auto &m = channel_state[i].motor;
             if (m.source != MOTOR_PRINTER || m.timed) continue;
@@ -1524,6 +1676,7 @@ void BMCU_motion() {
         }
         return;
     }
+    if (HAL_ADC_BUFFER_SUPPORTED && CHANNEL_HARDWARE.buffer_mode == BUFFER_INPUT_ADC_DUAL && service_adc_printer_feed(cur)) return;
     auto &ch = channel_state[cur];
     auto &m = ch.motor;
     const auto act = get_filament_motion(cur);

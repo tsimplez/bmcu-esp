@@ -350,6 +350,7 @@
                 <div class="kv"><span>空闲内存/总内存</span><b id="s-heap">-</b></div>
                 <div class="kv"><span>芯片</span><b id="s-chip">-</b></div>
                 <div class="kv"><span>RS485 模式</span><b id="s-rs485">-</b></div>
+                <div class="kv hide" id="s-shared-motor-row"><span>共享电机</span><b id="s-shared-motor">-</b></div>
                 <div class="kv"><span>固件版本</span><b id="s-fw">-</b></div>
                 <div class="kv"><span>编译时间</span><b id="s-build">-</b></div>
             </div>
@@ -507,12 +508,31 @@
                 <select id="io-feed-switch-level" disabled onchange="IO_DIRTY = CHANNEL_IO_DIRTY = true">
                     <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
                 </select>
-                <label for="io-buffer-switch-level">缓冲微动触发电平</label>
-                <select id="io-buffer-switch-level" disabled onchange="IO_DIRTY = CHANNEL_IO_DIRTY = true">
-                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
-                </select>
+                <span id="io-buffer-mode-control" class="row hide">
+                    <label for="io-buffer-mode">微动模式</label>
+                    <select id="io-buffer-mode" disabled onchange="previewBufferMode()">
+                        <option value="0">普通高低电平</option><option value="1">双微动 ADC</option>
+                    </select>
+                </span>
+                <span id="io-buffer-level-control" class="row">
+                    <label for="io-buffer-switch-level">缓冲微动触发电平</label>
+                    <select id="io-buffer-switch-level" disabled onchange="IO_DIRTY = CHANNEL_IO_DIRTY = true">
+                        <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
+                    </select>
+                </span>
             </div>
-            <div class="hint">两个电平设置分别对全部通道生效。缓冲微动选「无」时不补料；触发时对应电机正转，电平恢复后停止。选择高电平触发时，请确认空闲输入可靠拉低</div>
+            <div class="hint" id="io-buffer-digital-hint">两个电平设置分别对全部通道生效。缓冲微动选「无」时不补料；触发时对应电机正转，电平恢复后停止。选择高电平触发时，请确认空闲输入可靠拉低</div>
+            <div id="io-adc-config" class="hide">
+                <div class="row" style="margin-top:10px">
+                    <label for="io-adc-start-lo-mv">开始位窗口（mV）</label>
+                    <input id="io-adc-start-lo-mv" type="number" min="1" max="3300" step="1" aria-label="开始位最低电压" style="width:95px">
+                    <span>–</span><input id="io-adc-start-hi-mv" type="number" min="1" max="3300" step="1" aria-label="开始位最高电压" style="width:95px">
+                    <label for="io-adc-stop-lo-mv">停止位窗口（mV）</label>
+                    <input id="io-adc-stop-lo-mv" type="number" min="1" max="3300" step="1" aria-label="停止位最低电压" style="width:95px">
+                    <span>–</span><input id="io-adc-stop-hi-mv" type="number" min="1" max="3300" step="1" aria-label="停止位最高电压" style="width:95px">
+                </div>
+                <div class="hint">每路用一个 ADC1 脚读取两个缓冲微动，状态页可看各路电压。无独立进料微动时请手动设为在线或离线，不用自动模式</div>
+            </div>
             <div class="hint" id="ams-hint">每个 AMS 对应 4 个通道；新增通道请先在下方配置引脚，再保存</div>
             <div class="hint">修改电机模式或接线前请停止电机动作；引脚不能重复，带警告的引脚可能影响芯片启动</div>
             <div class="row" style="margin-top:10px">
@@ -534,6 +554,11 @@
                     <select id="io-clutch-level" disabled onchange="IO_DIRTY = CHANNEL_IO_DIRTY = true; updateIoWarnings()"><option value="1">高电平（HIGH）</option><option value="0">低电平（LOW）</option></select>
                     <label for="io-clutch-engage-ms">吸合延时（毫秒）</label><input id="io-clutch-engage-ms" type="number" min="0" max="2000" step="1" value="100" style="width:90px" disabled oninput="IO_DIRTY = CHANNEL_IO_DIRTY = true; updateIoWarnings()">
                     <label for="io-clutch-release-ms">释放延时（毫秒）</label><input id="io-clutch-release-ms" type="number" min="0" max="2000" step="1" value="100" style="width:90px" disabled oninput="IO_DIRTY = CHANNEL_IO_DIRTY = true; updateIoWarnings()">
+                </div>
+                <div id="io-shared-pwm-config" class="row hide" style="margin-top:10px">
+                    <label for="io-shared-feed-pwm-pct">进料 PWM（%）</label><input id="io-shared-feed-pwm-pct" type="number" min="40" max="100" step="1" style="width:90px">
+                    <label for="io-shared-stall-ma">堵转阈值（mA）</label><input id="io-shared-stall-ma" type="number" min="0" max="20000" step="1" style="width:100px">
+                    <span class="hint">0 只显示电流；启用前请实测标定</span>
                 </div>
                 <div class="hint">共享电机通过两个 IO 控制进料和退料，每通道一个 IO 控制离合闭合；一次只驱动一个通道，其余动作排队，停车后释放离合。默认 HIGH 闭合，吸合和释放各等待 100 毫秒；时序请按实际模块调整，范围 0～2000 毫秒</div>
             </div>
@@ -857,7 +882,7 @@
             </thead>
             <tbody id="project-pins"></tbody>
         </table>
-        <div class="hint">应用会替换 RS485、I2C、AMS 数量、全部通道和五通总微动接线；未定义的输入或通道设为“无”，通道微动电平恢复为低电平。请确认实物接线与预览一致</div>
+        <div class="hint">应用会替换总线、AMS 数量、驱动方式、微动模式及接线；未定义的输入设为「无」。请确认实物接线与预览一致</div>
         <div id="project-state" class="hint" role="status"></div>
     </div>
     <div class="project-preview-actions">
@@ -1205,6 +1230,11 @@
     UI.setText($('s-heap'), (d.heap / 1024).toFixed(1) + ' / ' + (d.heap_total / 1024).toFixed(1) + ' KB')
     UI.setText($('s-chip'), d.chip)
     UI.setText($('s-rs485'), d.lan_ams?.enabled ? '局域网 MQTT' : d.rs485 == 1 ? '模式 1（仅 RXD/TXD）' : '模式 2（DE 控制方向）')
+    const shared = d.shared_motor
+    $('s-shared-motor-row').classList.toggle('hide', !shared)
+    if (shared) UI.setText($('s-shared-motor'), `${shared.current_ma ?? '—'} mA · ` +
+            (shared.stalled ? '堵转锁定，检查后重启' : !shared.pwm_ready ? 'PWM 未就绪' :
+                shared.stall_ma ? `堵转阈值 ${shared.stall_ma} mA` : '仅监测电流'))
     UI.setText($('s-fw'), (d.version || '-') + '  (' + (d.target || '-') + ')')
     UI.setText($('s-build'), fmtBuild(d.build))
     UI.setText($('u-ver'), d.version || '-')
@@ -1830,6 +1860,11 @@
       const ch = Number(card.dataset.channel), selected = fresh && S.current_channel === ch
       const using = selected && S.current_channel_state === 'using'
       const badge = $('channel-state-' + ch), mode = S.cm?.[ch], filament = S.fl?.[ch]
+      const sample = S.buffer_adc?.[ch], adc = $('channel-adc-' + ch)
+      adc.classList.toggle('hide', !sample)
+      if (sample) UI.setText(adc, fresh ? `缓冲 ADC：${sample.mv ?? '—'} mV · ` +
+              (['保持', '开始位', '停止位'][sample.state] ?? '读数无效') +
+              (sample.fault === 1 ? ' · 输入异常已停机' : sample.fault === 2 ? ' · 送料超时已停机' : '') : '缓冲 ADC：连接中断')
       const dot = $('channel-color-' + ch), rawColor = S.filament_colors?.[ch]
       const color = typeof rawColor === 'string' && /^#[0-9a-f]{6}$/i.test(rawColor) ? rawColor.toUpperCase() : ''
       dot.classList.toggle('is-unknown', !color)
@@ -2898,12 +2933,14 @@
       const summary = $('project-summary');
       summary.textContent = ''
       const details = [
-        ['RS485 模式', preset.rs485 ? '模式 1：只用 RXD / TXD' : '模式 2：RO / DI / RE / DE'],
+        ['RS485 模式', preset.rs485 === 2 ? '模式 2：RO / DI / RE / DE' : '模式 1：只用 RXD / TXD'],
         ['总线接线', 'RX ' + pinLabel(preset.rx) + ' / TX ' + pinLabel(preset.tx) + (preset.rs485 === 2 ? ' / DE ' + pinLabel(preset.de) : '')],
         ['AMS 数量', preset.ams + ' 个'],
         ['I2C 总线', preset.sda === 255 ? '无' : 'SDA ' + pinLabel(preset.sda) + ' / SCL ' + pinLabel(preset.scl)],
-        ['五通总微动', pinLabel(preset.switch_pin ?? 255)]
+        ['五通总微动', pinLabel(preset.switch_pin ?? 255)],
+        ['微动模式', preset.buffer_mode === 1 ? '双微动 ADC' : '普通高低电平']
       ]
+      if (preset.clutch_enabled) details.push(['共享电机', (preset.shared_motor || []).map(pinLabel).join(' / ')])
       for (const [label, value] of details) {
         const row = document.createElement('div'), name = document.createElement('span'),
                 text = document.createElement('b')
@@ -2915,9 +2952,14 @@
       }
       const body = $('project-pins');
       body.textContent = ''
+      const headings = body.closest('table').tHead.rows[0].cells
+      UI.setText(headings[1], preset.clutch_enabled ? '离合 IO' : '进料')
+      UI.setText(headings[2], preset.clutch_enabled ? '—' : '退料')
+      UI.setText(headings[4], preset.buffer_mode === 1 ? '缓冲 ADC1' : '缓冲微动')
       preset.pins.forEach((pins, index) => {
         const tr = document.createElement('tr')
-        for (const value of [String(index + 1), ...pins.slice(0, 3).map(pinLabel), pinLabel(pins[4] ?? 255), pinLabel(pins[3] ?? 255)]) {
+        const drive = preset.clutch_enabled ? [pinLabel(pins[5] ?? 255), '—'] : pins.slice(0, 2).map(pinLabel)
+        for (const value of [String(index + 1), ...drive, pinLabel(pins[2]), pinLabel(pins[4] ?? 255), pinLabel(pins[3] ?? 255)]) {
           const td = document.createElement('td');
           UI.setText(td, value);
           tr.appendChild(td)
@@ -3409,6 +3451,8 @@
   // 引脚下拉框可选项，元素格式为 {id, label, ...}
   let IO_PIN_OPTIONS = []
   let IO_HALL_PIN_OPTIONS = []
+  const IO_HARDWARE_DEFAULTS = {adc_start_lo_mv: 700, adc_start_hi_mv: 1150, adc_stop_lo_mv: 1200, adc_stop_hi_mv: 2200,
+    shared_feed_pwm_pct: 100, shared_stall_ma: 0}
   // 当前启用通道数（AMS_COUNT × 4）
   let IO_CHANNELS = 0
   // 通道引脚配置的页面草稿，保存前不写回设备
@@ -3596,7 +3640,7 @@
     updateIoWarnings()
   }
   /**
-   * 渲染电机模式、两类通道微动触发电平、离合时序、五通参数和所有通道接线
+   * 渲染电机模式、微动模式和校准、离合时序、五通参数及全部接线
    * @param {Object} d 包含通道数量和引脚配置的 API 数据
    * 普通模式提供进退料交换按钮，离合模式合并为通道单 IO；重建控件后立即检查生效模式的引脚冲突
    */
@@ -3604,6 +3648,19 @@
     IO_CHANNELS = d.channels || 0
     IO_PIN_OPTIONS = d.io && d.io.pins || []
     IO_HALL_PIN_OPTIONS = d.io?.hall_pins || []
+    const hardware = d.io?.adc_supported, adc = hardware && Number(d.io?.buffer_mode) === 1
+    $('io-buffer-mode-control').classList.toggle('hide', !hardware)
+    $('io-buffer-mode').disabled = !hardware
+    $('io-buffer-mode').value = adc ? '1' : '0'
+    $('io-buffer-level-control').classList.toggle('hide', adc)
+    $('io-buffer-digital-hint').classList.toggle('hide', adc)
+    $('io-adc-config').classList.toggle('hide', !adc)
+    $('io-shared-pwm-config').classList.toggle('hide', !hardware)
+    for (const [key, fallback] of Object.entries(IO_HARDWARE_DEFAULTS)) {
+      const el = $('io-' + key.replaceAll('_', '-'))
+      el.value = String(d.io?.[key] ?? fallback)
+      el.oninput = () => { IO_DIRTY = CHANNEL_IO_DIRTY = true }
+    }
     $('io-feed-switch-level').value = String(d.io?.microswitch_active_level ?? 0)
     $('io-buffer-switch-level').value = String(d.io?.buffer_switch_active_level ?? 0)
     $('io-feed-switch-level').disabled = $('io-buffer-switch-level').disabled = false
@@ -3628,7 +3685,7 @@
     UI.setText($('total-switch-save-state'), '设置已加载')
     const body = $('iobody');
     body.textContent = ''
-    const table = body.closest('table'), inputs = ['进料微动', '缓冲微动', '霍尔 ADC']
+    const table = body.closest('table'), inputs = ['进料微动', adc ? '缓冲 ADC1' : '缓冲微动', '霍尔 ADC']
     const labels = [...(IO_RENDERED_CLUTCH ? ['进退料（离合 IO）'] : ['进料', '退料']), ...inputs]
     const headings = ['通道', ...(IO_RENDERED_CLUTCH ? ['进退料（离合 IO）'] : ['进料', '', '退料']), '进料微动(自吸和耗材在线)', ...inputs.slice(1)]
     table.classList.toggle('clutch-layout', IO_RENDERED_CLUTCH)
@@ -3646,7 +3703,8 @@
       // 电机引脚允许选「无」：留空表示该通道暂时不接电机
       const cells = [...(IO_RENDERED_CLUTCH ? [ioMakeSelect('io-clutch' + i, values.clutch?.[i] ?? 255, true)] :
               [ioMakeSelect('io-mf' + i, motors[i]?.[0] ?? 255, true), ioMakeSelect('io-mb' + i, motors[i]?.[1] ?? 255, true)]),
-        ioMakeSelect('io-sw' + i, sw[i] ?? 255, true), ioMakeSelect('io-buffer' + i, values.buffer_switch?.[i] ?? 255, true),
+        ioMakeSelect('io-sw' + i, sw[i] ?? 255, true),
+        ioMakeSelect('io-buffer' + i, values.buffer_switch?.[i] ?? 255, true, adc ? IO_HALL_PIN_OPTIONS : IO_PIN_OPTIONS),
         ioMakeSelect('io-h' + i, values.hall?.[i] ?? 255, true, IO_HALL_PIN_OPTIONS)]
       for (let k = 0; k < cells.length; k++) {
         if (!IO_RENDERED_CLUTCH && k === 1) {
@@ -3683,6 +3741,8 @@
     io.buffer_switch ??= Array(16).fill(255)
     io.microswitch_active_level = $('io-feed-switch-level').value
     io.buffer_switch_active_level = $('io-buffer-switch-level').value
+    if (io.adc_supported) for (const key of Object.keys(IO_HARDWARE_DEFAULTS))
+      io[key] = $('io-' + key.replaceAll('_', '-')).value
     io.hall ??= Array(16).fill(255)
     io.switch_pin = $('io-switch').value
     io.shared_motor ??= [255, 255]
@@ -3721,6 +3781,20 @@
     IO_DIRTY = true
     CHANNEL_IO_DIRTY = true
     renderIoConfig(IO_DRAFT)
+  }
+  /**
+   * 切换缓冲微动模式的接线草稿
+   * 清空旧模式的缓冲脚，要求按实物接线重选，避免把模拟电阻输入当数字开关直接启用
+   */
+  const previewBufferMode = () => {
+    if (!IO_DRAFT?.io?.adc_supported || IO_SAVING) return
+    const mode = Number($('io-buffer-mode').value)
+    captureIoDraft()
+    IO_DRAFT.io.buffer_mode = mode
+    IO_DRAFT.io.buffer_switch.fill(255)
+    IO_DIRTY = CHANNEL_IO_DIRTY = true
+    renderIoConfig(IO_DRAFT)
+    UI.setText($('io-state'), '已清空原缓冲接线，请按新模式重选引脚，空闲保存后重启')
   }
   /**
    * 预览修改 AMS 数量后的通道表
@@ -3783,7 +3857,7 @@
     }
   }
   /**
-   * 保存 AMS 数量、通道微动电平、电机模式、离合时序及通道接线
+   * 保存 AMS 数量、微动/电机模式、校准、离合时序及通道接线
    * @return {Promise<void>} 保存流程完成的 Promise
    * 只提交每个通道配置卡片字段并锁定其控件；保留待保存的五通总微动草稿
    */
@@ -3800,6 +3874,10 @@
       io_clutch_enabled: io.clutch_enabled,
       io_clutch_active_level: io.clutch_active_level, io_clutch_engage_ms: io.clutch_engage_ms,
       io_clutch_release_ms: io.clutch_release_ms})
+    if (io.adc_supported) {
+      body.set('io_buffer_mode', String(io.buffer_mode ?? 0))
+      for (const key of Object.keys(IO_HARDWARE_DEFAULTS)) body.set('io_' + key, io[key])
+    }
     /**
      * 将未配置的草稿引脚转换为表单存储值
      * @param {number|string|undefined} value 草稿引脚编号
@@ -3819,8 +3897,14 @@
     IO_SAVING = true
     const controls = [...document.querySelectorAll('#io-config-box :is(input, select, button)')]
     controls.forEach(el => { el.disabled = true })
+    let reboot = false
     try {
-      if (await postSettings('/api/channel/wiring', body.toString(), false)) {
+      if (await postSettings('/api/channel/wiring', body.toString(), false, data => { reboot = data.reboot === true })) {
+        if (reboot) {
+          UI.setText($('io-state'), '设备正在重启，请重新连接后刷新页面')
+          setTimeout(() => location.reload(), 8000)
+          return
+        }
         const pendingTotalSwitch = TOTAL_SWITCH_DIRTY ? {
           pin: $('io-switch').value, level: $('total-switch-level').value, feed: $('total-switch-feed-ms').value,
           repeat: $('total-switch-repeat').value, interval: $('total-switch-interval-ms').value,
@@ -3843,8 +3927,10 @@
         totalControls.forEach(el => { el.disabled = false })
       }
     } finally {
-      IO_SAVING = false
-      controls.forEach(el => { el.disabled = false })
+      if (!reboot) {
+        IO_SAVING = false
+        controls.forEach(el => { el.disabled = false })
+      }
     }
   }
   /**
@@ -3936,6 +4022,7 @@
       card.dataset.hallPin = d.io?.hall?.[i] ?? 255
       UI.setHtml(card, `<div class="channel-heading"><h4>通道 ${i + 1}<span class="channel-color is-unknown" id="channel-color-${i}" role="img" aria-label="颜色未知" title="颜色未知"></span><span class="channel-transparency" id="channel-transparency-${i}" aria-label="透明度未知" title="透明度未知">透明度 —</span></h4><span class="channel-badge" id="channel-state-${i}">状态待确认</span></div>
       <div class="channel-filament" id="channel-filament-${i}">微动状态待确认</div>
+      <div class="channel-filament hide" id="channel-adc-${i}"></div>
       <div class="hall-panel${Number(card.dataset.hallPin) === 255 ? ' hide' : ''}" id="hall-panel-${i}">
       <div class="hall-reading"><div class="hall-heading"><span id="hall-pin-${i}">49E 霍尔</span><button type="button" id="hall-settings-${i}" aria-haspopup="dialog" aria-label="通道 ${i + 1} 霍尔检测设置">检测设置</button></div><div><b id="hall-raw-${i}">—</b><small>ADC</small></div></div>
       <div class="hall-stats"><span>近 1 秒平均 <b id="hall-avg_1s-${i}">—</b></span><span>近 5 秒平均 <b id="hall-avg_5s-${i}">—</b></span></div>
@@ -4138,11 +4225,12 @@
    * @param {string} path 本卡片的保存接口
    * @param {string} body 表单编码的设置内容
    * @param {boolean} silent 是否静默成功提示
+   * @param {Function|null} onSaved 可选成功回调，读取重启等响应字段
    * @return {Promise<boolean>} 是否保存成功
    * 失败时显示错误并返回 false，成功后刷新状态
    * 捕获异常时在控制台输出上下文与完整异常
    */
-  const postSettings = async (path, body, silent) => {
+  const postSettings = async (path, body, silent, onSaved = null) => {
     try {
       const {response: r, data: d} = await apiJson(path, {
         method: 'POST',
@@ -4151,7 +4239,8 @@
       })
       if (!r.ok || !d.ok) throw Error(d.msg || '保存失败')
       if (!silent) toast(d.msg)
-      refreshStatus()
+      onSaved?.(d)
+      if (!d.reboot) refreshStatus()
       return true
     } catch (e) {
       console.error('保存设置失败', e);

@@ -12,6 +12,7 @@
  * 总微动与其他输入统一校验
  */
 static bool is_reserved_pin(const int pin) {
+    if (HAL_SHARED_MOTOR_CURRENT_PIN != PIN_NONE && pin == HAL_SHARED_MOTOR_CURRENT_PIN) return true;
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
     // Flash 不可重分配；UART0 可交给接线，合宙 USB 随 GPIO18/19 占用自动启停
     if (pin == 11 || (pin >= 14 && pin <= 17)) return true;
@@ -84,6 +85,21 @@ bool io_config_clutch_valid(const IoConfig &config) {
 }
 
 enum ChannelPinRole { FORWARD_PIN, REVERSE_PIN, FEED_SWITCH_PIN, HALL_PIN, BUFFER_SWITCH_PIN, CHANNEL_PIN_ROLE_COUNT };
+
+/**
+ * 校验缓冲输入模式、电压窗口和共享电机参数
+ * @param config 候选硬件参数
+ * @return 模式得到板型支持、窗口有序互斥且各数值均在范围内时返回 true
+ */
+bool io_config_channel_hardware_valid(const ChannelHardwareConfig &config) {
+    return (config.buffer_mode == BUFFER_INPUT_DIGITAL ||
+            (HAL_ADC_BUFFER_SUPPORTED && config.buffer_mode == BUFFER_INPUT_ADC_DUAL)) &&
+           config.start_lo_mv > 0 && config.start_lo_mv <= config.start_hi_mv &&
+           config.start_hi_mv < config.stop_lo_mv && config.stop_lo_mv <= config.stop_hi_mv &&
+           config.stop_hi_mv <= MAX_BUFFER_ADC_MV &&
+           config.feed_pwm_pct >= MIN_SHARED_FEED_PWM_PCT && config.feed_pwm_pct <= 100 &&
+           config.stall_ma >= 0 && config.stall_ma <= MAX_SHARED_STALL_MA;
+}
 
 /**
  * 查询当前模式的通道驱动与输入引脚
@@ -258,11 +274,11 @@ bool io_config_hall_pin_available(const int pin, const bool allow_none, const Io
  * @param active_channels 启用通道数
  * @param bus 候选总线接线
  * @return 清空的不可用或重复引脚数量
- * 保留每根仍有效的引脚和未启用模式接线，仅把当前模式不可用或重复的字段置为 PIN_NONE
+ * 保留每根仍有效的引脚和未启用模式接线，清除当前模式不可用或重复的字段；双微动 ADC 仅允许主控 ADC1
  */
 int io_config_sanitize_pins(IoConfig &config, const int active_channels, const IoBusConfig *bus) {
     int32_t *pins[IO_CONFIG_MAX_CHANNELS * CHANNEL_PIN_ROLE_COUNT + 3];
-    bool hall[IO_CONFIG_MAX_CHANNELS * CHANNEL_PIN_ROLE_COUNT + 3] = {};
+    bool adc[IO_CONFIG_MAX_CHANNELS * CHANNEL_PIN_ROLE_COUNT + 3] = {};
     int count = 0, cleared = 0;
     pins[count++] = &config.switch_pin;
     if (config.clutch_enabled) {
@@ -276,15 +292,20 @@ int io_config_sanitize_pins(IoConfig &config, const int active_channels, const I
             pins[count++] = &config.motor[ch][1];
         }
         pins[count++] = &config.microswitch[ch];
-        hall[count] = true;
+        adc[count] = true;
         pins[count++] = &config.hall[ch];
     }
     // 新增的缓冲微动排在已有接线之后，冲突时优先保留原有用途
-    for (int ch = 0; ch < min(active_channels, IO_CONFIG_MAX_CHANNELS); ++ch)
+    for (int ch = 0; ch < min(active_channels, IO_CONFIG_MAX_CHANNELS); ++ch) {
+        adc[count] = CHANNEL_HARDWARE.buffer_mode == BUFFER_INPUT_ADC_DUAL;
         pins[count++] = &config.buffer_switch[ch];
+    }
     for (int i = 0; i < count; ++i) {
         if (*pins[i] == PIN_NONE) continue;
-        bool valid = hall[i] ? io_config_hall_pin_available(*pins[i], false, bus) : io_config_pin_available(*pins[i], false, bus);
+        bool valid = adc[i] ? io_config_hall_pin_available(*pins[i], false, bus) : io_config_pin_available(*pins[i], false, bus);
+        if (HAL_ADC_BUFFER_SUPPORTED && config.clutch_enabled &&
+            (pins[i] == &config.shared_motor[0] || pins[i] == &config.shared_motor[1]) && !hal_motor_pwm_pin_available(*pins[i]))
+            valid = false;
         for (int prev = 0; prev < i; ++prev) if (*pins[prev] == *pins[i]) valid = false;
         if (!valid) { *pins[i] = PIN_NONE; ++cleared; }
     }
@@ -375,6 +396,7 @@ static const char *pin_warning_text(int pin) {
     if (pin == 8) return "ESP32-C3 GPIO8：进入串口下载模式时必须为高电平；复位时被微动开关等外部电路拉低，会导致无法进入下载模式、无法刷入固件刷机前请释放该引脚正常运行时可作为普通 IO";
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
     if (pin == 0) return "ESP32-S3 GPIO0：上电或复位时拉低会选择下载启动模式；正常运行固件时应避免外部电路在复位时将其拉低";
+    if (HAL_ADC_BUFFER_SUPPORTED && pin == 3) return "ESP32-S3 GPIO3 是启动绑带脚；请核对 B3 的两档电压及冷启动";
 #else
     (void) pin;
 #endif
@@ -414,10 +436,12 @@ String io_config_pin_label(const int pin) {
  * @param active_channels 启用通道数
  * @param error 可选的错误文本输出
  * @param bus 可选候选总线接线，空指针使用当前配置
+ * @param hardware 可选候选硬件参数，空指针使用当前配置
  * @return true 表示配置合法
- * 按生效模式检查独立电机或共享电机与离合，并校验微动、霍尔和总微动的可用性及重复占用；另一模式接线保留但不占用硬件
+ * 按生效模式检查独立电机或共享电机与离合，并校验数字微动、ADC 和总微动的可用性及重复占用；另一电机模式的接线保留但不占用硬件
  */
-bool io_config_validate(const IoConfig &config, const int active_channels, String *error, const IoBusConfig *bus) {
+bool io_config_validate(const IoConfig &config, const int active_channels, String *error, const IoBusConfig *bus,
+                        const ChannelHardwareConfig *hardware) {
     if (active_channels < 1 || active_channels > IO_CONFIG_MAX_CHANNELS) {
         if (error) *error = "通道数量无效";
         return false;
@@ -425,6 +449,11 @@ bool io_config_validate(const IoConfig &config, const int active_channels, Strin
 
     if (!io_config_clutch_valid(config)) {
         if (error) *error = "电磁离合模式、电平或稳定时长无效";
+        return false;
+    }
+    const auto &hw = hardware ? *hardware : CHANNEL_HARDWARE;
+    if (!io_config_channel_hardware_valid(hw)) {
+        if (error) *error = "微动模式、电压窗口或共享电机参数无效";
         return false;
     }
     if ((config.microswitch_active_level != LOW && config.microswitch_active_level != HIGH) ||
@@ -442,7 +471,8 @@ bool io_config_validate(const IoConfig &config, const int active_channels, Strin
     if (config.clutch_enabled) {
         for (int role = 0; role < 2; ++role) {
             const int pin = config.shared_motor[role];
-            if (!io_config_pin_available(pin, true, bus)) {
+            if (!io_config_pin_available(pin, true, bus) ||
+                (HAL_ADC_BUFFER_SUPPORTED && pin != PIN_NONE && !hal_motor_pwm_pin_available(pin))) {
                 if (error) *error = String("共享电机") + (role == 0 ? "进料" : "退料") + "引脚不可用";
                 return false;
             }
@@ -459,10 +489,12 @@ bool io_config_validate(const IoConfig &config, const int active_channels, Strin
             const int pin = channel_pin(config, ch, role);
             // "无"(PIN_NONE) 合法：切换 I2C 配置会先清空不再可用的引脚，
             // 该通道等用户在网页里补配置
-            if (role == HALL_PIN ? !io_config_hall_pin_available(pin, true, bus) : !io_config_pin_available(pin, true, bus)) {
+            const bool buffer_adc = role == BUFFER_SWITCH_PIN && hw.buffer_mode == BUFFER_INPUT_ADC_DUAL;
+            const bool adc = role == HALL_PIN || buffer_adc;
+            if (adc ? !io_config_hall_pin_available(pin, true, bus) : !io_config_pin_available(pin, true, bus)) {
                 if (error)
                     *error = String("通道 ") + String(ch + 1) + " 的" +
-                             channel_pin_name(config, role) +
+                             (buffer_adc ? "缓冲 ADC1" : channel_pin_name(config, role)) +
                              "引脚不可用：" + io_config_pin_label(pin);
                 return false;
             }

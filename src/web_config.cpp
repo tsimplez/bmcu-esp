@@ -2581,6 +2581,22 @@ static String status_json() {
     j += ",\"motor_limit\":" + String(BMCU_motor_limit());
     j += ",\"clutch_enabled\":" + String(IO_CONFIG.clutch_enabled ? "true" : "false");
     j += ",\"motor_running\":" + String(BMCU_running_count());
+    if (HAL_ADC_BUFFER_SUPPORTED && CHANNEL_HARDWARE.buffer_mode == BUFFER_INPUT_ADC_DUAL) {
+        j += ",\"buffer_adc\":[";
+        for (int ch = 0; ch < active_channel_count(); ++ch) {
+            if (ch) j += ',';
+            const auto [mv, state, fault] = BMCU_buffer_adc_status(ch);
+            j += "{\"mv\":" + (mv < 0 ? String("null") : String(mv)) +
+                 ",\"state\":" + String(static_cast<int>(state)) + ",\"fault\":" + String(static_cast<int>(fault)) + "}";
+        }
+        j += ']';
+    }
+    if (HAL_ADC_BUFFER_SUPPORTED && IO_CONFIG.clutch_enabled) {
+        const auto [ma, ready, stalled] = BMCU_shared_motor_status();
+        j += ",\"shared_motor\":{\"current_ma\":" + (ma < 0 ? String("null") : String(ma)) +
+             ",\"pwm_ready\":" + String(ready ? "true" : "false") + ",\"stalled\":" + String(stalled ? "true" : "false") +
+             ",\"stall_ma\":" + String(CHANNEL_HARDWARE.stall_ma) + "}";
+    }
     const auto switch_pause = BMCU_total_switch_pause_status();
     j += R"(,"total_switch":{"pin":)" + String(IO_CONFIG.switch_pin) +
          ",\"active_level\":" + String(TOTAL_SWITCH_ACTIVE_LEVEL) +
@@ -3040,7 +3056,7 @@ static void websocket_init() {
 
 /**
  * 读取当前平台的项目列表与整套接线预览
- * 根据候选接线校验兼容性，预览包含进退料、微动和霍尔，不受当前项目的引脚占用影响
+ * 候选接线校验不受当前项目占用影响，预览包含共享电机、离合、数字/模拟缓冲输入及霍尔
  */
 static void handle_projects_get() {
     String j = R"({"current":")" + String(project_preset_match(settings_snapshot())) + R"(","projects":[)";
@@ -3057,14 +3073,17 @@ static void handle_projects_get() {
              ",\"rs485\":" + String(preset.bus.mode) + ",\"rx\":" + String(preset.bus.rx) +
              ",\"tx\":" + String(preset.bus.tx) + ",\"de\":" + String(preset.bus.de) +
              ",\"sda\":" + String(preset.bus.sda) + ",\"scl\":" + String(preset.bus.scl) +
-             ",\"switch_pin\":" + String(preset.switch_pin) + ",\"pins\":[";
+             ",\"switch_pin\":" + String(preset.switch_pin) + ",\"buffer_mode\":" + String(preset.buffer_mode) +
+             ",\"clutch_enabled\":" + String(preset.clutch_enabled ? "true" : "false") + ",\"shared_motor\":[" +
+             String(preset.shared_motor[0]) + "," + String(preset.shared_motor[1]) + "],\"pins\":[";
         IoConfig io{};
         project_preset_io(preset, io);
         const int channels = preset.ams >= 1 && preset.ams <= IO_CONFIG_MAX_CHANNELS / 4 ? preset.ams * 4 : 0;
         for (int ch = 0; ch < channels; ++ch) {
             if (ch) j += ',';
             j += "[" + String(io.motor[ch][0]) + "," + String(io.motor[ch][1]) +
-                 "," + String(io.microswitch[ch]) + "," + String(io.hall[ch]) + "," + String(io.buffer_switch[ch]) + "]";
+                 "," + String(io.microswitch[ch]) + "," + String(io.hall[ch]) + "," + String(io.buffer_switch[ch]) +
+                 "," + String(io.clutch[ch]) + "]";
         }
         j += "]}";
     }
@@ -3154,7 +3173,7 @@ static void append_channel_pin_list(String &json, const char *key, const int32_t
 
 /**
  * 处理设置读取请求
- * 输出动作时长、进料停止延迟及间隔、五通压下电平、补料方式、间隔及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线、缓冲微动引脚及两类微动电平；返回已保存的访问码供设置页直接显示
+ * 输出动作时长、五通参数、AMS 身份、通道/霍尔、局域网、两种电机接线及数字和 ADC 微动设置；返回已保存的访问码供设置页直接显示
  */
 static void handle_settings_get() {
     String j = R"({"rs485":)" + String(RS485_MODE) + ",\"buslog\":" + String(BUS_LOG_ENABLE) +
@@ -3212,6 +3231,16 @@ static void handle_settings_get() {
              static_cast<int>(IO_CONFIG.clutch_engage_ms), static_cast<int>(IO_CONFIG.clutch_release_ms),
              static_cast<int>(IO_CONFIG.microswitch_active_level), static_cast<int>(IO_CONFIG.buffer_switch_active_level));
     j += io_fields;
+    j += ",\"adc_supported\":" + String(HAL_ADC_BUFFER_SUPPORTED ? "true" : "false") +
+         ",\"buffer_mode\":" + String(CHANNEL_HARDWARE.buffer_mode);
+    if (HAL_ADC_BUFFER_SUPPORTED) {
+        j += ",\"adc_start_lo_mv\":" + String(CHANNEL_HARDWARE.start_lo_mv) +
+             ",\"adc_start_hi_mv\":" + String(CHANNEL_HARDWARE.start_hi_mv) +
+             ",\"adc_stop_lo_mv\":" + String(CHANNEL_HARDWARE.stop_lo_mv) +
+             ",\"adc_stop_hi_mv\":" + String(CHANNEL_HARDWARE.stop_hi_mv) +
+             ",\"shared_feed_pwm_pct\":" + String(CHANNEL_HARDWARE.feed_pwm_pct) +
+             ",\"shared_stall_ma\":" + String(CHANNEL_HARDWARE.stall_ma);
+    }
     append_channel_pin_list(j, "clutch", IO_CONFIG.clutch);
     append_channel_pin_list(j, "microswitch", IO_CONFIG.microswitch);
     append_channel_pin_list(j, "buffer_switch", IO_CONFIG.buffer_switch);
@@ -3646,12 +3675,13 @@ static bool parse_channel_wiring(IoConfig &io, const int channels, int &remainin
 }
 
 /**
- * 保存 AMS 数量、离合与通道接线，不接收五通总微动草稿
- * 变更引脚或扩充通道须空闲；仅缩减数量时保留剩余通道的动作，并由主循环处理停用通道
+ * 保存 AMS 数量、离合、微动模式、校准与通道接线，不接收五通总微动草稿
+ * ADC 硬件参数及 ADC 接线变更须空闲，候选快照回读通过后重启生效；普通模式仍由主循环应用旧式接线修改
  */
 static void handle_channel_wiring_save() {
     SettingsData candidate = settings_snapshot();
     auto &io = candidate.io_config;
+    auto &hardware = candidate.channel_hardware;
     int remaining = server.args();
     if (!parse_settings_numbers({
         {"ams", candidate.ams_count, 1, BMCU_max_ams_count()},
@@ -3661,16 +3691,37 @@ static void handle_channel_wiring_save() {
         {"io_clutch_release_ms", io.clutch_release_ms, 0, MAX_CLUTCH_DELAY_MS},
         {"io_microswitch_active_level", io.microswitch_active_level, LOW, HIGH},
         {"io_buffer_switch_active_level", io.buffer_switch_active_level, LOW, HIGH},
-    }, remaining) || !parse_channel_wiring(io, candidate.ams_count * 4, remaining))
+    }, remaining))
+        return reply_settings(400, "请提交完整的通道接线和触发电平");
+    if (HAL_ADC_BUFFER_SUPPORTED && !parse_settings_numbers({
+        {"io_buffer_mode", hardware.buffer_mode, BUFFER_INPUT_DIGITAL, BUFFER_INPUT_ADC_DUAL},
+        {"io_adc_start_lo_mv", hardware.start_lo_mv, 1, MAX_BUFFER_ADC_MV},
+        {"io_adc_start_hi_mv", hardware.start_hi_mv, 1, MAX_BUFFER_ADC_MV},
+        {"io_adc_stop_lo_mv", hardware.stop_lo_mv, 1, MAX_BUFFER_ADC_MV},
+        {"io_adc_stop_hi_mv", hardware.stop_hi_mv, 1, MAX_BUFFER_ADC_MV},
+        {"io_shared_feed_pwm_pct", hardware.feed_pwm_pct, MIN_SHARED_FEED_PWM_PCT, 100},
+        {"io_shared_stall_ma", hardware.stall_ma, 0, MAX_SHARED_STALL_MA}
+    }, remaining, false)) return reply_settings(400, "微动模式、电压窗口或共享电机参数无效");
+    if (!parse_channel_wiring(io, candidate.ams_count * 4, remaining))
         return reply_settings(400, "请提交完整的通道接线和触发电平");
     const int channels = candidate.ams_count * 4;
     const bool rewired = memcmp(&io, &IO_CONFIG, sizeof(io)) != 0;
-    if (rewired || candidate.ams_count != AMS_COUNT) {
-        if (!settings_wiring_valid(io, channels)) return;
-        if ((rewired || candidate.ams_count > AMS_COUNT) && !maintenance_required()) return;
-        candidate.motor_limit = min(MOTOR_LIMIT, channels);
+    const bool count_changed = candidate.ams_count != AMS_COUNT;
+    const bool hardware_changed = memcmp(&hardware, &CHANNEL_HARDWARE, sizeof(hardware)) != 0;
+    if (rewired || count_changed || hardware_changed) {
+        String error;
+        if (!io_config_validate(io, channels, &error, nullptr, &hardware)) return reply_settings(400, error.c_str());
+        const bool reboot = hardware_changed || hardware.buffer_mode == BUFFER_INPUT_ADC_DUAL;
+        if ((reboot || rewired || candidate.ams_count > AMS_COUNT) && !maintenance_required()) return;
+        candidate.motor_limit = io.clutch_enabled && HAL_ADC_BUFFER_SUPPORTED ? 1 : min(MOTOR_LIMIT, channels);
         if (!settings_motor_limit_allowed(channels, io.clutch_enabled ? 1 : candidate.motor_limit) ||
             !persist_settings(candidate, true)) return;
+        if (reboot) {
+            server.send(200, "application/json", "{\"ok\":true,\"reboot\":true,\"msg\":\"通道配置已保存，设备正在重启\"}");
+            delay(300);
+            ESP.restart();
+            return;
+        }
         AMS_COUNT = candidate.ams_count;
         MOTOR_LIMIT = candidate.motor_limit;
         IO_CONFIG = io;
