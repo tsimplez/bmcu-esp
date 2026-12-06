@@ -4,6 +4,7 @@
 
 /**
  * 内存
+ * esp32c3 320kb ???
  * esp32c3_air
  * 400 KB 主 SRAM
  *

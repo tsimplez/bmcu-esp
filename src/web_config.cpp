@@ -26,6 +26,7 @@
 #include <lwip/sockets.h>
 #include <new>
 #include <memory>
+#include <initializer_list>
 #include <utility>
 
 #include "log_bus.h"
@@ -1388,7 +1389,7 @@ static void append_hall_detection_config(String &json, const HallDetectionConfig
  */
 static void handle_hall_detection_save() {
     uint32_t channel = 0, pin = 0, lower = 0, upper = 0, timeout = 0;
-    if (!parse_hall_uint("channel", channel) || channel >= static_cast<uint32_t>(active_channel_count()) ||
+    if (server.args() != 5 || !parse_hall_uint("channel", channel) || channel >= static_cast<uint32_t>(active_channel_count()) ||
         channel >= IO_CONFIG_MAX_CHANNELS || !parse_hall_uint("pin", pin) ||
         !parse_hall_uint("lower", lower) || !parse_hall_uint("upper", upper) ||
         !parse_hall_uint("timeout_s", timeout) || lower >= upper || upper > 4095u ||
@@ -1407,7 +1408,7 @@ static void handle_hall_detection_save() {
     if (previous.lower != config.lower || previous.upper != config.upper || previous.timeout_s != config.timeout_s) {
         SettingsData candidate = settings_snapshot();
         candidate.hall_detection[channel] = config;
-        if (!settings_save_snapshot(candidate)) {
+        if (!settings_write_validated_snapshot(candidate)) {
             server.send(500, "application/json", "{\"ok\":false,\"msg\":\"保存或回读校验失败，原检测设置仍生效，请重新保存\"}");
             return;
         }
@@ -3104,19 +3105,32 @@ static void handle_settings_get() {
 }
 
 /**
- * 校验请求参数是否为范围内整数
- * @param key 参数名
- * @param low 允许的最小值
- * @param high 允许的最大值
- * @return true 表示参数缺失或数值合法
- * 先否定 toInt() 的容错行为，避免非法字符串被当作 0 保存
+ * 严格解析范围内的十进制整数，拒绝空串和额外字节
+ * @param raw 待解析的表单值
+ * @param low 最小值
+ * @param high 最大值
+ * @param value 输出解析结果
+ * @return 整数合法且在范围内时返回 true
  */
-static bool valid_number(const String &key,const  int low,const  int high) {
-    if (!server.hasArg(key)) return true;
-    const String raw = server.arg(key);
+static bool parse_setting_number(const String &raw, const int low, const int high, int32_t &value) {
+    if (raw.isEmpty()) return false;
     char *end;
-    const long value = strtol(raw.c_str(), &end, 10);
-    return end != raw.c_str() && !*end && value >= low && value <= high;
+    const long parsed = strtol(raw.c_str(), &end, 10);
+    if (end != raw.c_str() + raw.length() || parsed < low || parsed > high) return false;
+    value = parsed;
+    return true;
+}
+
+/**
+ * 校验可选整数参数，避免把不合法的文本当作零
+ * @param key 参数名
+ * @param low 最小值
+ * @param high 最大值
+ * @return 参数缺失或合法时返回 true
+ */
+static bool valid_number(const String &key, const int low, const int high) {
+    int32_t value;
+    return !server.hasArg(key) || parse_setting_number(server.arg(key), low, high, value);
 }
 
 /**
@@ -3128,13 +3142,10 @@ static bool valid_number(const String &key,const  int low,const  int high) {
  * 把请求中的十进制引脚号解析为整数并调用 io_config_pin_available()
  */
 static bool parse_io_pin(const String &key, int &value,const  bool allow_none) {
-    if (!server.hasArg(key)) return false;
-    const String raw = server.arg(key);
-    char *end = nullptr;
-    const long parsed = strtol(raw.c_str(), &end, 10);
-    if (end == raw.c_str() || *end || parsed < 0 || parsed > 255) return false;
-    value = static_cast<int>(parsed);
-    return io_config_pin_available(value, allow_none);
+    int32_t pin;
+    if (!parse_setting_number(server.arg(key), 0, 255, pin) || !io_config_pin_available(pin, allow_none)) return false;
+    value = pin;
+    return true;
 }
 
 /**
@@ -3147,8 +3158,9 @@ static bool parse_io_pin(const String &key, int &value,const  bool allow_none) {
  */
 static bool parse_motor_io_pin(const String &key, int &value,const  bool active) {
     if (active) return parse_io_pin(key, value, true);
-    if (!server.hasArg(key) || !valid_number(key, 0, 255)) return false;
-    value = server.arg(key).toInt();
+    int32_t pin;
+    if (!parse_setting_number(server.arg(key), 0, 255, pin)) return false;
+    value = pin;
     return true;
 }
 
@@ -3329,247 +3341,317 @@ static void handle_lan_cancel() {
 }
 
 /**
- * 检查字段是否以指定前缀和启用通道编号组成
- * @param key 请求字段名
- * @param prefix 要匹配的通道字段前缀
- * @param channels 启用通道数
- * @return 后缀为不带前导零的通道编号且在范围内时返回 true
+ * 回复本次设置请求的结果
+ * @param status HTTP 状态码
+ * @param message 提示文本
  */
-static bool is_channel_settings_key(const String &key, const char *prefix, const int channels) {
-    if (!key.startsWith(prefix)) return false;
-    const char *index = key.c_str() + strlen(prefix);
-    if (*index < '0' || *index > '9') return false;
-    int channel = *index++ - '0';
-    if (*index) {
-        if (!channel || *index < '0' || *index > '9' || index[1]) return false;
-        channel = channel * 10 + (*index - '0');
-    }
-    return channel < channels;
+static void reply_settings(const int status, const char *message) {
+    server.send(status, "application/json", Json::message(status == 200, message));
 }
 
 /**
- * 处理常规设置保存
- * 身份字段必须指定 AMS 编号；校验时长、进料停止延迟及间隔、五通补料与暂停参数、数量、并发、身份及生效模式接线，保存失败时回滚完整快照
- * 拒绝未知或重复字段；通道接线须完整提交生效模式的驱动、进料与缓冲微动引脚及电平、霍尔字段，五通总微动允许单独提交输入引脚，配置由主循环应用
+ * 保存候选快照并检查回读，失败时不更改运行配置
+ * @param candidate 已校验过本次修改的设置快照
+ * @param wiring 是否修改接线，若修改则执行完整接线与快照校验
+ * @return 持久化成功时返回 true；否则向客户端发送错误
  */
-static void handle_settings_save() {
-    if (server.hasArg("rs485")) {
-        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"请刷新页面，在 BambuBus 接线中同时保存模式与引脚并重启\"}");
-        return;
-    }
-    const bool identity_requested = server.hasArg("serial") || server.hasArg("ams_version");
-    if (identity_requested != server.hasArg("ams_index") ||
-        !valid_number("ams_index", 0, AMS_IDENTITY_COUNT - 1)) {
-        server.send(400, "application/json",
-                    "{\"ok\":false,\"msg\":\"请刷新页面；序列号或版本须同时指定 AMS 编号 0..3，编号不能单独提交\"}");
-        return;
-    }
-    const int identity_index = identity_requested ? server.arg("ams_index").toInt() : 0;
-    const SettingsData previous = settings_snapshot();
-    bool timeout_changed[IO_CONFIG_MAX_CHANNELS] = {};
-    uint32_t timeout_previous_ms[IO_CONFIG_MAX_CHANNELS] = {};
-    const bool ams_valid = valid_number("ams", 1, BMCU_max_ams_count());
-    const int candidate_ams = ams_valid && server.hasArg("ams") ? server.arg("ams").toInt() : AMS_COUNT;
-    const int candidate_channels = candidate_ams * 4;
-    const bool count_changed = candidate_ams != AMS_COUNT;
-    for (int arg = 0; arg < server.args(); ++arg) {
-        const String key = server.argName(arg);
-        bool known = key == "ams" || key == "ams_index" || key == "serial" || key == "ams_version" ||
-                     key == "manual_ms" || key == "auto_ms" || key == "feed_stop_delay_ms" || key == "feed_stop_interval_ms" ||
-                     key == "total_switch_active_level" || key == "total_switch_feed_ms" ||
-                     key == "total_switch_repeat" || key == "total_switch_interval_ms" || key == "total_switch_pause_timeout_s" ||
-                     key == "motor_limit" || key == "buslog" || key == "otaurl" || key == "otanotify" ||
-                     key.startsWith("io_") || key.startsWith("io-");
-        if (!known) known = is_channel_settings_key(key, "to", candidate_channels) ||
-                            is_channel_settings_key(key, "cm", candidate_channels);
-        for (int other = 0; other < arg; ++other)
-            if (server.argName(other) == key) known = false;
-        if (!known) {
-            server.send(400, "application/json", "{\"ok\":false,\"msg\":\"设置字段未知、重复或通道已停用，请刷新页面后重试\"}");
-            return;
-        }
-    }
-    bool valid = ams_valid &&
-                 valid_number("manual_ms", 1, MAX_PULSE_MS - 1) &&
-                 valid_number("auto_ms", 0, MAX_PULSE_MS - 1) &&
-                 valid_number("feed_stop_delay_ms", 0, MAX_PULSE_MS - 1) &&
-                 valid_number("feed_stop_interval_ms", 0, MAX_PULSE_MS - 1) &&
-                 valid_number("total_switch_active_level", LOW, HIGH) &&
-                 valid_number("total_switch_feed_ms", 1, MAX_PULSE_MS - 1) &&
-                 valid_number("total_switch_repeat", 0, 1) &&
-                 valid_number("total_switch_interval_ms", 1, MAX_PULSE_MS - 1) &&
-                 valid_number("total_switch_pause_timeout_s", MIN_TOTAL_SWITCH_PAUSE_TIMEOUT_S, MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S) &&
-                 valid_number("motor_limit", 1, candidate_channels);
-    bool serial_valid = true;
-    bool version_valid = true;
-    int candidate_version[4] = {};
-    memcpy(candidate_version, AMS_VERSION[identity_index], sizeof(candidate_version));
-    if (server.hasArg("serial"))
-        serial_valid = settings_custom_serial_valid(server.arg("serial").c_str());
-    if (server.hasArg("ams_version"))
-        version_valid = settings_parse_ams_version(server.arg("ams_version").c_str(), candidate_version);
-    valid = valid && serial_valid && version_valid;
-    for (int i = 0; i < candidate_channels; i++)
-        valid = valid && valid_number("to" + String(i), 3, 30) && valid_number("cm" + String(i), 0, 2);
+static bool persist_settings(const SettingsData &candidate, const bool wiring = false) {
+    if (wiring ? settings_save_snapshot(candidate) : settings_write_validated_snapshot(candidate)) return true;
+    reply_settings(500, "保存或回读校验失败，原配置仍生效");
+    return false;
+}
 
-    bool io_requested = false;
-    bool io_config_requested = false;
-    bool io_fields_valid = true;
-    IoConfig candidate_io = IO_CONFIG;
-    const struct {
-        const char *key;
-        int32_t &value;
-        int low, high;
-    } io_numbers[] = {
-        {"io_clutch_enabled", candidate_io.clutch_enabled, 0, 1},
-        {"io_clutch_active_level", candidate_io.clutch_active_level, LOW, HIGH},
-        {"io_clutch_engage_ms", candidate_io.clutch_engage_ms, 0, MAX_CLUTCH_DELAY_MS},
-        {"io_clutch_release_ms", candidate_io.clutch_release_ms, 0, MAX_CLUTCH_DELAY_MS},
-        {"io_microswitch_active_level", candidate_io.microswitch_active_level, LOW, HIGH},
-        {"io_buffer_switch_active_level", candidate_io.buffer_switch_active_level, LOW, HIGH},
-    };
-    enum PinField { forward, reverse, clutch, feed_switch, buffer_switch, hall };
-    const char *const pin_keys[] = {"io_mf", "io_mb", "io_clutch", "io_sw", "io_buffer", "io_h"};
-    for (const auto &field : io_numbers) {
-        if (!valid_number(field.key, field.low, field.high)) valid = false;
-        else if (server.hasArg(field.key)) field.value = server.arg(field.key).toInt();
+struct SettingsNumber {
+    const char *key;
+    int32_t &value;
+    int low, high;
+};
+
+/**
+ * 解析本卡片的整数参数到候选快照，并记录已识别的字段数
+ * @param fields 允许的字段、目标及范围
+ * @param remaining 剩余字段数；全部解析后须为零以拒绝重复或未知字段
+ * @param required 是否要求所有列出的字段都存在
+ * @return 所有存在或必填的字段均有效时返回 true
+ */
+static bool parse_settings_numbers(std::initializer_list<SettingsNumber> fields, int &remaining, const bool required = true) {
+    for (const auto &field : fields) {
+        if (!server.hasArg(field.key)) {
+            if (required) return false;
+            continue;
+        }
+        if (!parse_setting_number(server.arg(field.key), field.low, field.high, field.value)) return false;
+        --remaining;
     }
-    // 先识别完整请求，不能在逐通道解析过程中才发现 IO 字段
-    // 同时拒绝旧页面的 io-* 拼写和未知字段，避免忽略修改却返回保存成功
-    for (int arg = 0; arg < server.args(); arg++) {
-        const String key = server.argName(arg);
-        if (!key.startsWith("io_") && !key.startsWith("io-")) continue;
-        io_requested = true;
-        if (key != "io_switch") io_config_requested = true;
-        bool known = key == "io_switch" || key == "io_shared_mf" || key == "io_shared_mb";
-        for (const auto &field : io_numbers) if (key == field.key) known = true;
-        for (const char *prefix : pin_keys) if (is_channel_settings_key(key, prefix, candidate_channels)) known = true;
-        if (!known) io_fields_valid = false;
-    }
-    if (io_config_requested) {
-        if (!server.hasArg("io_switch")) io_fields_valid = false;
-        for (const auto &field : io_numbers) if (!server.hasArg(field.key)) io_fields_valid = false;
-        for (int direction = 0; direction < 2; ++direction) {
-            const char *key = direction ? "io_shared_mb" : "io_shared_mf";
-            int pin = PIN_NONE;
-            if (server.hasArg(key) && parse_motor_io_pin(key, pin, candidate_io.clutch_enabled))
-                candidate_io.shared_motor[direction] = pin;
-            else if (server.hasArg(key)) valid = false;
-            if (candidate_io.clutch_enabled && !server.hasArg(key)) io_fields_valid = false;
+    return true;
+}
+
+/**
+ * 保存单个启用通道的状态或退料超时
+ * @param timeout true 只接受 toN，false 只接受 cmN；N 为启用通道编号
+ * 退料超时保存成功后只调整该通道的计时，状态保存成功后只刷新该通道在线标记
+ */
+static void save_channel_setting(const bool timeout) {
+    if (server.args() == 1) {
+        const String key = server.argName(0);
+        for (int ch = 0; ch < active_channel_count(); ++ch) {
+            if (key != String(timeout ? "to" : "cm") + ch) continue;
+            int32_t value;
+            if (!parse_setting_number(server.arg(0), timeout ? 3 : CHANNEL_MODE_OFFLINE,
+                                      timeout ? 30 : CHANNEL_MODE_AUTO, value)) break;
+            auto &current = timeout ? PULLBACK_TIMEOUT[ch] : CHANNEL_MODE[ch];
+            if (value != current) {
+                SettingsData candidate = settings_snapshot();
+                (timeout ? candidate.pullback_timeout[ch] : candidate.channel_mode[ch]) = value;
+                const int previous = current;
+                if (!persist_settings(candidate)) return;
+                current = value;
+                if (timeout) BMCU_apply_pullback_timeout(ch, static_cast<uint32_t>(previous) * 1000u);
+                else BMCU_apply_channel_modes(ch);
+            }
+            return reply_settings(200, "参数已保存");
         }
     }
-    if (server.hasArg("io_switch")) {
-        if (int pin = PIN_NONE; parse_io_pin("io_switch", pin, true)) candidate_io.switch_pin = pin;
-        else valid = false;
+    reply_settings(400, timeout ? "请提交一个启用通道的退料时间（3～30 秒）" : "请提交一个启用通道的状态（0～2）");
+}
+
+/**
+ * 检查新并发上限是否允许当前保留通道的动作继续
+ * @param channels 保存后保留的通道数
+ * @param limit 保存后的有效并发上限，离合模式固定为 1
+ * @return 不需要停止动作即可保存时返回 true
+ */
+static bool settings_motor_limit_allowed(const int channels, const int limit) {
+    int running = 0;
+    for (int ch = 0; ch < min(channels, active_channel_count()); ++ch) {
+        if (BMCU_motor_status(ch).direction && ++running > limit) {
+            reply_settings(409, "请先停止部分电机，再降低并发上限");
+            return false;
+        }
     }
-    for (int i = 0; io_config_requested && i < candidate_channels; i++) {
-        int32_t *const pins[] = {&candidate_io.motor[i][0], &candidate_io.motor[i][1], &candidate_io.clutch[i],
-                                 &candidate_io.microswitch[i], &candidate_io.buffer_switch[i], &candidate_io.hall[i]};
+    return true;
+}
+
+/**
+ * 一次保存「通道设置」弹窗中的全局运行参数
+ * 只合并本卡片的已提交字段；任一字段无效时整组不写入
+ */
+static void handle_channel_options_save() {
+    SettingsData candidate = settings_snapshot();
+    int remaining = server.args();
+    if (!remaining || !parse_settings_numbers({
+        {"motor_limit", candidate.motor_limit, 1, active_channel_count()},
+        {"manual_ms", candidate.manual_pulse_ms, 1, MAX_PULSE_MS - 1},
+        {"auto_ms", candidate.auto_load_ms, 0, MAX_PULSE_MS - 1},
+        {"feed_stop_delay_ms", candidate.feed_stop_delay_ms, 0, MAX_PULSE_MS - 1},
+        {"feed_stop_interval_ms", candidate.feed_stop_interval_ms, 0, MAX_PULSE_MS - 1},
+    }, remaining, false) || remaining) return reply_settings(400, "通道设置字段或数值无效");
+    if (candidate.motor_limit != MOTOR_LIMIT || candidate.manual_pulse_ms != MANUAL_PULSE_MS ||
+        candidate.auto_load_ms != AUTO_LOAD_MS || candidate.feed_stop_delay_ms != FEED_STOP_DELAY_MS ||
+        candidate.feed_stop_interval_ms != FEED_STOP_INTERVAL_MS) {
+        if (candidate.motor_limit != MOTOR_LIMIT &&
+            !settings_motor_limit_allowed(active_channel_count(), IO_CONFIG.clutch_enabled ? 1 : candidate.motor_limit)) return;
+        if (!persist_settings(candidate)) return;
+        MOTOR_LIMIT = candidate.motor_limit;
+        MANUAL_PULSE_MS = candidate.manual_pulse_ms;
+        AUTO_LOAD_MS = candidate.auto_load_ms;
+        FEED_STOP_DELAY_MS = candidate.feed_stop_delay_ms;
+        FEED_STOP_INTERVAL_MS = candidate.feed_stop_interval_ms;
+    }
+    reply_settings(200, "参数已保存");
+}
+
+/**
+ * 校验候选通道与五通接线及当前生效的总线冲突
+ * @param candidate 待保存的接线
+ * @param channels 候选接线的启用通道数
+ * @return 接线合法时返回 true，否则向网页回复具体冲突
+ */
+static bool settings_wiring_valid(const IoConfig &candidate, const int channels) {
+    String error;
+    if (io_config_validate(candidate, channels, &error)) return true;
+    reply_settings(400, error.c_str());
+    return false;
+}
+
+/**
+ * 解析通道配置卡片的全部启用通道引脚
+ * @param io 候选接线，只覆盖提交的引脚
+ * @param channels 候选启用通道数
+ * @param remaining 尚未匹配的字段数
+ * @return 生效模式和传感器引脚齐全且有效时返回 true
+ * 未生效的驱动接线允许保留草稿，仍须满足存储范围；不读写五通总微动引脚
+ */
+static bool parse_channel_wiring(IoConfig &io, const int channels, int &remaining) {
+    for (int direction = 0; direction < 2; ++direction) {
+        const char *key = direction ? "io_shared_mb" : "io_shared_mf";
+        if (!server.hasArg(key)) {
+            if (io.clutch_enabled) return false;
+            continue;
+        }
+        int pin;
+        if (!parse_motor_io_pin(key, pin, io.clutch_enabled)) return false;
+        io.shared_motor[direction] = pin;
+        --remaining;
+    }
+    enum PinField { forward, reverse, clutch, feed_switch, buffer_switch, hall };
+    const char *const keys[] = {"io_mf", "io_mb", "io_clutch", "io_sw", "io_buffer", "io_h"};
+    for (int ch = 0; ch < channels; ++ch) {
+        int32_t *const pins[] = {&io.motor[ch][0], &io.motor[ch][1], &io.clutch[ch], &io.microswitch[ch],
+                                 &io.buffer_switch[ch], &io.hall[ch]};
         for (int field = forward; field <= hall; ++field) {
             char key[16];
-            snprintf(key, sizeof(key), "%s%d", pin_keys[field], i);
-            const bool driven = field == clutch ? candidate_io.clutch_enabled : !candidate_io.clutch_enabled;
+            snprintf(key, sizeof(key), "%s%d", keys[field], ch);
+            const bool driven = field == clutch ? io.clutch_enabled : !io.clutch_enabled;
             if (!server.hasArg(key)) {
-                if (field >= feed_switch || driven) io_fields_valid = false;
+                if (field >= feed_switch || driven) return false;
                 continue;
             }
-            // 未生效的驱动接线仍可保留；驱动引脚也允许选「无」以便日后接线
-            int pin = PIN_NONE;
-            if (field <= clutch ? parse_motor_io_pin(key, pin, driven) :
-                parse_io_pin(key, pin, true) && (field != hall || io_config_hall_pin_available(pin, true))) {
-                *pins[field] = pin;
-            } else valid = false;
+            int pin;
+            const bool valid = field <= clutch ? parse_motor_io_pin(key, pin, driven) :
+                parse_io_pin(key, pin, true) && (field != hall || io_config_hall_pin_available(pin, true));
+            if (!valid) return false;
+            *pins[field] = pin;
+            --remaining;
         }
     }
-    if (!io_fields_valid) {
-        server.send(400, "application/json",
-                    "{\"ok\":false,\"msg\":\"IO 配置字段错误或不完整，请刷新页面后重新提交全部通道引脚和微动电平\"}");
-        return;
+    return remaining == 0;
+}
+
+/**
+ * 保存 AMS 数量、离合与通道接线，不接收五通总微动草稿
+ * 变更引脚或扩充通道须空闲；仅缩减数量时保留剩余通道的动作，并由主循环处理停用通道
+ */
+static void handle_channel_wiring_save() {
+    SettingsData candidate = settings_snapshot();
+    auto &io = candidate.io_config;
+    int remaining = server.args();
+    if (!parse_settings_numbers({
+        {"ams", candidate.ams_count, 1, BMCU_max_ams_count()},
+        {"io_clutch_enabled", io.clutch_enabled, 0, 1},
+        {"io_clutch_active_level", io.clutch_active_level, LOW, HIGH},
+        {"io_clutch_engage_ms", io.clutch_engage_ms, 0, MAX_CLUTCH_DELAY_MS},
+        {"io_clutch_release_ms", io.clutch_release_ms, 0, MAX_CLUTCH_DELAY_MS},
+        {"io_microswitch_active_level", io.microswitch_active_level, LOW, HIGH},
+        {"io_buffer_switch_active_level", io.buffer_switch_active_level, LOW, HIGH},
+    }, remaining) || !parse_channel_wiring(io, candidate.ams_count * 4, remaining))
+        return reply_settings(400, "请提交完整的通道接线和触发电平");
+    const int channels = candidate.ams_count * 4;
+    const bool rewired = memcmp(&io, &IO_CONFIG, sizeof(io)) != 0;
+    if (rewired || candidate.ams_count != AMS_COUNT) {
+        if (!settings_wiring_valid(io, channels)) return;
+        if ((rewired || candidate.ams_count > AMS_COUNT) && !maintenance_required()) return;
+        candidate.motor_limit = min(MOTOR_LIMIT, channels);
+        if (!settings_motor_limit_allowed(channels, io.clutch_enabled ? 1 : candidate.motor_limit) ||
+            !persist_settings(candidate, true)) return;
+        AMS_COUNT = candidate.ams_count;
+        MOTOR_LIMIT = candidate.motor_limit;
+        IO_CONFIG = io;
+        BMCU_apply_io_config();
     }
-    String io_error;
-    if ((io_requested || count_changed) && valid && !io_config_validate(candidate_io, candidate_channels, &io_error)) valid = false;
-    if (!valid) {
-        String error_message = io_error.length() ? io_error : String("参数无效，请检查设置项");
-        if (!version_valid) error_message = "AMS 版本必须为 A.B.C.D，四段均在 0..255";
-        else if (!serial_valid) error_message = "序列号后缀必须为空或 12 位大写十六进制字符（0-9、A-F）";
-        server.send(400, "application/json", Json::message(false, error_message.c_str()));
-        return;
+    reply_settings(200, "参数已保存");
+}
+
+/**
+ * 保存五通总微动引脚、电平及补料和暂停参数
+ * 改线时与生效通道接线交叉校验；只在引脚或电平变更时提交主循环应用请求
+ */
+static void handle_total_switch_save() {
+    SettingsData candidate = settings_snapshot();
+    int remaining = server.args(), pin;
+    if (!parse_settings_numbers({
+        {"total_switch_active_level", candidate.total_switch_active_level, LOW, HIGH},
+        {"total_switch_feed_ms", candidate.total_switch_feed_ms, 1, MAX_PULSE_MS - 1},
+        {"total_switch_repeat", candidate.total_switch_repeat, 0, 1},
+        {"total_switch_pause_timeout_s", candidate.total_switch_pause_timeout_s, MIN_TOTAL_SWITCH_PAUSE_TIMEOUT_S, MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S},
+    }, remaining) || !parse_settings_numbers({
+        {"total_switch_interval_ms", candidate.total_switch_interval_ms, 1, MAX_PULSE_MS - 1},
+    }, remaining, candidate.total_switch_repeat != 0) || remaining != 1 || !parse_io_pin("io_switch", pin, true))
+        return reply_settings(400, "五通总微动接线或参数无效");
+    const bool rewired = pin != IO_CONFIG.switch_pin;
+    const bool level_changed = candidate.total_switch_active_level != TOTAL_SWITCH_ACTIVE_LEVEL;
+    if (rewired || level_changed || candidate.total_switch_feed_ms != TOTAL_SWITCH_FEED_MS ||
+        candidate.total_switch_repeat != TOTAL_SWITCH_REPEAT || candidate.total_switch_interval_ms != TOTAL_SWITCH_INTERVAL_MS ||
+        candidate.total_switch_pause_timeout_s != TOTAL_SWITCH_PAUSE_TIMEOUT_S) {
+        candidate.io_config.switch_pin = pin;
+        if (rewired && (!settings_wiring_valid(candidate.io_config, active_channel_count()) || !maintenance_required())) return;
+        if (!persist_settings(candidate, rewired)) return;
+        IO_CONFIG.switch_pin = pin;
+        TOTAL_SWITCH_ACTIVE_LEVEL = candidate.total_switch_active_level;
+        TOTAL_SWITCH_FEED_MS = candidate.total_switch_feed_ms;
+        TOTAL_SWITCH_REPEAT = candidate.total_switch_repeat != 0;
+        TOTAL_SWITCH_INTERVAL_MS = candidate.total_switch_interval_ms;
+        TOTAL_SWITCH_PAUSE_TIMEOUT_S = candidate.total_switch_pause_timeout_s;
+        if (rewired || level_changed) BMCU_apply_io_config();
     }
-    // 减少 AMS 时保留剩余通道的运动，停用通道由应用配置时停止并移出队列
-    const bool io_changed = memcmp(&candidate_io, &IO_CONFIG, sizeof(IO_CONFIG)) != 0;
-    if ((io_changed || candidate_ams > AMS_COUNT) && !BMCU_can_maintain()) {
-        server.send(409, "application/json", "{\"ok\":false,\"msg\":\"请先停止所有电机运动和当前通道动作\"}");
-        return;
+    reply_settings(200, "参数已保存");
+}
+
+/**
+ * 原子保存一台 AMS 的序列号后缀和版本，保留其他 AMS 身份
+ */
+static void handle_ams_identity_save() {
+    if (server.args() != 3 || !server.hasArg("ams_index") || !valid_number("ams_index", 0, AMS_IDENTITY_COUNT - 1) ||
+        !server.hasArg("serial") || !server.hasArg("ams_version")) return reply_settings(400, "请提交 AMS 编号、序列号和版本");
+    const int index = server.arg("ams_index").toInt();
+    const String serial = server.arg("serial"), version = server.arg("ams_version");
+    int parsed[4];
+    if (!serial.c_str() || serial.length() != strlen(serial.c_str()) || !settings_custom_serial_valid(serial.c_str()) ||
+        !version.c_str() || version.length() != strlen(version.c_str()) || !settings_parse_ams_version(version.c_str(), parsed))
+        return reply_settings(400, "序列号后缀须为空或 12 位大写十六进制，版本须为 0～255 的四段数字");
+    if (serial != CUSTOM_SERIAL[index] || memcmp(parsed, AMS_VERSION[index], sizeof(parsed)) != 0) {
+        SettingsData candidate = settings_snapshot();
+        memset(candidate.custom_serial[index], 0, CUSTOM_SERIAL_LENGTH);
+        memcpy(candidate.custom_serial[index], serial.c_str(), serial.length());
+        memcpy(candidate.ams_version[index], parsed, sizeof(parsed));
+        if (!persist_settings(candidate)) return;
+        copy_str(CUSTOM_SERIAL[index], sizeof(CUSTOM_SERIAL[index]), serial.c_str());
+        memcpy(AMS_VERSION[index], parsed, sizeof(parsed));
     }
-    const int candidate_limit = candidate_io.clutch_enabled ? 1 : server.hasArg("motor_limit")
-        ? server.arg("motor_limit").toInt() : min(MOTOR_LIMIT, candidate_channels);
-    int remaining_running = 0;
-    for (int ch = 0; ch < candidate_channels; ch++)
-        if (BMCU_motor_status(ch).direction) remaining_running++;
-    if (candidate_limit < remaining_running) {
-        server.send(409, "application/json", "{\"ok\":false,\"msg\":\"请先停止部分电机，再降低并发上限\"}");
-        return;
+    reply_settings(200, "参数已保存");
+}
+
+/**
+ * 独立保存 BambuBus 原始报文日志开关
+ */
+static void handle_bus_log_save() {
+    const String value = server.arg("buslog");
+    if (server.args() != 1 || (value != "0" && value != "1")) return reply_settings(400, "日志开关须为 0 或 1");
+    const int enabled = value == "1";
+    if (enabled != BUS_LOG_ENABLE) {
+        SettingsData candidate = settings_snapshot();
+        candidate.bus_log_enable = enabled;
+        if (!persist_settings(candidate)) return;
+        BUS_LOG_ENABLE = enabled;
+        LOG_MAIN("[web] BambuBus 原始报文日志已%s", enabled ? "启用" : "关闭");
     }
-    if (server.hasArg("motor_limit")) MOTOR_LIMIT = server.arg("motor_limit").toInt();
-    if (server.hasArg("buslog")) BUS_LOG_ENABLE = server.arg("buslog").toInt() ? 1 : 0;
-    if (server.hasArg("serial")) {
-        String serial = server.arg("serial");
-        serial.toCharArray(CUSTOM_SERIAL[identity_index], sizeof(CUSTOM_SERIAL[identity_index]));
-    }
-    if (server.hasArg("ams_version"))
-        memcpy(AMS_VERSION[identity_index], candidate_version, sizeof(candidate_version));
-    AMS_COUNT = candidate_ams;
-    MOTOR_LIMIT = min(MOTOR_LIMIT, candidate_channels);
-    if (server.hasArg("manual_ms")) MANUAL_PULSE_MS = server.arg("manual_ms").toInt();
-    if (server.hasArg("auto_ms")) AUTO_LOAD_MS = server.arg("auto_ms").toInt();
-    if (server.hasArg("feed_stop_delay_ms")) FEED_STOP_DELAY_MS = server.arg("feed_stop_delay_ms").toInt();
-    if (server.hasArg("feed_stop_interval_ms")) FEED_STOP_INTERVAL_MS = server.arg("feed_stop_interval_ms").toInt();
-    if (server.hasArg("total_switch_active_level")) TOTAL_SWITCH_ACTIVE_LEVEL = server.arg("total_switch_active_level").toInt();
-    if (server.hasArg("total_switch_feed_ms")) TOTAL_SWITCH_FEED_MS = server.arg("total_switch_feed_ms").toInt();
-    if (server.hasArg("total_switch_repeat")) TOTAL_SWITCH_REPEAT = server.arg("total_switch_repeat").toInt() == 1;
-    if (server.hasArg("total_switch_interval_ms")) TOTAL_SWITCH_INTERVAL_MS = server.arg("total_switch_interval_ms").toInt();
-    if (server.hasArg("total_switch_pause_timeout_s")) TOTAL_SWITCH_PAUSE_TIMEOUT_S = server.arg("total_switch_pause_timeout_s").toInt();
-    if (io_requested) IO_CONFIG = candidate_io;
-    for (int i = 0; i < candidate_channels; i++) {
-        String kt = "to" + String(i), kc = "cm" + String(i);
-        if (server.hasArg(kt)) {
-            if (int v = server.arg(kt).toInt(); v >= 3 && v <= 30) {
-                if (v != PULLBACK_TIMEOUT[i]) {
-                    timeout_changed[i] = true;
-                    timeout_previous_ms[i] = static_cast<uint32_t>(PULLBACK_TIMEOUT[i]) * 1000u;
-                }
-                PULLBACK_TIMEOUT[i] = v;
-            }
-        }
-        if (server.hasArg(kc)) {
-            if (int v = server.arg(kc).toInt(); v >= 0 && v <= 2) CHANNEL_MODE[i] = v;
-        }
-    }
+    reply_settings(200, "参数已保存");
+}
+
+/**
+ * 保存 OTA 更新源地址和自动检查开关，不会触发安装
+ * 只合并提交的字段；空地址保持原有默认渠道行为
+ */
+static void handle_ota_options_save() {
+    SettingsData candidate = settings_snapshot();
+    int remaining = server.args();
+    if (!remaining || !parse_settings_numbers({{"otanotify", candidate.ota_notify, 0, 1}}, remaining, false))
+        return reply_settings(400, "更新设置无效");
     if (server.hasArg("otaurl")) {
-        String u = server.arg("otaurl");
-        u.trim();
-        u.toCharArray(OTA_URL, OTA_URL_MAX);
+        String url = server.arg("otaurl");
+        if (!url.c_str() || url.length() != strlen(url.c_str())) return reply_settings(400, "更新地址无效");
+        url.trim();
+        if (url.length() >= sizeof(candidate.ota_url)) return reply_settings(400, "更新地址过长");
+        copy_str(candidate.ota_url, sizeof(candidate.ota_url), url.c_str());
+        --remaining;
     }
-    if (server.hasArg("otanotify")) OTA_NOTIFY = server.arg("otanotify").toInt() ? 1 : 0;
-    if (!settings_save_to_flash()) {
-        // 硬件尚未应用候选接线；回退完整内存快照，保持数量、接线和运行状态一致
-        settings_restore_snapshot(previous);
-        BMCU_apply_channel_modes();
-        server.send(500, "application/json", "{\"ok\":false,\"msg\":\"保存失败，请重试\"}");
-        return;
+    if (remaining) return reply_settings(400, "更新设置无效");
+    if (candidate.ota_notify != OTA_NOTIFY || strcmp(candidate.ota_url, OTA_URL) != 0) {
+        if (!persist_settings(candidate)) return;
+        OTA_NOTIFY = candidate.ota_notify;
+        copy_str(OTA_URL, sizeof(OTA_URL), candidate.ota_url);
     }
-    if (io_changed || count_changed || previous.total_switch_active_level != TOTAL_SWITCH_ACTIVE_LEVEL) BMCU_apply_io_config();
-    else BMCU_apply_channel_modes();
-    for (int i = 0; i < candidate_channels; i++) {
-        if (timeout_changed[i]) BMCU_apply_pullback_timeout(i, timeout_previous_ms[i]);
-    }
-    LOG_MAIN("[web] 设置已保存");
-    int bus_log_before = BUS_LOG_ENABLE;
-    if (BUS_LOG_ENABLE != bus_log_before) {
-        LOG_MAIN("[web] BambuBus 原始报文日志已%s", BUS_LOG_ENABLE ? "启用" : "关闭");
-    }
-    settings_log_all();
-    server.send(200, "application/json", "{\"ok\":true,\"msg\":\"参数已保存\"}");
+    reply_settings(200, "参数已保存");
 }
 
 /**
@@ -3703,19 +3785,10 @@ static void handle_ha_motor() {
 }
 
 /**
- * 仅允许更新单个启用通道的退料时间，复用网页设置校验、保存回滚与运行时更新
+ * 复用网页单通道退料超时的校验和保存，保持 HA 接口字段及启用条件
  */
 static void handle_ha_timeout() {
-    if (!require_ha_controls()) return;
-    if (server.args() == 1) {
-        for (int ch = 0; ch < active_channel_count(); ++ch) {
-            if (server.argName(0) == "to" + String(ch)) {
-                handle_settings_save();
-                return;
-            }
-        }
-    }
-    server.send(400, "application/json", "{\"ok\":false,\"msg\":\"请指定一个启用通道的退料时间\"}");
+    if (require_ha_controls()) save_channel_setting(true);
 }
 
 /**
@@ -4095,7 +4168,14 @@ static void setup_routes() {
     server.on("/api/hall", HTTP_GET, handle_hall);
     server.on("/api/hall/detection", HTTP_POST, handle_hall_detection_save);
     server.on("/api/settings", HTTP_GET, handle_settings_get);
-    server.on("/api/settings", HTTP_POST, handle_settings_save);
+    server.on("/api/channel/mode", HTTP_POST, []() { save_channel_setting(false); });
+    server.on("/api/channel/timeout", HTTP_POST, []() { save_channel_setting(true); });
+    server.on("/api/channel/options", HTTP_POST, handle_channel_options_save);
+    server.on("/api/channel/wiring", HTTP_POST, handle_channel_wiring_save);
+    server.on("/api/total-switch", HTTP_POST, handle_total_switch_save);
+    server.on("/api/ams/identity", HTTP_POST, handle_ams_identity_save);
+    server.on("/api/log/bus", HTTP_POST, handle_bus_log_save);
+    server.on("/api/ota/options", HTTP_POST, handle_ota_options_save);
     server.on("/api/project-name", HTTP_GET, handle_project_name);
     server.on("/api/project-name", HTTP_POST, handle_project_name);
     server.on("/api/projects", HTTP_GET, handle_projects_get);

@@ -160,6 +160,13 @@ bool settings_save_to_flash();
 // 保存已校验的候选设置并重算 CRC、回读验证；不改变运行期配置
 bool settings_save_snapshot(const SettingsData &candidate);
 
+/**
+ * 持久化已校验的设置，不重复校验未修改的参数
+ * @param candidate 从当前设置快照合并本次已校验的修改得到的候选参数
+ * @return 写入并回读一致时返回 true；接线改动须先通过 settings_save_snapshot() 的完整校验
+ */
+bool settings_write_validated_snapshot(const SettingsData &candidate);
+
 // 重置为默认值（不自动保存，需手动调用save）
 void settings_reset_to_defaults();
 

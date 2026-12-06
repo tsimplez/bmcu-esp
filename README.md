@@ -330,7 +330,15 @@ BambuBus 普通进料结束后，若停止延迟为 `5000 ms`、停止间隔为 
 | `/api/status` | GET | 运行状态、通道与电机状态、耗材颜色与透明度、并发上限等；`mdns` 为配置名称，`mdns_active` 为实际名称（离线或待更新时为空）；`total_switch` 中 `pressed_elapsed_s` 为持续压下秒数，`pause_elapsed_s` / `pause_timeout_s` 为暂停计时进度与对应超时，未压下或未开始对应计时的时长为 `-1` |
 | `/api/ws-token` | GET | 获取本次启动的 WebSocket 连接凭据，沿用 HTTP 同源与 localhost 跨域限制，禁止缓存 |
 | `/api/ws` | WebSocket，端口 81 | 订阅状态与霍尔增量历史，数据字段与对应 HTTP 接口一致 |
-| `/api/settings` | GET / POST | 通道接线读取 `io.buffer_switch`、`io.microswitch_active_level`、`io.buffer_switch_active_level`，随完整接线表单提交 `io_buffer0`～`io_buffer15`（仅启用通道，`255` 表示无）、`io_microswitch_active_level` 和 `io_buffer_switch_active_level`（`0`=低，`1`=高）；`total_switch_repeat` 为 0（单次）或 1（间歇），`total_switch_interval_ms` 为间歇模式的停机间隔（1～29999 毫秒） |
+| `/api/settings` | GET | 统一读取设置；不再接受通用 POST，按下列入口分别保存 |
+| `/api/channel/mode` | POST | 只提交一个 `cmN`（N 为从 0 起的启用通道，`0`=离线、`1`=在线、`2`=自动） |
+| `/api/channel/timeout` | POST | 只提交一个 `toN`（N 为从 0 起的启用通道，3～30 秒），与 HA 退料超时共用保存逻辑 |
+| `/api/channel/options` | POST | 原子保存通道运行参数，只提交有变化的 `motor_limit`、`manual_ms`、`auto_ms`、`feed_stop_delay_ms`、`feed_stop_interval_ms` |
+| `/api/channel/wiring` | POST | 提交 `ams`、`io_clutch_enabled`、`io_clutch_active_level`、`io_clutch_engage_ms`、`io_clutch_release_ms`、`io_microswitch_active_level`、`io_buffer_switch_active_level`；每个启用通道必填 `io_swN`、`io_bufferN`、`io_hN`，独立电机模式另填 `io_mfN`、`io_mbN`，离合模式另填 `io_clutchN`、`io_shared_mf`、`io_shared_mb`。N 从 0 起，`255`=无，电平 `0`=低、`1`=高；不提交 `io_switch` |
+| `/api/total-switch` | POST | 独立提交 `io_switch`、`total_switch_active_level`、`total_switch_feed_ms`、`total_switch_repeat`、`total_switch_pause_timeout_s`；间歇模式（`total_switch_repeat=1`）还须提交停机间隔 `total_switch_interval_ms`（1～29999 毫秒） |
+| `/api/ams/identity` | POST | 同时提交一台 AMS 的 `ams_index`（0～3）、`serial` 和 `ams_version` |
+| `/api/log/bus` | POST | 独立提交 BambuBus 原始报文日志开关 `buslog`（0 或 1） |
+| `/api/ota/options` | POST | 提交更新源地址 `otaurl` 和自动检查开关 `otanotify`（0 或 1）中的一个或两个，不触发升级 |
 | `/api/project-name` | GET / POST | 读取或保存网页项目名；POST 只接受表单字段 `project_name`（UTF-8，去掉首尾空白后最多 128 字节，空值恢复默认名）；成功响应返回当前 `project_name` |
 | `/api/home-assistant` | GET | 读取 HA 配置，包含连接代次 `generation` 和是否已选两个状态实体 `selected`；令牌只返回是否已配置 |
 | `/api/home-assistant` | POST | 第一步保存连接，只提交 `enabled`、`url`、`token`；空令牌保留原值 |

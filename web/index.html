@@ -434,7 +434,7 @@
                 <button id="save-total-switch" class="primary" onclick="saveTotalSwitchConfig()" disabled>保存五通总微动</button>
                 <span id="total-switch-save-state" class="hint" role="status">设置未加载</span>
             </div>
-            <div class="hint">五通总微动与通道接线统一校验，请在下方「每个通道配置」卡片中一起保存</div>
+            <div class="hint">五通总微动与通道接线独立保存，按另一张卡片已保存的接线校验冲突</div>
         </div>
         <div class="card io-config" id="io-config-box">
             <h2>通道配置</h2>
@@ -3217,7 +3217,6 @@
   let IO_CHANNELS = 0
   // 通道引脚配置的页面草稿，保存前不写回设备
   let IO_DRAFT = null
-  let IO_SAVED = null
   // 草稿是否有未保存修改；有修改时切换标签页不重新加载
   let IO_DIRTY = false;
   let CHANNEL_IO_DIRTY = false
@@ -3544,7 +3543,7 @@
   /**
    * 仅保存五通总微动引脚和运行参数
    * @return {Promise<void>} 保存流程完成的 Promise
-   * 使用 /api/settings 的局部字段提交，不提交或覆盖未保存的通道草稿
+   * 只提交五通卡片的字段，不提交或覆盖未保存的通道草稿
    */
   const saveTotalSwitchConfig = async () => {
     const button = $('save-total-switch')
@@ -3571,9 +3570,8 @@
         total_switch_repeat: $('total-switch-repeat').value,
         total_switch_pause_timeout_s: $('total-switch-pause-timeout-s').value})
       if ($('total-switch-repeat').value === '1') body.set('total_switch_interval_ms', interval)
-      if (await postSettings(body.toString(), false)) {
+      if (await postSettings('/api/total-switch', body.toString(), false)) {
         IO_DRAFT.io.switch_pin = $('io-switch').value
-        IO_SAVED.io.switch_pin = $('io-switch').value
         IO_DRAFT.total_switch_active_level = $('total-switch-level').value
         IO_DRAFT.total_switch_feed_ms = $('total-switch-feed-ms').value
         IO_DRAFT.total_switch_repeat = $('total-switch-repeat').value
@@ -3603,7 +3601,6 @@
     }
     captureIoDraft()
     const io = IO_DRAFT.io, body = new URLSearchParams({ams: $('p-ams').value,
-      io_switch: IO_SAVED.io.switch_pin,
       io_microswitch_active_level: io.microswitch_active_level, io_buffer_switch_active_level: io.buffer_switch_active_level,
       io_clutch_enabled: io.clutch_enabled,
       io_clutch_active_level: io.clutch_active_level, io_clutch_engage_ms: io.clutch_engage_ms,
@@ -3628,7 +3625,7 @@
     const controls = [...document.querySelectorAll('#io-config-box :is(input, select, button)')]
     controls.forEach(el => { el.disabled = true })
     try {
-      if (await postSettings(body.toString(), false)) {
+      if (await postSettings('/api/channel/wiring', body.toString(), false)) {
         const pendingTotalSwitch = TOTAL_SWITCH_DIRTY ? {
           pin: $('io-switch').value, level: $('total-switch-level').value, feed: $('total-switch-feed-ms').value,
           repeat: $('total-switch-repeat').value, interval: $('total-switch-interval-ms').value,
@@ -3636,7 +3633,7 @@
         } : null
         const totalControls = [...document.querySelectorAll('#total-switch-config :is(input, select, button)')]
         totalControls.forEach(el => { el.disabled = true })
-        await loadPara()
+        await loadPara(true)
         if (pendingTotalSwitch) {
           $('io-switch').value = pendingTotalSwitch.pin
           $('total-switch-level').value = pendingTotalSwitch.level
@@ -3888,7 +3885,7 @@
     message.classList.remove('error')
     message.textContent = '正在保存…'
     try {
-      const {response, data: d} = await apiJson('/api/settings', {
+      const {response, data: d} = await apiJson('/api/channel/options', {
         method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body
       })
       if (!response.ok || !d.ok) throw Error(d.msg || '保存失败')
@@ -3905,11 +3902,12 @@
   }
   /**
    * 读取并渲染完整参数配置
+   * @param {boolean} [wiringOnly] 只刷新接线和通道，保留总线、I2C 和更新卡片输入
    * @return {Promise<void>} 配置加载完成的 Promise
    * 请求 /api/settings，填充设置项、各 AMS 身份、通道卡片和接线界面；身份草稿保持不变，旧请求不覆盖新保存的霍尔参数
    * 捕获异常时在控制台输出上下文与完整异常
    */
-  const loadPara = () => {
+  const loadPara = (wiringOnly = false) => {
     const revision = hallConfigRevision
     return apiJson('/api/settings').then(({response, data: d}) => {
       if (!response.ok) throw Error('读取设置失败')
@@ -3919,19 +3917,20 @@
       $('p-ams').value = d.ams
       $('ams-hint').textContent = d.ams + ' 个 AMS，共 ' + d.channels + ' 通道；新增通道请先在下方配置引脚，再保存'
       IO_DRAFT = JSON.parse(JSON.stringify(d));
-      IO_SAVED = JSON.parse(JSON.stringify(d));
       IO_DIRTY = false
       CHANNEL_IO_DIRTY = false
       TOTAL_SWITCH_DIRTY = false
       renderAmsIdentities(d)
-      $('u-otaurl').value = d.otaurl || ''
-      syncOtaChannel()
-      $('u-n1').classList.toggle('on', d.otanotify == 1)
-      $('u-n0').classList.toggle('on', d.otanotify == 0)
       renderIoConfig(d)
-      renderBus(d)
-      PCF_SAVING = false;
-      renderPcf(d)
+      if (!wiringOnly) {
+        $('u-otaurl').value = d.otaurl || ''
+        syncOtaChannel()
+        $('u-n1').classList.toggle('on', d.otanotify == 1)
+        $('u-n0').classList.toggle('on', d.otanotify == 0)
+        renderBus(d)
+        PCF_SAVING = false
+        renderPcf(d)
+      }
       renderChannelCards(d)
       refreshHall()
     }).catch((e) => {
@@ -3941,15 +3940,16 @@
   }
   /**
    * 提交设置并统一处理结果
+   * @param {string} path 本卡片的保存接口
    * @param {string} body 表单编码的设置内容
    * @param {boolean} silent 是否静默成功提示
    * @return {Promise<boolean>} 是否保存成功
-   * 调用 /api/settings，失败时显示错误并返回 false，成功后刷新状态
+   * 失败时显示错误并返回 false，成功后刷新状态
    * 捕获异常时在控制台输出上下文与完整异常
    */
-  const postSettings = async (body, silent) => {
+  const postSettings = async (path, body, silent) => {
     try {
-      const {response: r, data: d} = await apiJson('/api/settings', {
+      const {response: r, data: d} = await apiJson(path, {
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded'},
         body
@@ -3965,7 +3965,7 @@
     }
   }
   /**
-   * 保存单个设置字段
+   * 独立保存一个通道的状态或退料时间
    * @param {HTMLInputElement|HTMLSelectElement} el 被修改的控件
    * @param {string} key 设置项名称
    * @return {Promise<boolean>} 字段是否校验并保存成功
@@ -3976,7 +3976,8 @@
     el.dataset.saving = '1'
     el.disabled = true
     const value = el.value
-    const saved = await postSettings(key + '=' + encodeURIComponent(value), false)
+    const path = key.startsWith('cm') ? '/api/channel/mode' : '/api/channel/timeout'
+    const saved = await postSettings(path, key + '=' + encodeURIComponent(value), false)
     if (saved) el.dataset.saved = value
     else el.value = el.dataset.saved
     el.dataset.saving = '0'
@@ -4007,7 +4008,7 @@
     serial.disabled = version.disabled = $('save-ams-identity-' + index).disabled = true
     updateAmsIdentityState(index)
     try {
-      if (!await postSettings(body.toString(), true)) return
+      if (!await postSettings('/api/ams/identity', body.toString(), true)) return
       serial.dataset.saved = serialValue
       version.value = versionValue;
       version.dataset.saved = versionValue
@@ -4034,7 +4035,7 @@
    * 写入 buslog 设置，成功后同步页面按钮并显示提示
    */
   const setBusLog = async (v) => {
-    if (!await postSettings('buslog=' + v, true)) return
+    if (!await postSettings('/api/log/bus', 'buslog=' + v, true)) return
     $('b1').classList.toggle('on', v == 1);
     $('b0').classList.toggle('on', v == 0)
     toast(v ? '已开启 BambuBus 原始报文日志' : '已关闭 BambuBus 原始报文日志')
@@ -4461,7 +4462,7 @@
    * 写入现有 otaurl 设置，成功后清空旧检查结果并同步选择器
    */
   const saveOtaSrc = async () => {
-    if (!await postSettings('otaurl=' + encodeURIComponent($('u-otaurl').value.trim()), true)) return false
+    if (!await postSettings('/api/ota/options', 'otaurl=' + encodeURIComponent($('u-otaurl').value.trim()), true)) return false
     syncOtaChannel();
     gOtaLatest = null;
     hideUpBar();
@@ -4478,7 +4479,7 @@
    * 写入 otanotify 设置，并同步按钮和顶部更新横幅
    */
   const setNotify = async (v) => {
-    if (!await postSettings('otanotify=' + v, true)) return
+    if (!await postSettings('/api/ota/options', 'otanotify=' + v, true)) return
     $('u-n1').classList.toggle('on', v == 1)
     $('u-n0').classList.toggle('on', v == 0)
     if (v == 0) hideUpBar()

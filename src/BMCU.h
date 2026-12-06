@@ -116,7 +116,7 @@ struct BMCUTotalSwitchPauseStatus {
 
 BMCUTotalSwitchPauseStatus BMCU_total_switch_pause_status();
 
-void BMCU_apply_channel_modes();
+void BMCU_apply_channel_modes(int channel = -1);
 
 // 登记接线变更，下一轮 BMCU_run() 应用到硬件
 void BMCU_apply_io_config();

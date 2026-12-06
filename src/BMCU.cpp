@@ -569,10 +569,12 @@ static int8_t read_channel_switch(const int pin, const int active_level) {
 
 /**
  * 按通道模式刷新在线状态
+ * @param channel 通道编号，-1 表示刷新所有通道
  * 在线模式直接标记有料；自动模式按进料微动触发电平检测，输入离线或读取失败时标记无料；其余模式标记无料
  */
-void BMCU_apply_channel_modes() {
+void BMCU_apply_channel_modes(const int channel) {
     for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; i++) {
+        if (channel >= 0 && i != channel) continue;
         const bool enabled = i < active_channel_count();
         bool online_now = enabled && CHANNEL_MODE[i] == CHANNEL_MODE_ONLINE;
         if (enabled && CHANNEL_MODE[i] == CHANNEL_MODE_AUTO)

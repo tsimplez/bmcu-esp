@@ -684,8 +684,6 @@ bool settings_save_to_flash() {
  * @param candidate 已完成范围和接线校验的候选设置
  * @return true 表示写入成功且回读完全一致
  * 校验进料停止延迟和间隔、全部霍尔检测、五通总微动和局域网参数并重算魔数和 CRC，不修改运行期设置，供项目切换在重启后统一生效
- * 写入与回读缓冲区按次从堆分配，避免与调用方快照叠加耗尽主循环栈；分配失败不写 Flash
- * 回读保留原始字节，与写入的整份记录比较（含魔数、CRC 和填充字节），不重算 CRC
  */
 bool settings_save_snapshot(const SettingsData &candidate) {
     if (!io_config_clutch_valid(candidate.io_config)) return false;
@@ -715,6 +713,17 @@ bool settings_save_snapshot(const SettingsData &candidate) {
     if (!settings_lan_config_valid(candidate.lan_ams)) return false;
     for (const auto &config : candidate.hall_detection)
         if (!settings_hall_detection_valid(config)) return false;
+    return settings_write_validated_snapshot(candidate);
+}
+
+/**
+ * 写入并逐字节回读已校验的设置快照
+ * @param candidate 已校验的候选设置，不修改运行期变量
+ * @return 写入并回读一致时返回 true
+ * 接线改动须通过 settings_save_snapshot()；写入和回读缓冲区从堆分配，避免叠加调用方快照耗尽主循环栈
+ * 保持原有记录布局、魔数与 CRC 规则；回读按原始字节比较，不重算 CRC
+ */
+bool settings_write_validated_snapshot(const SettingsData &candidate) {
     struct SaveBuffers {
         SettingsData data;
         uint8_t readback[sizeof(SettingsData)];
