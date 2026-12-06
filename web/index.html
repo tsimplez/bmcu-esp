@@ -19,6 +19,8 @@
       header{padding:14px 16px 0;background:#171a22;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
       h1{margin:0;font-size:17px;font-weight:600}
       h1 small{color:var(--dim);font-weight:400;font-size:12px;margin-left:8px}
+      #project-name{cursor:text;overflow-wrap:anywhere}
+      #project-name-input{width:min(16rem,55vw);padding:4px 6px}
       .header-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
       .printer-summary{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
       .ha-summary{display:inline-flex;gap:4px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
@@ -213,7 +215,7 @@
 <body>
 <header>
     <div class="header-top">
-        <h1>团子 BMCU 控制台<small id="hdr">-</small></h1>
+        <h1><span id="project-name" title="双击修改项目名">团子 BMCU</span><input id="project-name-input" aria-label="项目名" maxlength="128" hidden><small id="hdr">-</small></h1>
         <div class="project-picker">
             <label for="project-select">项目配置</label>
             <select id="project-select" onchange="selectProject()" disabled>
@@ -709,8 +711,8 @@
 
 <div id="toast" class="toast"></div>
 
-<dialog id="project-preview" class="project-preview" aria-labelledby="project-name">
-    <h2 id="project-name">项目接线预览</h2>
+<dialog id="project-preview" class="project-preview" aria-labelledby="project-preview-title">
+    <h2 id="project-preview-title">项目接线预览</h2>
     <div class="project-preview-body">
         <div id="project-summary"></div>
         <table class="tbl">
@@ -2684,12 +2686,12 @@
   }
   /**
    * 显示所选项目的整套接线
-   * 将总线、AMS 和 I2C 摘要分行显示，只填充弹窗内容，不修改设备配置
+   * 更新弹窗标题、接线摘要和通道表，不修改设备项目名或配置
    */
   const renderProjectPreview = () => {
     const preset = PROJECTS.find(p => p.id === $('project-select').value)
     if (preset) {
-      $('project-name').textContent = preset.name + ' · 接线预览'
+      $('project-preview-title').textContent = preset.name + ' · 接线预览'
       /**
        * 格式化项目预览引脚，显示虚拟编号、扩展器序号和面板名称
        * @param {number} pin 配置中的引脚编号
@@ -5366,6 +5368,67 @@
   }
 
 
+  /**
+   * 同步左上角项目名、浏览器标签页标题与 iOS 网页应用标题
+   * @param {string} name 固件返回的当前项目名
+   */
+  const renderProjectName = name => {
+    $('project-name').textContent = name
+    document.title = name
+    document.querySelector('meta[name="apple-mobile-web-app-title"]').content = name
+  }
+
+  /**
+   * 读取固件中的项目名，启用双击编辑和失焦保存
+   * @return {Promise<void>} 初始名称读取与编辑器绑定完成的 Promise
+   * 读取和保存成功后同步三处标题；只提交名称，失败保留原显示，回车保存，Esc 取消
+   */
+  const initProjectNameEditor = async () => {
+    const label = $('project-name'), input = $('project-name-input'), path = '/api/project-name'
+    let saving = false
+    try {
+      const {response, data} = await apiJson(path, {cache: 'no-store'})
+      if (response.ok && data.ok && typeof data.project_name === 'string')
+        renderProjectName(data.project_name)
+    } catch (e) {
+      console.error('读取项目名失败', e)
+    }
+    label.ondblclick = () => {
+      if (saving) return
+      input.value = label.textContent
+      label.hidden = true
+      input.hidden = false
+      input.focus()
+      input.select()
+    }
+    input.onkeydown = e => {
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return
+      e.preventDefault()
+      if (e.key === 'Escape') input.value = label.textContent
+      input.blur()
+    }
+    input.onblur = async () => {
+      input.hidden = true
+      label.hidden = false
+      const value = input.value, name = value.trim()
+      if (value === label.textContent || name === label.textContent) return
+      saving = true
+      try {
+        const {response, data} = await apiJson(path, {
+          method: 'POST', body: new URLSearchParams({project_name: name})
+        })
+        if (!response.ok || !data.ok || typeof data.project_name !== 'string') throw Error(data.msg || '项目名保存失败')
+        renderProjectName(data.project_name)
+        toast('项目名已保存')
+      } catch (e) {
+        console.error('保存项目名失败', e)
+        toast(e.message || '项目名保存失败，请重试')
+      } finally {
+        saving = false
+      }
+    }
+  }
+
   // ---------- 启动 ----------
   // 安全上下文启用离线连接说明，应用安装由浏览器自身处理
   if (window.isSecureContext && 'serviceWorker' in navigator) {
@@ -5374,6 +5437,7 @@
     })
   }
   document.getElementById('toast').onclick = toastOff
+  initProjectNameEditor()
   const navBtns = document.querySelectorAll('nav button');
   for (let i = 0; i < navBtns.length; i++) {
     navBtns[i].onclick = e => showTab(e.currentTarget.dataset.tab)

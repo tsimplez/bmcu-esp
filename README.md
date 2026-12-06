@@ -331,6 +331,7 @@ BambuBus 普通进料结束后，若停止延迟为 `5000 ms`、停止间隔为 
 | `/api/ws-token` | GET | 获取本次启动的 WebSocket 连接凭据，沿用 HTTP 同源与 localhost 跨域限制，禁止缓存 |
 | `/api/ws` | WebSocket，端口 81 | 订阅状态与霍尔增量历史，数据字段与对应 HTTP 接口一致 |
 | `/api/settings` | GET / POST | 通道接线读取 `io.buffer_switch`、`io.microswitch_active_level`、`io.buffer_switch_active_level`，随完整接线表单提交 `io_buffer0`～`io_buffer15`（仅启用通道，`255` 表示无）、`io_microswitch_active_level` 和 `io_buffer_switch_active_level`（`0`=低，`1`=高）；`total_switch_repeat` 为 0（单次）或 1（间歇），`total_switch_interval_ms` 为间歇模式的停机间隔（1～29999 毫秒） |
+| `/api/project-name` | GET / POST | 读取或保存网页项目名；POST 只接受表单字段 `project_name`（UTF-8，去掉首尾空白后最多 128 字节，空值恢复默认名）；成功响应返回当前 `project_name` |
 | `/api/home-assistant` | GET | 读取 HA 配置，包含连接代次 `generation` 和是否已选两个状态实体 `selected`；令牌只返回是否已配置 |
 | `/api/home-assistant` | POST | 第一步保存连接，只提交 `enabled`、`url`、`token`；空令牌保留原值 |
 | `/api/home-assistant/selection` | POST | 第二步保存 `stage_entity`、`status_entity` 和当前连接的 `generation` |

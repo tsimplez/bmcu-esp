@@ -45,7 +45,7 @@
 static WebServer   server(80);
 // 配网热点模式下的 DNS 服务，把所有域名解析到设备自身以触发配置页
 static DNSServer   dns;
-// NVS 访问对象，保存 STA 的 SSID、密码、mDNS 名称和指示灯开关
+// NVS 访问对象，保存 WiFi 设置与网页项目名
 static Preferences wprefs;
 
 static bool ap_mode = false;
@@ -420,7 +420,8 @@ static bool ha_save_config(const HaConfig &config) {
  * @param body 输出响应正文
  * @param error 输出不包含令牌和响应正文的错误信息
  * @return HTTP 状态码；传输或正文读取失败时返回负数
- * 禁止跟随重定向；连接及空闲读写限时，客户端总期限终止迟迟不结束的正文；析构期间客户端仍然存活
+ * 禁止跟随重定向；连接及空闲读写限时，客户端总期限终止迟迟不结束的正文
+ * HTTPClient 借用客户端指针，先构造客户端，使其在请求及 HTTPClient 析构期间始终存活
  */
 static int ha_http(const HaConfig &config, const String &path, const char *payload, String &body, String &error) {
     HaClient client;
@@ -474,8 +475,7 @@ static bool ha_read_entity(const HaConfig &config, const char *entity, char *sta
                  Json::read_string(json.get(), "state", value) && value.length() > 0 && value.length() < capacity;
     if (valid) {
         for (unsigned int i = 0; i < value.length(); ++i) {
-            const char p = value[i];
-            if (static_cast<uint8_t>(p) < 32) valid = false;
+            if (const char p = value[i]; static_cast<uint8_t>(p) < 32) valid = false;
         }
     }
     if (valid) copy_str(state, capacity, value.c_str());
@@ -544,7 +544,7 @@ static bool ha_entity_page_valid(const String &body,const  uint32_t offset) {
                     next_offset == end && next_offset < total_count;
         }
     }
-    const cJSON *row = nullptr;
+    const cJSON *row;
     cJSON_ArrayForEach(row, entities) {
         String id, kind;
         if (!Json::read_string(row, "entity_id", id) || id.isEmpty() || id.length() >= 128 ||
@@ -553,10 +553,8 @@ static bool ha_entity_page_valid(const String &body,const  uint32_t offset) {
             valid = false;
             break;
         }
-        const char *fields[] = {"name", "state", "printer"};
-        for (const char *field : fields) {
-            String value;
-            if (!Json::read_string(row, field, value) || value.length() > 192) valid = false;
+        for (const char *fields[] = {"name", "state", "printer"}; const char *field : fields) {
+            if (String value; !Json::read_string(row, field, value) || value.length() > 192) valid = false;
         }
     }
     return valid;
@@ -926,7 +924,11 @@ static void append_ha_status(String &json) {
 
 // ------------------------------ home assistant end ------------------------------
 
-#define WIFI_NS         "wifi"     // NVS 中 WiFi 设置的命名空间
+#define WIFI_NS         "wifi"     // NVS 中 WiFi 设置与网页项目名的命名空间
+static constexpr char PROJECT_NAME_KEY[] = "project_name";
+static constexpr char DEFAULT_PROJECT_NAME[] = "团子 BMCU";
+static constexpr size_t PROJECT_NAME_MAX = 128; // UTF-8 字节数，不含 NUL
+static char project_name[PROJECT_NAME_MAX + 1] = {};
 
 // ------------------------------ mDNS start ------------------------------
 
@@ -1113,15 +1115,37 @@ static const char *build_ap_ssid() {
 }
 
 // ============================================================
-// WiFi 设置（NVS 独立命名空间 "wifi"）
+// WiFi 设置与网页项目名（NVS 独立命名空间 "wifi"）
 // ============================================================
 /**
- * 读取已保存的 WiFi 设置
- * 从 NVS 读取 SSID、密码、mDNS 名称和指示灯开关，无有效名称时使用默认名称，旧配置默认开启指示灯
+ * 校验项目名的 UTF-8 编码，拒绝 ASCII 控制字符
+ * @param name 已保证长度和 NUL 结尾的字符串，允许空串
+ * @return 编码与字符均有效时返回 true
+ */
+static bool valid_project_name(const char *name) {
+    for (auto *p = reinterpret_cast<const uint8_t *>(name); *p;) {
+        const uint8_t lead = *p++;
+        if (lead < 0x20 || lead == 0x7f) return false;
+        if (lead < 0x80) continue;
+        if (lead < 0xc2 || lead > 0xf4) return false;
+        // 排除过长编码、代理项与超出 Unicode 上限的码位
+        if ((lead == 0xe0 && *p < 0xa0) || (lead == 0xed && *p >= 0xa0) ||
+            (lead == 0xf0 && *p < 0x90) || (lead == 0xf4 && *p >= 0x90)) return false;
+        const int trailing = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+        for (int i = 0; i < trailing; ++i)
+            if ((*p++ & 0xc0) != 0x80) return false;
+    }
+    return true;
+}
+
+/**
+ * 读取已保存的 WiFi 设置与网页项目名
+ * 从 NVS 读取 SSID、密码、mDNS 名称、指示灯开关与项目名，无有效名称时使用默认名称，旧配置默认开启指示灯
  */
 static void load_wifi_settings() {
     sta_ssid[0] = sta_pass[0] = 0;
     copy_str(mdns_name, sizeof(mdns_name), DEFAULT_MDNS_NAME);
+    copy_str(project_name, sizeof(project_name), DEFAULT_PROJECT_NAME);
     wifi_led_enabled = true;
     if (!wprefs.begin(WIFI_NS, true)) return;
     wprefs.getString("ssid", sta_ssid, sizeof(sta_ssid));
@@ -1129,6 +1153,10 @@ static void load_wifi_settings() {
     char stored_mdns[MDNS_NAME_MAX + 1] = {};
     wprefs.getString("mdns", stored_mdns, sizeof(stored_mdns));
     wifi_led_enabled = wprefs.getUChar(WIFI_LED_KEY, 1) != 0;
+    char stored_name[sizeof(project_name)] = {};
+    if (wprefs.isKey(PROJECT_NAME_KEY) && wprefs.getString(PROJECT_NAME_KEY, stored_name, sizeof(stored_name)) &&
+        stored_name[0] && valid_project_name(stored_name))
+        copy_str(project_name, sizeof(project_name), stored_name);
     wprefs.end();
 
     String normalized;
@@ -1170,8 +1198,29 @@ static bool save_wifi_led_enabled(const bool enabled) {
 }
 
 /**
+ * 写入独立的项目名键并回读核对
+ * @param name 非空且已校验的项目名
+ * @return 名称未变化或保存成功时返回 true
+ * 保存失败时尝试恢复上次确认的名称，运行期名称仅在成功后更新
+ */
+static bool save_project_name(const char *name) {
+    if (strcmp(name, project_name) == 0) return true;
+    if (!wprefs.begin(WIFI_NS, false)) return false;
+    char verified[sizeof(project_name)] = {};
+    const size_t length = strlen(name);
+    const bool saved = wprefs.putString(PROJECT_NAME_KEY, name) == length &&
+                       wprefs.getString(PROJECT_NAME_KEY, verified, sizeof(verified)) == length + 1 &&
+                       strcmp(verified, name) == 0;
+    if (!saved && wprefs.putString(PROJECT_NAME_KEY, project_name) != strlen(project_name))
+        LOG_MAIN("[web] 项目名存储回滚失败");
+    wprefs.end();
+    if (saved) copy_str(project_name, sizeof(project_name), name);
+    return saved;
+}
+
+/**
  * 清除 WiFi 凭据和 mDNS 名称
- * @param factory_reset 是否同时恢复指示灯开关的出厂默认值
+ * @param factory_reset 是否同时恢复指示灯开关与网页项目名的出厂默认值
  */
 static void forget_wifi_creds(const bool factory_reset = false) {
     if (wprefs.begin(WIFI_NS, false)) {
@@ -3771,8 +3820,34 @@ static void handle_wifi_led_save() {
 }
 
 /**
+ * 读取或保存网页项目名，不触发通用设置保存
+ * POST 仅接受一个 project_name 字段，去掉首尾空白后为空则恢复默认；返回当前名称，无需重启
+ */
+static void handle_project_name() {
+    if (server.method() == HTTP_POST) {
+        if (server.args() != 1 || server.argName(0) != PROJECT_NAME_KEY) {
+            server.send(400, "application/json", Json::message(false, "请只提交项目名"));
+            return;
+        }
+        String name = server.arg(PROJECT_NAME_KEY);
+        const bool bad_string = !name.c_str() || name.length() != strlen(name.c_str());
+        name.trim();
+        if (bad_string || name.length() > PROJECT_NAME_MAX || !valid_project_name(name.c_str())) {
+            server.send(400, "application/json", Json::message(false, "项目名须为有效 UTF-8、无控制字符且不超过 128 字节"));
+            return;
+        }
+        if (!save_project_name(name.isEmpty() ? DEFAULT_PROJECT_NAME : name.c_str())) {
+            server.send(500, "application/json", Json::message(false, "项目名保存失败，请重试"));
+            return;
+        }
+    }
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", String(R"({"ok":true,"project_name":")") + Json::escape(project_name) + "\"}");
+}
+
+/**
  * 处理忘记 WiFi 请求
- * 清除凭据和 mDNS 名称，保留指示灯设置并重启进入配网模式
+ * 清除凭据和 mDNS 名称，保留指示灯设置与网页项目名并重启进入配网模式
  */
 static void handle_wifi_forget() {
     if (!maintenance_required()) return;
@@ -3902,7 +3977,7 @@ static void handle_reboot() {
 
 /**
  * 处理恢复出厂设置请求
- * 恢复默认参数、清除 HA 与 WiFi 凭据并重启；HA 清除失败时保留运行配置并报告错误
+ * 恢复默认参数与网页项目名、清除 HA 与 WiFi 凭据并重启；HA 清除失败时保留运行配置并报告错误
  */
 static void handle_factory_reset() {
     if (!maintenance_required()) return;
@@ -3928,7 +4003,7 @@ static void handle_factory_reset() {
 
 /**
  * 恢复默认配置并保留 WiFi 设置
- * 维护状态下生成默认快照，写入并回读校验成功后重启；保留独立存放的 WiFi、mDNS 与 HA 网络配置
+ * 维护状态下生成默认快照，写入并回读校验成功后重启；保留独立存放的 WiFi、mDNS、HA 配置与网页项目名
  */
 static void handle_config_reset() {
     if (!maintenance_required()) return;
@@ -3995,7 +4070,7 @@ static bool handle_local_preview_cors(WebServer &request, Middleware::Callback n
 
 /**
  * 注册 Web 路由与 localhost 预览跨域处理
- * 把首页、PWA 静态资源、状态、设置、接线、局域网换料、HA、电机、WiFi、日志、重启、恢复默认配置、恢复出厂和 OTA 绑定到处理函数
+ * 把首页、PWA 静态资源、状态、项目名、设置、接线、局域网换料、HA、电机、WiFi、日志、重启、恢复默认配置、恢复出厂和 OTA 绑定到处理函数
  */
 static void setup_routes() {
     const char *headers[] = {"Origin"};
@@ -4021,6 +4096,8 @@ static void setup_routes() {
     server.on("/api/hall/detection", HTTP_POST, handle_hall_detection_save);
     server.on("/api/settings", HTTP_GET, handle_settings_get);
     server.on("/api/settings", HTTP_POST, handle_settings_save);
+    server.on("/api/project-name", HTTP_GET, handle_project_name);
+    server.on("/api/project-name", HTTP_POST, handle_project_name);
     server.on("/api/projects", HTTP_GET, handle_projects_get);
     server.on("/api/projects", HTTP_POST, handle_project_save);
     server.on("/api/bus", HTTP_POST, handle_bus_save);
@@ -4049,7 +4126,7 @@ static void setup_routes() {
 
 /**
  * 初始化 Web 管理服务
- * 初始化 WiFi 状态灯，读取 WiFi 和 HA 配置并异步联网，未配置 WiFi 时启动热点，按开关刷新灯效后启动 Web 与 HA 服务
+ * 初始化 WiFi 状态灯，读取 WiFi、HA 配置与网页项目名并异步联网，未配置 WiFi 时启动热点，按开关刷新灯效后启动 Web 与 HA 服务
  */
 void web_config_init() {
     hal_wifi_led_init();
