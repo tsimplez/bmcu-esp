@@ -7,7 +7,7 @@
 //   ESP32 的 FW_TARGET 由 PlatformIO 构建环境名提供，与 OTA 清单键名一致
 // ============================================================
 
-#define FW_VERSION "26.12.04"
+#define FW_VERSION "26.12.06"
 
 #ifndef FW_TARGET
   #define FW_TARGET "pico"

@@ -2977,13 +2977,14 @@ static void append_channel_pin_list(String &json, const char *key, const int32_t
 
 /**
  * 处理设置读取请求
- * 输出时长、五通压下电平、补料方式、间隔及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线、缓冲微动引脚及两类微动电平；返回已保存的访问码供设置页直接显示
+ * 输出动作时长、进料停止延迟及间隔、五通压下电平、补料方式、间隔及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线、缓冲微动引脚及两类微动电平；返回已保存的访问码供设置页直接显示
  */
 static void handle_settings_get() {
     String j = R"({"rs485":)" + String(RS485_MODE) + ",\"buslog\":" + String(BUS_LOG_ENABLE) +
                ",\"ams\":" + String(AMS_COUNT) + ",\"manual_ms\":" + String(MANUAL_PULSE_MS) +
                ",\"auto_ms\":" + String(AUTO_LOAD_MS) +
                ",\"feed_stop_delay_ms\":" + String(FEED_STOP_DELAY_MS) +
+               ",\"feed_stop_interval_ms\":" + String(FEED_STOP_INTERVAL_MS) +
                ",\"total_switch_active_level\":" + String(TOTAL_SWITCH_ACTIVE_LEVEL) +
                ",\"total_switch_feed_ms\":" + String(TOTAL_SWITCH_FEED_MS) +
                ",\"total_switch_repeat\":" + String(static_cast<int>(TOTAL_SWITCH_REPEAT)) +
@@ -3299,7 +3300,7 @@ static bool is_channel_settings_key(const String &key, const char *prefix, const
 
 /**
  * 处理常规设置保存
- * 身份字段必须指定 AMS 编号；校验时长、五通补料与暂停参数、数量、并发、身份及生效模式接线，保存失败时回滚完整快照
+ * 身份字段必须指定 AMS 编号；校验时长、进料停止延迟及间隔、五通补料与暂停参数、数量、并发、身份及生效模式接线，保存失败时回滚完整快照
  * 拒绝未知或重复字段；通道接线须完整提交生效模式的驱动、进料与缓冲微动引脚及电平、霍尔字段，五通总微动允许单独提交输入引脚，配置由主循环应用
  */
 static void handle_settings_save() {
@@ -3325,7 +3326,7 @@ static void handle_settings_save() {
     for (int arg = 0; arg < server.args(); ++arg) {
         const String key = server.argName(arg);
         bool known = key == "ams" || key == "ams_index" || key == "serial" || key == "ams_version" ||
-                     key == "manual_ms" || key == "auto_ms" || key == "feed_stop_delay_ms" ||
+                     key == "manual_ms" || key == "auto_ms" || key == "feed_stop_delay_ms" || key == "feed_stop_interval_ms" ||
                      key == "total_switch_active_level" || key == "total_switch_feed_ms" ||
                      key == "total_switch_repeat" || key == "total_switch_interval_ms" || key == "total_switch_pause_timeout_s" ||
                      key == "motor_limit" || key == "buslog" || key == "otaurl" || key == "otanotify" ||
@@ -3343,6 +3344,7 @@ static void handle_settings_save() {
                  valid_number("manual_ms", 1, MAX_PULSE_MS - 1) &&
                  valid_number("auto_ms", 0, MAX_PULSE_MS - 1) &&
                  valid_number("feed_stop_delay_ms", 0, MAX_PULSE_MS - 1) &&
+                 valid_number("feed_stop_interval_ms", 0, MAX_PULSE_MS - 1) &&
                  valid_number("total_switch_active_level", LOW, HIGH) &&
                  valid_number("total_switch_feed_ms", 1, MAX_PULSE_MS - 1) &&
                  valid_number("total_switch_repeat", 0, 1) &&
@@ -3472,6 +3474,7 @@ static void handle_settings_save() {
     if (server.hasArg("manual_ms")) MANUAL_PULSE_MS = server.arg("manual_ms").toInt();
     if (server.hasArg("auto_ms")) AUTO_LOAD_MS = server.arg("auto_ms").toInt();
     if (server.hasArg("feed_stop_delay_ms")) FEED_STOP_DELAY_MS = server.arg("feed_stop_delay_ms").toInt();
+    if (server.hasArg("feed_stop_interval_ms")) FEED_STOP_INTERVAL_MS = server.arg("feed_stop_interval_ms").toInt();
     if (server.hasArg("total_switch_active_level")) TOTAL_SWITCH_ACTIVE_LEVEL = server.arg("total_switch_active_level").toInt();
     if (server.hasArg("total_switch_feed_ms")) TOTAL_SWITCH_FEED_MS = server.arg("total_switch_feed_ms").toInt();
     if (server.hasArg("total_switch_repeat")) TOTAL_SWITCH_REPEAT = server.arg("total_switch_repeat").toInt() == 1;

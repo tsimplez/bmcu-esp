@@ -24,7 +24,8 @@ extern int CHANNEL_MODE[16];       // 16个通道的状态模式
 extern int AMS_COUNT;              // 唯一的数量设置（1-4），每个 AMS 对应 4 个通道
 extern int MANUAL_PULSE_MS;        // 手动进退料点动时长（毫秒）
 extern int AUTO_LOAD_MS;           // 微动辅助进料时长（毫秒，0=关闭）
-extern int FEED_STOP_DELAY_MS;     // 打印机进料结束后的延迟停车时间（毫秒，0=立即停车）
+extern int FEED_STOP_DELAY_MS;     // 打印机进料结束后的总延迟（毫秒，0=立即停车）
+extern int FEED_STOP_INTERVAL_MS;  // 延迟内每段进料和停顿的时长（毫秒，0=连续进料）
 extern int TOTAL_SWITCH_ACTIVE_LEVEL; // 五通总微动压下电平（LOW/HIGH）
 extern int TOTAL_SWITCH_FEED_MS;   // 五通总微动每轮进料时长（毫秒）
 extern int TOTAL_SWITCH_PAUSE_TIMEOUT_S; // 打印中五通总微动持续压下的暂停超时（秒）
@@ -73,7 +74,7 @@ struct SettingsData {
     int32_t ams_count;             // AMS数量（1-4）
     int32_t manual_pulse_ms;        // 手动进退料点动时长（毫秒）
     int32_t auto_load_ms;           // 微动辅助进料时长（毫秒，0=关闭）
-    int32_t feed_stop_delay_ms;     // 打印机进料结束后的延迟停车时间（毫秒，0=立即停车）
+    int32_t feed_stop_delay_ms;     // 打印机进料结束后的总延迟（毫秒，0=立即停车）
     uint32_t checksum;              // 校验和
     uint32_t magic;                 // 魔数
     int32_t rs485_mode;              // RS485 收发模式
@@ -96,10 +97,11 @@ struct SettingsData {
     int32_t total_switch_pause_timeout_s; // 打印中五通总微动持续压下的暂停超时（秒）
     int32_t total_switch_repeat; // 0 为压下补料一次，1 为压住间歇补料
     int32_t total_switch_interval_ms; // 间歇补料两轮之间的停机时长（毫秒）
+    int32_t feed_stop_interval_ms;  // 延迟内每段进料和停顿的时长（毫秒，0=连续进料）
 };
 
 // 已发布布局按原长度与 CRC 校验后迁移，保留原始记录直到用户保存
-#define SETTINGS_MAGIC_NUMBER    0x53415437
+#define SETTINGS_MAGIC_NUMBER    0x53415438
 
 // 当前启用数量；数组容量使用 IO_CONFIG_MAX_CHANNELS
 /**
@@ -115,6 +117,7 @@ constexpr int DEFAULT_AMS_COUNT = 1; // 首次启动、恢复默认和无效设�
 #define DEFAULT_MANUAL_PULSE_MS     10000  // 手动点动默认时长（毫秒）
 #define DEFAULT_AUTO_LOAD_MS        8000 // 微动辅助进料默认时长（毫秒）
 #define DEFAULT_FEED_STOP_DELAY_MS  1000 // 进料停止延迟默认时长（毫秒）
+constexpr int DEFAULT_FEED_STOP_INTERVAL_MS = 0;
 constexpr int DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL = LOW;
 constexpr int DEFAULT_TOTAL_SWITCH_FEED_MS = 200;
 constexpr int DEFAULT_TOTAL_SWITCH_INTERVAL_MS = 200;
@@ -128,7 +131,7 @@ constexpr int MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S = 3600;
 #define DEFAULT_AMS_VERSION_PATCH   0    // 默认 AMS 版本 C 段
 #define DEFAULT_AMS_VERSION_BUILD   0    // 默认 AMS 版本 D 段
 
-// 点动、通道/五通辅助进料和进料停止延迟的时长上限（毫秒）：必须小于 30 秒
+// 点动、通道/五通辅助进料、进料停止延迟及间隔的时长上限（毫秒）：必须小于 30 秒
 #define MAX_PULSE_MS                30000
 
 #define RS485_MODE_RXTX             1   // 只用 RXD/TXD，不驱动 DE（模块自动收发方向）

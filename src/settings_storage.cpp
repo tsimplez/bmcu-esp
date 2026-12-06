@@ -18,8 +18,9 @@ int AMS_COUNT = hal_default_project_preset().ams;
 int MANUAL_PULSE_MS = DEFAULT_MANUAL_PULSE_MS;
 // 微动由无料变有料后的辅助进料时长，单位毫秒；0 表示关闭
 int AUTO_LOAD_MS = DEFAULT_AUTO_LOAD_MS;
-// 打印机进料结束后继续运行的时长，单位毫秒；0 表示立即停车
+// 打印机进料结束后的总延迟，单位毫秒；0 表示立即停车
 int FEED_STOP_DELAY_MS = DEFAULT_FEED_STOP_DELAY_MS;
+int FEED_STOP_INTERVAL_MS = DEFAULT_FEED_STOP_INTERVAL_MS;
 // 五通总微动独立配置压下电平、补料方式、每轮进料时长、停机间隔及持续压下暂停超时
 int TOTAL_SWITCH_ACTIVE_LEVEL = DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL;
 int TOTAL_SWITCH_FEED_MS = DEFAULT_TOTAL_SWITCH_FEED_MS;
@@ -115,6 +116,7 @@ constexpr size_t LEGACY_NAMED_RECORD_SIZE = 1116;
 constexpr size_t LEGACY_REPEAT_RECORD_SIZE = 992;
 constexpr size_t LEGACY_CLUTCH_IO_END = 692; // 离合版旧布局的 IO 结束位置，也是 I2C 字段的起点
 constexpr size_t CHANNEL_SWITCH_IO_SIZE = sizeof(IoConfig::buffer_switch) + 2 * sizeof(int32_t);
+constexpr size_t LEGACY_BUFFER_RECORD_SIZE = LEGACY_REPEAT_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE;
 constexpr size_t SETTINGS_READ_CAPACITY = sizeof(SettingsData) > LEGACY_NAMED_RECORD_SIZE
                                               ? sizeof(SettingsData) : LEGACY_NAMED_RECORD_SIZE;
 static_assert(offsetof(SettingsData, checksum) == 144 &&
@@ -122,7 +124,8 @@ static_assert(offsetof(SettingsData, checksum) == 144 &&
               offsetof(SettingsData, pcf_sda) == LEGACY_CLUTCH_IO_END + CHANNEL_SWITCH_IO_SIZE &&
               offsetof(SettingsData, total_switch_pause_timeout_s) == LEGACY_CLUTCH_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE &&
               offsetof(SettingsData, total_switch_repeat) == LEGACY_PAUSE_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE &&
-              sizeof(SettingsData) == LEGACY_REPEAT_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE, "与历史设置共用的记录布局发生变化");
+              offsetof(SettingsData, feed_stop_interval_ms) == LEGACY_BUFFER_RECORD_SIZE &&
+              sizeof(SettingsData) == LEGACY_BUFFER_RECORD_SIZE + sizeof(int32_t), "与历史设置共用的记录布局发生变化");
 struct LegacyFormat {
     uint32_t magic;
     size_t size;
@@ -270,13 +273,13 @@ void copy_legacy_clutch(const uint8_t *bytes, const size_t size, SettingsData &o
  * @param out 使用当前默认值初始化的候选设置
  * @param padded 是否允许固定 Flash 扇区的全 0xFF 尾部填充
  * @return 找到原格式且完整 CRC 正确时返回 true，否则保留候选和原始记录
- * 先按原布局验证，再迁移字段；兼容同魔数不同长度和早期序列号对齐，保留已有五通补料模式和间隔，旧布局没有的字段使用默认值，不执行写入
+ * 先按原布局验证，再迁移字段；兼容同魔数不同长度和早期序列号对齐，保留已有缓冲微动与五通补料设置，缺失的进料停止间隔保持默认值，不执行写入
  */
 bool settings_migrate_record(const uint8_t *bytes, const size_t length, SettingsData &out, const bool padded = false) {
     if (!bytes) return false;
-    // 离合版起共用同一前缀；v26.11.25 的项目名虽不使用，仍须按含项目名的原长度校验 CRC
-    constexpr size_t checksum = offsetof(SettingsData, checksum);
-    if (matches_format(bytes, length, 0x53415436, LEGACY_REPEAT_RECORD_SIZE, checksum, padded)) {
+    if (constexpr size_t checksum = offsetof(SettingsData, checksum); matches_format(bytes, length, 0x53415437, LEGACY_BUFFER_RECORD_SIZE, checksum, padded)) {
+        memcpy(&out, bytes, LEGACY_BUFFER_RECORD_SIZE);
+    } else if (matches_format(bytes, length, 0x53415436, LEGACY_REPEAT_RECORD_SIZE, checksum, padded)) {
         copy_legacy_clutch(bytes, LEGACY_REPEAT_RECORD_SIZE, out);
     } else if (matches_format(bytes, length, 0x53415432, LEGACY_CLUTCH_RECORD_SIZE, checksum, padded)) {
         copy_legacy_clutch(bytes, LEGACY_CLUTCH_RECORD_SIZE, out);
@@ -455,6 +458,8 @@ static void apply_settings_values(const SettingsData& data) {
                        ? data.auto_load_ms : DEFAULT_AUTO_LOAD_MS;
     FEED_STOP_DELAY_MS = data.feed_stop_delay_ms >= 0 && data.feed_stop_delay_ms < MAX_PULSE_MS
                             ? data.feed_stop_delay_ms : DEFAULT_FEED_STOP_DELAY_MS;
+    FEED_STOP_INTERVAL_MS = data.feed_stop_interval_ms >= 0 && data.feed_stop_interval_ms < MAX_PULSE_MS
+                               ? data.feed_stop_interval_ms : DEFAULT_FEED_STOP_INTERVAL_MS;
     TOTAL_SWITCH_ACTIVE_LEVEL = data.total_switch_active_level == LOW || data.total_switch_active_level == HIGH
                                     ? data.total_switch_active_level : DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL;
     TOTAL_SWITCH_FEED_MS = data.total_switch_feed_ms > 0 && data.total_switch_feed_ms < MAX_PULSE_MS
@@ -629,6 +634,7 @@ SettingsData settings_snapshot() {
     data.manual_pulse_ms = MANUAL_PULSE_MS;
     data.auto_load_ms = AUTO_LOAD_MS;
     data.feed_stop_delay_ms = FEED_STOP_DELAY_MS;
+    data.feed_stop_interval_ms = FEED_STOP_INTERVAL_MS;
     data.total_switch_active_level = TOTAL_SWITCH_ACTIVE_LEVEL;
     data.total_switch_feed_ms = TOTAL_SWITCH_FEED_MS;
     data.total_switch_pause_timeout_s = TOTAL_SWITCH_PAUSE_TIMEOUT_S;
@@ -677,7 +683,7 @@ bool settings_save_to_flash() {
  * 保存候选设置并完整回读校验
  * @param candidate 已完成范围和接线校验的候选设置
  * @return true 表示写入成功且回读完全一致
- * 校验全部霍尔检测、五通总微动和局域网参数并重算魔数和 CRC，不修改运行期设置，供项目切换在重启后统一生效
+ * 校验进料停止延迟和间隔、全部霍尔检测、五通总微动和局域网参数并重算魔数和 CRC，不修改运行期设置，供项目切换在重启后统一生效
  * 写入与回读缓冲区按次从堆分配，避免与调用方快照叠加耗尽主循环栈；分配失败不写 Flash
  * 回读保留原始字节，与写入的整份记录比较（含魔数、CRC 和填充字节），不重算 CRC
  */
@@ -698,6 +704,8 @@ bool settings_save_snapshot(const SettingsData &candidate) {
              &bus)) ||
         !io_config_validate(candidate.io_config, channels, nullptr, &bus))
         return false;
+    if (candidate.feed_stop_delay_ms < 0 || candidate.feed_stop_delay_ms >= MAX_PULSE_MS ||
+        candidate.feed_stop_interval_ms < 0 || candidate.feed_stop_interval_ms >= MAX_PULSE_MS) return false;
     if ((candidate.total_switch_active_level != LOW && candidate.total_switch_active_level != HIGH) ||
         candidate.total_switch_feed_ms <= 0 || candidate.total_switch_feed_ms >= MAX_PULSE_MS ||
         (candidate.total_switch_repeat != 0 && candidate.total_switch_repeat != 1) ||
@@ -742,6 +750,7 @@ void settings_reset_to_defaults() {
     MANUAL_PULSE_MS = DEFAULT_MANUAL_PULSE_MS;
     AUTO_LOAD_MS = DEFAULT_AUTO_LOAD_MS;
     FEED_STOP_DELAY_MS = DEFAULT_FEED_STOP_DELAY_MS;
+    FEED_STOP_INTERVAL_MS = DEFAULT_FEED_STOP_INTERVAL_MS;
     TOTAL_SWITCH_ACTIVE_LEVEL = DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL;
     TOTAL_SWITCH_FEED_MS = DEFAULT_TOTAL_SWITCH_FEED_MS;
     TOTAL_SWITCH_PAUSE_TIMEOUT_S = DEFAULT_TOTAL_SWITCH_PAUSE_TIMEOUT_S;
@@ -797,8 +806,8 @@ static const char *channel_mode_name(const int mode) {
  * 启动和保存设置时，把总线、各 AMS 身份、通道接线、霍尔检测、五通总微动、局域网和 OTA 等参数写入主板日志，不输出访问码
  */
 void settings_log_all() {
-    LOG_MAIN("[settings] 进料停止延迟=%dms，五通总微动=%s，压下电平=%s，补料=%s，进料时长=%dms，间隔=%dms，暂停超时=%ds", FEED_STOP_DELAY_MS,
-             io_config_pin_label(IO_CONFIG.switch_pin).c_str(),
+    LOG_MAIN("[settings] 进料停止延迟=%dms，进料停止间隔=%dms，五通总微动=%s，压下电平=%s，补料=%s，进料时长=%dms，间隔=%dms，暂停超时=%ds",
+             FEED_STOP_DELAY_MS, FEED_STOP_INTERVAL_MS, io_config_pin_label(IO_CONFIG.switch_pin).c_str(),
              TOTAL_SWITCH_ACTIVE_LEVEL == LOW ? "LOW" : "HIGH", TOTAL_SWITCH_REPEAT ? "间歇" : "单次",
              TOTAL_SWITCH_FEED_MS, TOTAL_SWITCH_INTERVAL_MS, TOTAL_SWITCH_PAUSE_TIMEOUT_S);
     LOG_MAIN("[settings] RS485 收发模式=%d，BambuBus 原始报文日志=%s",

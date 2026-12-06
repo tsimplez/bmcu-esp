@@ -76,18 +76,27 @@ struct BufferSwitch {
     bool stopped = false;                // 网页停车后须稳定恢复，才允许重新触发
 };
 
+enum class FeedStopPhase : uint8_t { feeding, paused };
+
+// 进料结束后使用同一个起点计算总延迟与进料/停顿阶段
+struct FeedStopDelay {
+    uint32_t started_ms = 0;
+    uint32_t duration_ms = 0; // 0 表示没有延迟动作
+    uint32_t interval_ms = 0;
+    FeedStopPhase phase = FeedStopPhase::feeding;
+};
+
 // 单通道的电机、互锁和传感器运行状态
 struct ChannelState {
     MotorRun motor;
     BufferSwitch buffer_switch;
-    uint32_t feed_stop_deadline = 0;       // 延迟停车截止 millis()
+    FeedStopDelay feed_stop;
     filament_motion_state_set previous_motion = waiting;
     float pullback_start_meters = 0.0f;    // 退料开始时的耗材长度
     uint32_t msw_raw_time = 0;             // 原始状态最近变化时间
     // 单字节字段集中放在末尾，减少结构体对齐填充
     PrinterFeedState printer_feed_state = PrinterFeedState::allowed;
     bool stop_requested = false;          // 网页提交停止请求，由主循环处理
-    bool feed_stop_pending = false;       // 正在等待进料延迟停车
     int8_t msw_previous = -1;              // 防抖后的微动状态：-1 未知，0 无料，1 有料
     int8_t msw_raw = -1;                   // 防抖前的微动状态
 };
@@ -592,8 +601,8 @@ bool BMCU_can_maintain(const bool allow_buffer_feed) {
 
 /**
  * 统计正在运行的电机数量
- * @return 当前方向非零的通道数，包含等待离合稳定的预约动作
- * 用于限制同时运行的电机数量，离合释放和吸合阶段同样独占运行名额
+ * @return 当前目标方向非零的通道数，包含等待离合稳定和延迟进料停顿的通道
+ * 用于限制并发，已占用的通道在离合切换或延迟进料停顿期间保留运行名额
  */
 int BMCU_running_count() {
     int count = 0;
@@ -682,32 +691,57 @@ void BMCU_printer_motion_requested(const int motorNum, const bool feeding) {
 }
 
 /**
- * 清除通道的进料延迟停止
- * @param ch 通道编号
- * 主动停车、配置变更或打印机恢复进料时调用；只清除延迟标记，不直接驱动电机
+ * 切换延迟进料期间已占用电机的进料或停顿阶段
+ * @param ch 已通过接线检查并启动进料的通道编号
+ * @param phase 要执行的阶段
+ * 只切换电机输出，保持通道和并发名额；离合模式保持当前离合吸合，真正停车仍走完整释放流程
  */
-static void clear_feed_stop_delay(const int ch) {
-    if (!valid_channel(ch)) return;
-    channel_state[ch].feed_stop_pending = false;
-    channel_state[ch].feed_stop_deadline = 0;
+static void motorCmd(const int ch, const FeedStopPhase phase) {
+    auto &delay = channel_state[ch].feed_stop;
+    if (delay.phase == phase) return;
+    auto &drive = applied_io.clutch_enabled ? shared_motor : motors[ch];
+    if (phase == FeedStopPhase::paused) drive.stop();
+    else drive.forward();
+    delay.phase = phase;
 }
 
 /**
  * 安排打印机进料结束后的延迟停止
  * @param ch 通道编号
  * @return true 表示本次新安排了延迟停止
- * 仅对打印机来源、正转且未设定时长的进料生效；使用当前配置，0 表示不延迟
- * 已安排的延迟不随配置变更或重复待机帧延长，新的设置从下一次安排开始生效
+ * 仅对打印机来源、正转且未设定时长的进料生效；间歇模式不接续尚未开始转动的预约动作
+ * 保存本轮总延迟和间隔，配置变更和重复待机帧不延长本轮动作
  */
 static bool arm_feed_stop_delay(const int ch) {
-    if (!valid_channel(ch) || channel_state[ch].feed_stop_pending || FEED_STOP_DELAY_MS <= 0) return false;
-    const auto &m = channel_state[ch].motor;
-    if (m.source != MOTOR_PRINTER || m.direction <= 0 || m.timed) return false;
-    channel_state[ch].feed_stop_pending = true;
-    channel_state[ch].feed_stop_deadline = millis() + FEED_STOP_DELAY_MS;
-    LOG_MAIN("[motor] 通道 %d 打印机请求停止进料，保持运行 %d ms 后停止", ch + 1,
-             FEED_STOP_DELAY_MS);
+    auto &state = channel_state[ch];
+    const auto &m = state.motor;
+    if (FEED_STOP_DELAY_MS <= 0 || m.source != MOTOR_PRINTER || m.direction <= 0 || m.timed ||
+        (FEED_STOP_INTERVAL_MS > 0 && m.pending_start)) return false;
+    state.feed_stop = {.started_ms = millis(), .duration_ms = static_cast<uint32_t>(FEED_STOP_DELAY_MS),
+                       .interval_ms = static_cast<uint32_t>(FEED_STOP_INTERVAL_MS)};
+    LOG_MAIN("[motor] 通道 %d 普通进料结束，延迟 %d ms，进料停止间隔 %d ms", ch + 1,
+             FEED_STOP_DELAY_MS, FEED_STOP_INTERVAL_MS);
     return true;
+}
+
+/**
+ * 推进当前待机通道的进料停止延迟
+ * @param ch 已安排延迟的当前通道编号
+ * 先进料，再按同样时长停顿；按总经过时间计算阶段，到期直接停车，不补跑错过的阶段
+ */
+static void service_feed_stop_delay(const int ch) {
+    const auto &delay = channel_state[ch].feed_stop;
+    const uint32_t elapsed = millis() - delay.started_ms;
+    if (elapsed >= delay.duration_ms) {
+        LOG_MAIN("[motor] 通道 %d 进料停止延迟到期，停止电机", ch + 1);
+        motorCmd(ch, 0);
+    } else if (delay.interval_ms) {
+        if (!is_filament_online(ch) || !BMCU_channel_motor_ready(ch)) {
+            motorCmd(ch, 0);
+            return;
+        }
+        motorCmd(ch, (elapsed / delay.interval_ms) % 2 ? FeedStopPhase::paused : FeedStopPhase::feeding);
+    }
 }
 
 /**
@@ -778,6 +812,7 @@ bool BMCU_manual_pulse(const int motorNum, const int cmd, const uint32_t duratio
  * 打印机可接管本通道；同方向不重复驱动，同来源重复命令不续期；普通电机直接换向，离合模式先停车、释放并重新吸合后换向
  * 并发名额不足时所有微动辅助均不排队，其他来源按通道合并排队并在启动后计时；故障总线不能启动打印机任务，局域网任务仅允许当前会话通道
  * 网页停止后的打印机进料在恢复条件满足前拒绝启动或排队，手动进退料不受此限制；离合稳定期独占共享电机，限时动作从实际转动后计时
+ * 正常打印机进料恢复时取消延迟并退出停顿；停车或接管同样清除旧的延迟
  * 五通间歇补料从本轮电机实际停止后开始计间隔
  */
 bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const uint32_t duration_ms) {
@@ -785,7 +820,7 @@ bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const
     auto &ch = channel_state[motorNum];
     auto &m = ch.motor;
     if (!cmd) {
-        clear_feed_stop_delay(motorNum);
+        ch.feed_stop = {};
         const int old_direction = m.direction;
         const MotorSource old_source = m.source;
         const bool was_active = old_direction != 0 || !motors[motorNum].getStopState();
@@ -819,9 +854,16 @@ bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const
         return queue_motor_job(motorNum, cmd, source, duration_ms);
     }
     if (pos) remove_job(pos - 1);
-    if (m.direction == cmd && m.source == source) return true; // 重复命令不续期
+    if (m.direction == cmd && m.source == source) {
+        if (ch.feed_stop.duration_ms) {
+            motorCmd(motorNum, FeedStopPhase::feeding);
+            ch.feed_stop = {};
+            LOG_MAIN("[motor] 通道 %d 打印机恢复进料，取消延迟停止", motorNum + 1);
+        }
+        return true; // 重复命令不续期
+    }
     const bool same_direction = m.direction == cmd;
-    clear_feed_stop_delay(motorNum);
+    ch.feed_stop = {};
     m.direction = cmd;
     m.source = source;
     m.end = millis() + duration_ms;
@@ -911,15 +953,6 @@ static void motor_tick() {
             if (lan_ams_busy()) lan_ams_cancel();
             BMCU_stop_motor(i);
             continue;
-        }
-        // 打印机停止进料后先保持运行；动作失效时直接清除，避免残留延时
-        if (ch.feed_stop_pending) {
-            if (m.source != MOTOR_PRINTER || m.direction <= 0 || m.timed) {
-                clear_feed_stop_delay(i);
-            } else if (static_cast<int32_t>(now - ch.feed_stop_deadline) >= 0) {
-                LOG_MAIN("[motor] 通道 %d 进料停止延迟到期，停止电机", i + 1);
-                motorCmd(i, 0);
-            }
         }
         if (!m.direction || !m.timed || m.pending_start) continue;
         if (static_cast<int32_t>(now - m.end) < 0) continue;
@@ -1387,6 +1420,9 @@ void BMCU_run() {
     motor_tick();
     sample_buffer_switch();
     if (lan_ams_enabled()) {
+        for (int i = 0; i < active_channel_count(); ++i) {
+            if (channel_state[i].feed_stop.duration_ms) motorCmd(i, 0);
+        }
         lan_ams_run();
         update_total_switch_pause(millis());
         const int channel = lan_ams_active_channel();
@@ -1443,10 +1479,6 @@ void BMCU_run() {
                 ch.pullback_start_meters = get_filament_meters(now_f);
             }
         } else if (state == need_send_out) {
-            if (ch.feed_stop_pending) {
-                clear_feed_stop_delay(now_f);
-                LOG_MAIN("[motor] 通道 %d 打印机恢复进料，取消延迟停止", now_f + 1);
-            }
             ch.previous_motion = need_send_out;
         } else if (state == waiting) {
             ch.previous_motion = waiting;
@@ -1456,7 +1488,8 @@ void BMCU_run() {
         if (state == need_send_out) {
             d = -d; // 进料时长度减少
         }
-        if (ch.motor.source == MOTOR_PRINTER && ch.motor.direction && !ch.motor.pending_start)
+        if (ch.motor.source == MOTOR_PRINTER && ch.motor.direction && !ch.motor.pending_start &&
+            ch.feed_stop.phase != FeedStopPhase::paused)
             add_filament_meters(now_f, d);
     }
 
@@ -1470,7 +1503,8 @@ void BMCU_run() {
  * 电机运动逻辑
  * 按打印机目标方向接管或切换电机；重复请求保持运行，达到当前驱动模式的有效并发上限时排队；离合稳定中的预约动作同样参与停止和接管
  * 网页停止后的重复进料跳过整个进料分支，保持停止且不接管或中断手动点动
- * 明确的 07/00 停止供料跳过普通进料结束延迟；定时退料仅可被在线通道的新进料请求切换，待机时保留手动、进料和五通微动的限时动作以及缓冲补料，并允许尝试下一轮五通补料
+ * 普通待机可接续延迟进料；明确的 07/00 停止供料立即取消延迟，定时退料仅可被在线通道的新进料请求切换
+ * 待机时保留手动和各类微动正在执行的动作，并允许尝试下一轮五通补料
  */
 void BMCU_motion() {
     if (printer_bus_fault) {
@@ -1490,13 +1524,14 @@ void BMCU_motion() {
     }
     auto &ch = channel_state[cur];
     auto &m = ch.motor;
-    auto act = get_filament_motion(cur);
+    const auto act = get_filament_motion(cur);
     const int pos = queue_position(cur);
     if (act == waiting && pos && motor_queue[pos - 1].source == MOTOR_PRINTER) remove_job(pos - 1);
-    if ((act == need_send_out || act == act_send_mm) && ch.printer_feed_state != PrinterFeedState::allowed)
+    if ((act == need_send_out || act == act_send_mm) && ch.printer_feed_state != PrinterFeedState::allowed) {
+        if (ch.feed_stop.duration_ms) motorCmd(cur, 0);
         return;
+    }
     if (BambuBus_filament_stop_requested(cur) && m.source == MOTOR_PRINTER && m.direction > 0) {
-        clear_feed_stop_delay(cur);
         motorCmd(cur, 0);
         return;
     }
@@ -1512,7 +1547,6 @@ void BMCU_motion() {
 
     switch (act) {
         case need_pull_back:
-            clear_feed_stop_delay(cur);
             motorCmd(cur, -1, MOTOR_PRINTER, PULLBACK_TIMEOUT[cur] * 1000u);
             break;
         case need_send_out:
@@ -1526,9 +1560,9 @@ void BMCU_motion() {
         case waiting:
             // 待机：打印机结束进料时先延迟停车，其他来源仍立即停止
             if (!m.timed) {
-                if (ch.feed_stop_pending) {
-                    // 已安排延迟，等待 motor_tick() 到期停止
-                } else if (!arm_feed_stop_delay(cur)) {
+                if (ch.feed_stop.duration_ms || arm_feed_stop_delay(cur)) {
+                    service_feed_stop_delay(cur);
+                } else {
                     motorCmd(cur, 0);
                 }
             }
@@ -1538,7 +1572,6 @@ void BMCU_motion() {
             // 执行进料
             if (ch.pullback_start_meters - get_filament_meters(cur) > ACT_TARGET_METERS) {
                 motorCmd(cur, 0); // 达到目标→停止
-                act = waiting;
             } else if (execute_motion && is_filament_online(cur)) {
                 motorCmd(cur, 1); // 继续进料
             } else {
@@ -1549,7 +1582,6 @@ void BMCU_motion() {
             // 执行退料
             if (get_filament_meters(cur) - ch.pullback_start_meters > ACT_TARGET_METERS) {
                 motorCmd(cur, 0); // 达到目标→停止
-                act = waiting;
             } else if (execute_motion && is_filament_online(cur)) {
                 motorCmd(cur, -1); // 继续退料（反转）
             } else {
@@ -1560,10 +1592,11 @@ void BMCU_motion() {
         case release_all:
             // 取消/释放→停止电机
             motorCmd(cur, 0);
-            act = waiting;
             break;
         default:
             try_total_switch_feed(cur);
             break;
     }
+    // 新动作没有接管成功（或是选位等非运动命令）也不能继续旧的延迟进料
+    if (act != waiting && ch.feed_stop.duration_ms) motorCmd(cur, 0);
 }

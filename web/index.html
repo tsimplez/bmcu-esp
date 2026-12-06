@@ -672,10 +672,10 @@
             <h2>WiFi 配网</h2>
             <div id="wifi-done" class="done hide">
                 <div>✅ 配网成功，设备 IP：<b id="wd-ip">-</b></div>
-                <div class="hint" id="wd-state" style="margin-top:6px">设备正在重启…</div>
-                <a id="wd-link" href="#" target="_blank">手动打开新控制台</a>
-                <div class="hint">新控制台会开在<b>新标签页</b>，本页（192.168.4.1）保留不动
-                    如果一直没跳过去：把手机/电脑的 WiFi 切回原来的网络即可；
+                <div class="hint" id="wd-state" role="status" style="margin-top:6px">设备正在重启…</div>
+                <a id="wd-link" href="#" target="_blank" rel="noopener">手动打开新控制台</a>
+                <div class="hint">优先在新标签页打开，若浏览器拦截则在本页跳转
+                    若迟迟未打开，请先把手机或电脑切回设备连接的 WiFi；
                     mDNS 地址：<b id="wd-mdns">联网后自动确定</b>；也可在路由器后台查设备 IP
                 </div>
             </div>
@@ -684,7 +684,9 @@
                 <button onclick="doScan()">扫描</button>
             </div>
             <div id="scanlist" class="scanlist"></div>
-            <input id="w-pass" type="password" placeholder="WiFi 密码" autocomplete="new-password">
+            <input id="w-pass" type="password" placeholder="WiFi 密码" autocomplete="new-password"
+                   aria-describedby="w-pass-count">
+            <div id="w-pass-count" class="hint" role="status">已输入 0 个字符</div>
             <div class="row" style="margin-top:10px">
                 <input id="w-mdns" class="grow" maxlength="32" placeholder="mDNS 名称，例如 bmcu" autocomplete="off"
                        oninput="this.value=this.value.toLowerCase()">
@@ -771,8 +773,13 @@
                         <option value="15000">15s</option>
                     </select>
                 </label>
+                <span>打印机进料延迟(主要为了进料慢的情况下,识别到进料但是料还没到齿轮的情况（很大可能导致空打）)</span>
                 <label>进料停止延迟（毫秒）
                     <input id="feed-stop-delay-ms" name="feed_stop_delay_ms" type="number" min="0" max="29999" step="1" required>
+                </label>
+                <label>进料停止间隔（毫秒）
+                    <input id="feed-stop-interval-ms" name="feed_stop_interval_ms" type="number" min="0" max="29999" step="1" aria-describedby="feed-stop-interval-hint" required>
+                    <span class="hint" id="feed-stop-interval-hint">延迟内先进料，再停顿，两段等长；设为 0 则连续进料</span>
                 </label>
             </fieldset>
             <div id="channel-settings-message" class="hint" role="status"></div>
@@ -2427,6 +2434,15 @@
 
   // ---------- 配网 ----------
   /**
+   * 更新 WiFi 密码的字符计数，不显示或修改密码内容
+   */
+  const updateWifiPasswordCount = () => {
+    $('w-pass-count').textContent = `已输入 ${Array.from($('w-pass').value).length} 个字符`
+  }
+  $('w-pass').addEventListener('input', updateWifiPasswordCount)
+  window.addEventListener('pageshow', updateWifiPasswordCount)
+
+  /**
    * 启动 WiFi 扫描并轮询结果
    * 显示扫描状态，持续请求 /api/scan，最长等待 20 秒后渲染可用网络列表
    */
@@ -2548,11 +2564,9 @@
       el.disabled = false
     }
   }
-  // 配网时提前打开的新标签页，设备切换网络成功后用它跳转到新地址
-  let handoffWin = null;
   /**
    * 保存 WiFi 凭据并触发配网
-   * 校验 SSID 和 mDNS 名称，预先打开跳转标签页，提交 /api/wifi；成功后进入新地址探测流程
+   * 校验 SSID 和 mDNS 名称并提交 /api/wifi，成功后开始跳转倒计时
    * 捕获异常时在控制台输出上下文与完整异常
    */
   const saveWifi = () => {
@@ -2563,11 +2577,6 @@
     }
     const mdns = readMdns();
     if (!mdns) return;
-    // 必须趁点击还没结束就把新标签页开出来，等 POST 回来再 open 会被当弹窗拦掉
-    handoffWin = window.open('', '_blank')
-    if (handoffWin) {
-      handoffWin.document.write('<title>正在连接团子 BMCU…</title><body style="font-family:sans-serif;background:#12141a;color:#e8eaf0;padding:2em">正在配置 WiFi，请稍候…</body>')
-    }
     toast('正在连接，请稍候（最多 15 秒）...', 15000)
     const body = 'ssid=' + encodeURIComponent(ssid) + '&pass=' + encodeURIComponent($('w-pass').value) +
             '&mdns=' + encodeURIComponent(mdns);
@@ -2575,70 +2584,79 @@
             .then(({data: d}) => {
               if (d.ok && d.ip) startHandoff(d.ip)
               else {
-                if (handoffWin && !handoffWin.closed) handoffWin.close();
                 toast(d.msg || '连接失败', 6000);
               }
             }).catch((e) => {
       console.error('保存 WiFi 失败', e)
-      if (handoffWin && !handoffWin.closed) handoffWin.close()
       toast('请求失败')
     })
   }
 
-  /* 配网成功后设备会重启并换到路由器网段：
-   AP 断开 -> 手机/电脑自动切回原网络 -> 这里轮询新地址
-   必须先在后台确认能连上再跳，直接跳失败浏览器只会给个错误页，本页也就废了
-   跳转走的是点击时预留的新标签页，所以本页（192.168.4.1）原样保留 */
-  // 等待设备在路由器网段恢复响应的轮询定时器
-  let handoffTimer = null;
+  // 只有最近一次配网跳转有效，手动打开也会使自动跳转失效
+  let handoffRun = 0
   /**
-   * 等待设备切换 WiFi 并跳转到新地址
+   * 配网成功后倒计时 3 秒，并在设备恢复访问后打开新控制台
    * @param {string} ip 设备连接路由器后获得的新 IP
-   * 显示新控制台地址，轮询 /api/status 判断设备是否恢复，连上后在预留标签页打开
+   * 倒计时结束才探测新地址，避免在设备重启或客户端切换网络期间跳到错误页
    */
   const startHandoff = (ip) => {
-    const base = 'http://' + ip + '/';
-    const t0 = Date.now();
-    toastOff();   // 面板已经接管提示，别让"正在连接…"留在下面自相矛盾
+    const base = 'http://' + ip + '/'
+    const started = performance.now(), run = ++handoffRun
+    const state = $('wd-state'), link = $('wd-link')
+    toastOff()
     $('wifi-done').classList.remove('hide')
     $('wd-ip').textContent = ip
-    $('wd-link').href = base
-    if (handoffTimer) clearInterval(handoffTimer)
-    handoffTimer = setInterval(() => {
-      $('wd-state').textContent = '设备重启中，已等待 ' + Math.round((Date.now() - t0) / 1000) + ' 秒，连上就自动在新标签页打开（本页保留）'
-    }, 500)
+    link.href = base
+    link.onclick = () => {
+      handoffRun++
+      state.textContent = '若新控制台无法访问，请切回设备连接的 WiFi 后重试'
+    }
     /**
-     * 探测一次设备新地址
-     * 以 no-cors 请求请求状态接口并设 2.5 秒超时；失败时每 1.5 秒重试，超过 3 分钟停止
-     * 捕获异常时在控制台输出上下文与完整异常
+     * 探测设备新地址，收到响应后打开控制台
+     * 以 no-cors 请求状态接口，单次超时 2.5 秒；失败后等待 1.5 秒重试，最多等待约 3 分钟
      */
     const ping = () => {
-      const ac = new AbortController();
-      const to = setTimeout(() => {
-        ac.abort();
-      }, 2500);
-      apiFetch(base + 'api/status', {mode: 'no-cors', cache: 'no-store', signal: ac.signal}).then(() => {
-        clearTimeout(to)
-        if (handoffTimer) clearInterval(handoffTimer)
-        if (handoffWin && !handoffWin.closed) {
-          handoffWin.location.replace(base)
-          $('wd-state').textContent = '已连上 ' + base + '，新控制台已在另一个标签页打开，本页保留'
-        } else {
-          // 弹窗被拦了，只能在用户点击时再开
-          $('wd-state').textContent = '已连上 ' + base + '，点上面的按钮打开新控制台（本页保留）'
-          window.open(base, '_blank')
-        }
-      }).catch((e) => {
-        console.error('探测设备新地址失败', e)
-        clearTimeout(to)
-        if (Date.now() - t0 > 180000) {
-          $('wd-state').textContent = '自动跳转超时：请确认手机/电脑已切回原来的 WiFi，再点上面的按钮打开 ' + base
-          return
-        }
-        setTimeout(ping, 1500)
-      })
+      if (run !== handoffRun) return
+      const elapsed = performance.now() - started
+      if (elapsed >= 180000) {
+        state.textContent = '自动跳转超时，请确认已切回设备连接的 WiFi，再手动打开新控制台'
+        return
+      }
+      state.textContent = '等待设备恢复访问，已等待 ' + Math.floor(elapsed / 1000) + ' 秒'
+      const ac = new AbortController()
+      const to = setTimeout(() => ac.abort(), 2500)
+      apiFetch(base + 'api/status', {mode: 'no-cors', cache: 'no-store', signal: ac.signal})
+              .finally(() => clearTimeout(to))
+              .then(() => {
+                if (run !== handoffRun) return
+                const tab = window.open(base, '_blank')
+                if (tab) {
+                  tab.opener = null
+                  state.textContent = '已在新标签页打开控制台'
+                } else {
+                  state.textContent = '正在本页打开新控制台…'
+                  window.location.assign(base)
+                }
+              }, (e) => {
+                if (run !== handoffRun) return
+                console.error('探测设备新地址失败', e)
+                setTimeout(ping, 1500)
+              })
     }
-    ping()
+    /**
+     * 按剩余时间刷新秒数，倒计时结束后开始探测
+     */
+    const countdown = () => {
+      if (run !== handoffRun) return
+      const remaining = 3000 - (performance.now() - started)
+      if (remaining <= 0) {
+        ping()
+        return
+      }
+      state.textContent = Math.ceil(remaining / 1000) + ' 秒后尝试打开新控制台'
+      setTimeout(countdown, remaining % 1000 || 1000)
+    }
+    countdown()
   }
   /**
    * 清除已保存的 WiFi 配置
@@ -3797,7 +3815,7 @@
   }
   let channelSettingsRequest = 0
   /**
-   * 打开通道设置并读取设备已保存的四项参数
+   * 打开通道设置并读取设备已保存的参数
    * @return {Promise<void>} 参数读取完成的 Promise
    * 保留非预设值；离合模式锁定有效上限 1，重新打开后忽略前一次的读取结果
    */
@@ -3817,7 +3835,8 @@
       if (!response.ok) throw Error(d.msg || '读取设置失败')
       const clutch = Number(d.io?.clutch_enabled) === 1
       for (const [key, value] of Object.entries({motor_limit: clutch ? 1 : (d.motor_limit ?? d.effective_motor_limit ?? 1),
-        auto_ms: d.auto_ms ?? 1000, manual_ms: d.manual_ms ?? 300, feed_stop_delay_ms: d.feed_stop_delay_ms ?? 1000})) {
+        auto_ms: d.auto_ms ?? 1000, manual_ms: d.manual_ms ?? 300,
+        feed_stop_delay_ms: d.feed_stop_delay_ms ?? 1000, feed_stop_interval_ms: d.feed_stop_interval_ms ?? 0})) {
         const el = form.elements.namedItem(key), text = String(value)
         if (el.tagName === 'SELECT') {
           el.querySelector('[data-custom-value]')?.remove()
