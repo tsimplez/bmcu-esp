@@ -16,7 +16,7 @@ def byte_array(name, data):
 
 
 def prepare_web(env):
-    """打包网页和静态资源并注入缓存版本，内容不变时保留时间以支持增量编译"""
+    """内联网页脚本、压缩资源并注入缓存版本，内容不变时保留时间以支持增量编译"""
     root = Path(env.subst("$PROJECT_DIR")) / "web"
     output = Path(env.subst("$BUILD_DIR")) / "generated" / "web_page_gzip.h"
     assets = [
@@ -29,6 +29,14 @@ def prepare_web(env):
     ]
     sources = {path: (root / path).read_bytes()
                for path in ["index.html"] + [asset[0] for asset in assets]}
+    # 开发时可直接预览静态文件；固件内联脚本，首页和离线页都无需额外请求
+    for page, scripts in [("index.html", ("ui.js", "i18n.js")), ("offline.html", ("ui.js",))]:
+        for script in scripts:
+            marker = f'<script src="./{script}"></script>'.encode("utf-8")
+            data = (root / script).read_bytes()
+            if sources[page].count(marker) != 1 or b"</script" in data.lower():
+                raise ValueError(f"无法内联脚本：{page} / {script}")
+            sources[page] = sources[page].replace(marker, b"<script>\n" + data + b"</script>")
     digest = hashlib.sha256()
     for path, data in sources.items():
         digest.update(path.encode("utf-8") + b"\0" + data + b"\0")

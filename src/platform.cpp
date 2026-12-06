@@ -523,14 +523,12 @@ uint32_t hal_storage_size(const int region) {
  * @param len 期望读取的字节数
  * ESP32 只读取长度完全匹配的 blob；缺失、长度错误或读取不完整时返回全 0xFF
  */
-void hal_storage_read(int region, void *buf, uint32_t len) {
+void hal_storage_read(const int region, void *buf, const uint32_t len) {
     if (!buf || !len) return;
     memset(buf, 0xFF, len);
-    Preferences nvs;
-    if (nvs.begin(region_ns(region), true)) {
+    if (Preferences nvs; nvs.begin(region_ns(region), true)) {
         // 不拼接或截断记录；上层继续校验当前格式标识与完整 CRC32
-        const size_t stored_len = nvs.getBytesLength("blob");
-        if (stored_len == len && nvs.getBytes("blob", buf, len) != len)
+        if (const size_t stored_len = nvs.getBytesLength("blob"); stored_len == len && nvs.getBytes("blob", buf, len) != len)
             memset(buf, 0xFF, len);
         nvs.end();
     }
@@ -544,7 +542,7 @@ void hal_storage_read(int region, void *buf, uint32_t len) {
  * @return 是否完整写入
  * ESP32 实现：把整块数据写入 NVS 的 blob 键
  */
-bool hal_storage_write(int region, const void *buf, uint32_t len) {
+bool hal_storage_write(const int region, const void *buf, const uint32_t len) {
     if (!buf || !len) return false;
     Preferences nvs;
     if (!nvs.begin(region_ns(region), false)) return false;

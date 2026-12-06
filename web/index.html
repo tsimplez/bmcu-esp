@@ -11,17 +11,49 @@
     <link rel="manifest" href="./manifest.webmanifest">
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
     <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
-    <title>团子 BMCU</title>
+    <title data-ui-raw>团子 BMCU</title>
+    <script src="./ui.js"></script>
     <style>
-      :root{--bg:#12141a;--card:#1b1e27;--line:#272b36;--fg:#e8eaf0;--dim:#8b93a7;--acc:#4da3ff;--ok:#3ecf8e;--err:#ff6b6b;--warn:#f5c451}
+      :root{color-scheme:dark;
+        --bg:#12141a;--card:#1b1e27;--line:#272b36;--fg:#e8eaf0;--dim:#8b93a7;
+        --acc:#4da3ff;--ok:#3ecf8e;--err:#ff6b6b;--warn:#f5c451;--header:#171a22;
+        --shadow:#0008;--backdrop:#0009;--rule:#23273260;--field:#0e1015;--field-line:#2c313d;
+        --button:#262b36;--button-line:#333a48;--hover:#2f3543;--accent-fg:#08131f;--success-bg:#122a1f;
+        --success-line:#2b6b4a;--update-bg:#2a2413;--update-line:#5d4d17;--scan-hover:#242935;--log-bg:#0c0e13;
+        --toast-line:#3a4250;--danger:#e15b64;--channel-bg:#161922;--channel-online:#182b25;--channel-empty:#192535;
+        --badge:#252a36;--current-fg:#e3ccff;--current-bg:#593880;--chart-grid:#2b3342;--chart-range:#4da3ff22;
+        --chart-series:#68b4ff;--chart-upper:#ffbe70;--chart-lower:#b9a0ff;--chart-tag:#161922dd;--log-1:#cbd5e1;
+        --log-2:#67e8f9;--log-3:#4ade80;--log-4:#60a5fa;--log-5:#2dd4bf;--log-6:#facc15;
+        --log-7:#22d3ee;--log-8:#fb7185;--log-9:#fb923c;--log-10:#a3e635;--log-11:#c084fc;
+        --log-12:#e879f9;--log-13:#a5b4fc;--log-14:#ff6b6b;--log-15:#fda4af;--log-16:#94a3b8;
+        --log-17:#fbbf24}
+      :root[data-theme="light"]{color-scheme:light;
+        --bg:#f5f7fb;--card:#ffffff;--line:#cdd5e3;--fg:#1c2840;--dim:#4e5e77;
+        --acc:#195dbb;--ok:#146941;--err:#b92338;--warn:#795208;--header:#ffffff;
+        --shadow:#233c5d36;--backdrop:#1c284066;--rule:#d9e0eb;--field:#f9fbff;--field-line:#9eacc2;
+        --button:#edf2fa;--button-line:#aebacf;--hover:#dee9f8;--accent-fg:#ffffff;--success-bg:#e8f6ee;
+        --success-line:#90bc9e;--update-bg:#fff5d9;--update-line:#dcc89a;--scan-hover:#edf4ff;--log-bg:#f7f9fe;
+        --toast-line:#aebacf;--danger:#b92338;--channel-bg:#f9fbff;--channel-online:#ebf8f0;--channel-empty:#eaf3ff;
+        --badge:#eaf0f8;--current-fg:#4f2c7b;--current-bg:#efe4fb;--chart-grid:#c5cfde;--chart-range:#195dbb25;
+        --chart-series:#195dbb;--chart-upper:#8e4c05;--chart-lower:#6941af;--chart-tag:#ffffffee;--log-1:#394962;
+        --log-2:#086574;--log-3:#12663c;--log-4:#1c5eae;--log-5:#09655a;--log-6:#795508;
+        --log-7:#086574;--log-8:#a92747;--log-9:#934518;--log-10:#4c630f;--log-11:#663997;
+        --log-12:#85378d;--log-13:#464ba3;--log-14:#4e5e77;--log-15:#a92747;--log-16:#4e5e77;
+        --log-17:#795508}
       *{box-sizing:border-box}
       body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif}
-      header{padding:14px 16px 0;background:#171a22;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+      header{padding:14px 16px 0;background:var(--header);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
       h1{margin:0;font-size:17px;font-weight:600}
       h1 small{color:var(--dim);font-weight:400;font-size:12px;margin-left:8px}
       #project-name{cursor:text;overflow-wrap:anywhere}
       #project-name-input{width:min(16rem,55vw);padding:4px 6px}
-      .header-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+      .header-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+      .header-top h1{min-width:0;overflow-wrap:anywhere}
+      .header-actions{display:flex;gap:8px;flex:none;margin-left:auto}
+      button.icon-button{display:grid;place-items:center;width:36px;height:36px;padding:0}
+      .icon-button svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+      .icon-button .icon-moon,[data-theme="light"] .icon-button .icon-sun{display:none}
+      [data-theme="light"] .icon-button .icon-moon{display:block}
       .printer-summary{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
       .ha-summary{display:inline-flex;gap:4px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
       .ha-summary b{font-weight:500;color:var(--fg)}
@@ -37,25 +69,24 @@
       .ha-picker-label{display:block;margin-bottom:5px;color:var(--dim);font-size:12px}
       .ha-picker-warning{margin-top:5px;font-size:11px;color:var(--warn);overflow-wrap:anywhere}
       @media(max-width:640px){.ha-fields{grid-template-columns:1fr}}
-      .project-picker{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
-      .project-picker label{color:var(--dim);white-space:nowrap}
-      .project-picker select{width:240px;max-width:100%}
-      .data-picker{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-      .data-picker label{color:var(--dim);white-space:nowrap}
-      .data-picker select{width:auto}
-      #data-state{min-width:4em;font-size:12px;color:var(--dim)}
-      .project-preview{width:620px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);box-shadow:0 18px 60px #0008}
-      .project-preview::backdrop{background:#0009}
+      .preferences-fields{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+      .preferences-fields label{display:block;margin-bottom:4px;color:var(--dim);font-weight:500}
+      #data-state{display:block;margin-top:4px;font-size:12px;color:var(--dim)}
+      .project-preview{width:700px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);box-shadow:0 18px 60px var(--shadow)}
+      .project-preview.preferences{width:460px}
+      .project-preview::backdrop{background:var(--backdrop)}
       .project-preview[open]{display:flex;flex-direction:column}
       .project-preview h2{margin:0;padding:16px 20px;border-bottom:1px solid var(--line);font-size:16px;font-weight:600}
+      .preferences-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px 10px 20px;border-bottom:1px solid var(--line)}
+      .project-preview .preferences-heading h2{padding:0;border:0}
       .project-preview-body{padding:16px 20px;overflow:auto;min-height:0}
       .project-preview .tbl{margin:10px 0}
       .project-preview-actions{display:flex;justify-content:flex-end;gap:8px;padding:14px 20px;border-top:1px solid var(--line)}
       body.project-open{overflow:hidden}
-      @media(max-width:640px){.project-picker{width:100%}.project-picker select{flex:1;min-width:0}.project-preview-actions button{flex:1}}
+      @media(max-width:640px){.project-preview-actions button{flex:1}}
       nav{display:flex;gap:4px;margin-top:12px;overflow-x:auto}
       nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--dim);padding:8px 14px;font-size:14px;cursor:pointer;white-space:nowrap}
-      nav button.on{color:var(--fg);border-bottom-color:var(--acc)}
+      nav button.on{color:var(--accent-fg);border-bottom-color:var(--acc)}
       main{padding:16px;max-width:920px;margin:0 auto}
       .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
       .card-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
@@ -66,18 +97,18 @@
       .card-body{min-width:0}
       .card.collapsed .card-body{display:none}
       .card.collapsed>.card-heading,.card.collapsed>.channel-card-heading{margin-bottom:0}
-      .kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px dashed #23273260}
+      .kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px dashed var(--rule)}
       .kv:last-child{border-bottom:0}
       .kv span{color:var(--dim)}
       .kv b{font-weight:600;text-align:right;word-break:break-all}
       .kv a[href]{color:var(--acc)}
-      input,select{background:#0e1015;border:1px solid #2c313d;color:var(--fg);border-radius:8px;padding:9px 11px;font-size:14px;font-family:inherit;width:100%}
+      input,select{background:var(--field);border:1px solid var(--field-line);color:var(--fg);border-radius:8px;padding:9px 11px;font-size:14px;font-family:inherit;width:100%}
       input:focus,select:focus{outline:0;border-color:var(--acc)}
-      button{background:#262b36;border:1px solid #333a48;color:var(--fg);border-radius:8px;padding:9px 14px;font-size:14px;font-family:inherit;cursor:pointer}
-      button:hover{background:#2f3543}
-      button.primary{background:var(--acc);border-color:var(--acc);color:#08131f;font-weight:600}
+      button{background:var(--button);border:1px solid var(--button-line);color:var(--fg);border-radius:8px;padding:9px 14px;font-size:14px;font-family:inherit;cursor:pointer}
+      button:hover{background:var(--hover)}
+      button.primary{background:var(--acc);border-color:var(--acc);color:var(--accent-fg);font-weight:600}
       button.danger{color:var(--err)}
-      button.on{background:var(--acc);border-color:var(--acc);color:#08131f;font-weight:600}
+      button.on{background:var(--acc);border-color:var(--acc);color:var(--accent-fg);font-weight:600}
       .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
       .row>*{width:auto}
       .row .grow{flex:1;min-width:120px;width:auto}
@@ -87,17 +118,17 @@
       .ota-progress{margin-top:12px}
       .ota-progress progress{display:block;width:100%;height:12px;accent-color:var(--acc)}
       .ota-steps{max-height:160px;overflow:auto;margin:8px 0 0;padding-left:24px;color:var(--dim);font-size:12px;overflow-wrap:anywhere}
-      .done{background:#122a1f;border:1px solid #2b6b4a;border-radius:8px;padding:12px;margin-bottom:14px}
+      .done{background:var(--success-bg);border:1px solid var(--success-line);border-radius:8px;padding:12px;margin-bottom:14px}
       .done b{color:var(--ok);word-break:break-all}
-      .done a{display:inline-block;margin-top:8px;background:var(--ok);color:#08131f;border-radius:8px;padding:9px 14px;text-decoration:none;font-weight:600}
-      .upBar{margin:10px -16px 0;padding:10px 16px;background:#2a2413;border-top:1px solid #5d4d17;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px}
+      .done a{display:inline-block;margin-top:8px;background:var(--ok);color:var(--accent-fg);border-radius:8px;padding:9px 14px;text-decoration:none;font-weight:600}
+      .upBar{margin:10px -16px 0;padding:10px 16px;background:var(--update-bg);border-top:1px solid var(--update-line);display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px}
       .upBar b{color:var(--warn)}
       .upBar button{padding:6px 12px;font-size:13px}
       button:disabled{opacity:.45;cursor:not-allowed}
       .scanlist{max-height:190px;overflow:auto;margin:10px 0;border:1px solid var(--line);border-radius:8px}
       .scanlist:empty{display:none}
-      .scanlist div{padding:8px 11px;cursor:pointer;display:flex;justify-content:space-between;border-bottom:1px solid #23273260}
-      .scanlist div:hover{background:#242935}
+      .scanlist div{padding:8px 11px;cursor:pointer;display:flex;justify-content:space-between;border-bottom:1px solid var(--rule)}
+      .scanlist div:hover{background:var(--scan-hover)}
       .scanlist div:last-child{border-bottom:0}
       .scanlist i{color:var(--dim);font-style:normal;font-size:12px}
       #t-logs{--log-header-height:120px}
@@ -105,20 +136,20 @@
       #t-logs>.card>.card-body{display:flex;flex-direction:column;flex:1;min-height:0}
       #t-logs>.card.collapsed>.card-body{display:none}
       #t-logs>.card>.card-body>:not(.logbox){flex-shrink:0}
-      .logbox{white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12px;line-height:1.5;flex:1 0 180px;min-height:180px;overflow:auto;background:#0c0e13;border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0 0}
+      .logbox{white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,Consolas,"Courier New",monospace;font-size:12px;line-height:1.5;flex:1 0 180px;min-height:180px;overflow:auto;background:var(--log-bg);border:1px solid var(--line);border-radius:8px;padding:10px;margin:10px 0 0}
       .logspace{position:relative;overflow-anchor:none}
       .logline{position:absolute;left:0;right:0;min-height:18px;white-space:pre-wrap;word-break:break-all}
       .logbox{overflow-anchor:none}
       .logfilters{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;margin-top:8px}
       .logfilter{display:inline-flex;align-items:center;gap:4px;color:var(--fg);font-size:12px;white-space:nowrap;cursor:pointer}
       .logfilter input{width:auto;margin:0;padding:0;accent-color:var(--acc);cursor:pointer}
-      .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#262b36;border:1px solid #3a4250;border-radius:8px;padding:10px 18px;font-size:13px;opacity:0;visibility:hidden;transition:opacity .25s,visibility .25s;pointer-events:none;max-width:86vw;text-align:center;cursor:pointer}
+      .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--button);border:1px solid var(--toast-line);border-radius:8px;padding:10px 18px;font-size:13px;opacity:0;visibility:hidden;transition:opacity .25s,visibility .25s;pointer-events:none;max-width:86vw;text-align:center;cursor:pointer}
       .toast.on{opacity:1;visibility:visible;pointer-events:auto}
       .tbl{width:100%;border-collapse:collapse}
       .tbl details summary{cursor:pointer;color:var(--acc);padding:8px 0}
       .io-config .tbl{margin-top:8px}
       .io-config select{min-width:92px}
-      .io-config select.bad{border-color:#e15b64}
+      .io-config select.bad{border-color:var(--danger)}
       .ams-identities{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
       .ams-identity{min-width:0;border:1px solid var(--line);border-radius:8px;padding:12px}
       .ams-identity h3{margin:0;font-size:14px;font-weight:500}
@@ -126,8 +157,8 @@
       .ams-identity output{display:block;overflow-wrap:anywhere;font-family:ui-monospace,Consolas,monospace;user-select:all}
       .ams-identity button{margin-top:10px}
       @media(max-width:640px){.ams-identities{grid-template-columns:1fr}}
-      .hint.error{color:#e15b64}
-      .tbl th,.tbl td{padding:6px 4px;text-align:left;border-bottom:1px solid #23273260;font-weight:400}
+      .hint.error{color:var(--danger)}
+      .tbl th,.tbl td{padding:6px 4px;text-align:left;border-bottom:1px solid var(--rule);font-weight:400}
       .tbl th{color:var(--dim);font-size:12px}
       .tbl input,.tbl select{padding:6px 8px;font-size:13px}
       .tbl td:first-child{color:var(--dim);width:35px}
@@ -135,16 +166,16 @@
       .channel-group{margin-top:18px}
       .channel-group>h3{margin:0 0 10px;font-size:13px;color:var(--dim);font-weight:500}
       .channel-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-      .channel-card{min-width:0;padding:14px;background:#161922;border:1px solid var(--line);border-radius:10px;transition:border-color .2s,background .2s}
-      .channel-card.is-online{border-color:var(--ok);background:#182b25;box-shadow:inset 3px 0 var(--ok)}
-      .channel-card.is-empty{border-color:var(--acc);background:#192535;box-shadow:inset 3px 0 var(--acc)}
+      .channel-card{min-width:0;padding:14px;background:var(--channel-bg);border:1px solid var(--line);border-radius:10px;transition:border-color .2s,background .2s}
+      .channel-card.is-online{border-color:var(--ok);background:var(--channel-online);box-shadow:inset 3px 0 var(--ok)}
+      .channel-card.is-empty{border-color:var(--acc);background:var(--channel-empty);box-shadow:inset 3px 0 var(--acc)}
       .channel-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
       .channel-heading h4{display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:15px;margin:0;font-weight:600}
-      .channel-color{display:inline-block;flex:none;width:14px;height:14px;border-radius:50%;border:1px solid #1b1e27;box-shadow:0 0 0 1px #e8eaf0}
+      .channel-color{display:inline-block;flex:none;width:14px;height:14px;border-radius:50%;border:1px solid var(--card);box-shadow:0 0 0 1px var(--fg)}
       .channel-color.is-unknown{border:1px dashed var(--dim);box-shadow:none}
       .channel-transparency{color:var(--dim);font-size:12px;font-weight:400;font-variant-numeric:tabular-nums}
-      .channel-badge{padding:2px 8px;border-radius:20px;background:#252a36;color:var(--dim);font-size:12px}
-      .channel-badge.is-current{color:#e3ccff;background:#593880}
+      .channel-badge{padding:2px 8px;border-radius:20px;background:var(--badge);color:var(--dim);font-size:12px}
+      .channel-badge.is-current{color:var(--current-fg);background:var(--current-bg)}
       .channel-filament{margin:6px 0 12px;color:var(--dim);font-size:12px}
       .hall-reading{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
       .hall-reading span{color:var(--dim);font-size:12px}
@@ -169,7 +200,7 @@
       .channel-settings-dialog label{display:grid;gap:5px;color:var(--dim);font-size:13px}
       .channel-settings-dialog .hint:empty{display:none}
       .hall-dialog{width:min(420px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;margin:auto;padding:22px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg)}
-      .hall-dialog::backdrop{background:#0009}
+      .hall-dialog::backdrop{background:var(--backdrop)}
       .hall-dialog h3{margin:0 0 12px;font-size:18px}
       .hall-dialog label{display:block;margin:12px 0;font-size:13px}
       .hall-dialog input{display:block;width:100%;margin-top:6px}
@@ -216,19 +247,14 @@
 <header>
     <div class="header-top">
         <h1><span id="project-name" title="双击修改项目名">团子 BMCU</span><input id="project-name-input" aria-label="项目名" maxlength="128" hidden><small id="hdr">-</small></h1>
-        <div class="project-picker">
-            <label for="project-select">项目配置</label>
-            <select id="project-select" onchange="selectProject()" disabled>
-                <option value="">正在读取…</option>
-            </select>
-        </div>
-        <div class="data-picker">
-            <label for="data-mode">通信方式</label>
-            <select id="data-mode" onchange="changeDataMode(this.value)">
-                <option value="ws">WebSocket</option>
-                <option value="http">HTTP 轮询</option>
-            </select>
-            <span id="data-state" role="status">连接中</span>
+        <div class="header-actions">
+            <button type="button" id="theme-toggle" class="icon-button" aria-label="切换到深色" title="切换到深色">
+                <svg class="icon-sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+                <svg class="icon-moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 14.1a9 9 0 0 1-10.9-10.9A9 9 0 1 0 20.8 14.1Z"/></svg>
+            </button>
+            <button type="button" id="open-preferences" class="icon-button" aria-haspopup="dialog" aria-controls="ui-preferences" aria-label="网页设置" title="网页设置">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 3h4l.6 2.5 2 .9 2.3-1.2 2.8 2.8-1.2 2.3.9 2 2.5.6v4l-2.5.6-.9 2 1.2 2.3-2.8 2.8-2.3-1.2-2 .9-.6 2.5h-4l-.6-2.5-2-.9-2.3 1.2-2.8-2.8 1.2-2.3-.9-2L1 17v-4l2.6-.6.9-2-1.2-2.3 2.8-2.8 2.3 1.2 2-.9L10 3Z" transform="translate(2 0) scale(.8)"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
         </div>
     </div>
     <div class="printer-summary hint">
@@ -484,10 +510,10 @@
                 <thead>
                 <tr>
                     <th>通道</th>
+                    <th>进料微动(自吸和耗材在线)</th>
                     <th>进料</th>
                     <th aria-label="交换进退料引脚"></th>
                     <th>退料</th>
-                    <th>进料微动(自吸和耗材在线检测)</th>
                     <th>缓冲微动</th>
                     <th>霍尔 ADC</th>
                 </tr>
@@ -555,11 +581,11 @@
                 <button onclick="setAllBusLogFilters(true)">全选</button>
                 <button onclick="setAllBusLogFilters(false)">全不选</button>
             </div>
-            <div id="log0" class="logbox" tabindex="0" aria-label="主板日志"></div>
-            <div id="log1" class="logbox hide" tabindex="0" aria-label="BambuBus 日志"></div>
+            <div id="log0" data-ui-raw-content class="logbox" tabindex="0" aria-label="主板日志"></div>
+            <div id="log1" data-ui-raw-content class="logbox hide" tabindex="0" aria-label="BambuBus 日志"></div>
             <div id="log-cache" class="hint" role="status"></div>
-            <div class="hint">浏览器临时缓存：主板 1 MiB、BambuBus 2
-                MiB；写满后覆盖最早日志，刷新或关闭网页后释放。暂停只冻结显示，下载包含当前通道的全部缓存。
+            <div class="hint">浏览器临时缓存：主板 1 MB、BambuBus 2
+                MB；写满后覆盖最早日志，刷新或关闭网页后释放。暂停只冻结显示，下载包含当前通道的全部缓存。
             </div>
             <div class="hint">日志行首显示浏览器本地时间；设备没有实时时钟，时间由日志里的开机毫秒数结合浏览器时钟换算
             </div>
@@ -711,6 +737,47 @@
 
 <div id="toast" class="toast"></div>
 
+<dialog id="ui-preferences" class="project-preview preferences" aria-labelledby="preferences-title">
+    <div class="preferences-heading">
+        <h2 id="preferences-title">网页设置</h2>
+        <button type="button" id="close-preferences" class="icon-button" aria-label="关闭网页设置" title="关闭网页设置">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+    </div>
+    <div class="project-preview-body preferences-fields">
+        <div>
+            <label for="theme-mode">外观</label>
+            <select id="theme-mode" autofocus>
+                <option value="auto">跟随系统</option>
+                <option value="light">浅色</option>
+                <option value="dark">深色</option>
+            </select>
+        </div>
+        <div>
+            <label for="language-mode">语言</label>
+            <select id="language-mode">
+                <option value="auto">跟随系统</option>
+                <option value="zh-CN" lang="zh-CN" data-ui-raw>简体中文</option>
+                <option value="en" lang="en">English</option>
+            </select>
+        </div>
+        <div>
+            <label for="project-select">项目配置</label>
+            <select id="project-select" onchange="selectProject()" disabled>
+                <option value="">正在读取…</option>
+            </select>
+        </div>
+        <div>
+            <label for="data-mode">网页通信方式</label>
+            <select id="data-mode" onchange="changeDataMode(this.value)">
+                <option value="ws">WebSocket</option>
+                <option value="http">HTTP 轮询</option>
+            </select>
+            <span id="data-state" role="status">连接中</span>
+        </div>
+    </div>
+</dialog>
+
 <dialog id="project-preview" class="project-preview" aria-labelledby="project-preview-title">
     <h2 id="project-preview-title">项目接线预览</h2>
     <div class="project-preview-body">
@@ -719,9 +786,9 @@
             <thead>
             <tr>
                 <th>通道</th>
+                <th>进料微动</th>
                 <th>进料</th>
                 <th>退料</th>
-                <th>进料微动</th>
                 <th>缓冲微动</th>
                 <th>霍尔</th>
             </tr>
@@ -809,6 +876,7 @@
     </form>
 </dialog>
 
+<script src="./i18n.js"></script>
 <script>
   // 本地预览连接的设备地址，切换设备时修改此处
   const LOCAL_API_BASE = 'http://192.168.2.236'
@@ -838,7 +906,7 @@
    * 通信方式、I2C 总线及 AMS 身份卡片默认折叠，其余卡片默认展开
    */
   const initCollapsibleCards = () => {
-    const collapsedTitles = new Set(['和打印机通信方式', 'I2C 总线配置（PCF8575 / 温湿度模块）', 'AMS 序列号与版本'])
+    const collapsedCards = ['bus-mode-row', 'pcf-state', 'ams-identities'].map(id => $(id)?.closest('.card'))
     for (const card of document.querySelectorAll('main .card')) {
       const title = card.querySelector(':scope > h2, :scope > .channel-card-heading > h2')
       if (!title) continue
@@ -857,18 +925,18 @@
       button.type = 'button'
       button.className = 'card-collapse'
       button.setAttribute('aria-expanded', 'true')
-      button.setAttribute('aria-label', '收起' + title.textContent.trim())
+      UI.setAttr(button, 'aria-label', '收起' + UI.source(title).trim())
       button.addEventListener('click', () => {
         const expanded = button.getAttribute('aria-expanded') === 'true'
         button.setAttribute('aria-expanded', String(!expanded))
-        button.setAttribute('aria-label', (expanded ? '展开' : '收起') + title.textContent.trim())
+        UI.setAttr(button, 'aria-label', (expanded ? '展开' : '收起') + UI.source(title).trim())
         card.classList.toggle('collapsed', expanded)
       })
       heading.appendChild(button)
-      if (collapsedTitles.has(title.textContent.trim())) {
+      if (collapsedCards.includes(card)) {
         card.classList.add('collapsed')
         button.setAttribute('aria-expanded', 'false')
-        button.setAttribute('aria-label', '展开' + title.textContent.trim())
+        UI.setAttr(button, 'aria-label', '展开' + UI.source(title).trim())
       }
     }
   }
@@ -881,7 +949,7 @@
    */
   const toast = (msg, ms) => {
     const t = $('toast');
-    t.textContent = msg;
+    UI.setText(t, msg);
     t.classList.add('on');
     clearTimeout(t._t);
     t._t = setTimeout(toastOff, ms || 4000);
@@ -1001,7 +1069,7 @@
    */
   const showI2cDevice = (id, configured, online) => {
     const el = $(id)
-    el.textContent = !configured ? '未配置' : online ? '已检测到' : '未检测到'
+    UI.setText(el, !configured ? '未配置' : online ? '已检测到' : '未检测到')
     el.style.color = !configured ? 'var(--dim)' : online ? 'var(--ok)' : 'var(--err)'
   }
   /**
@@ -1014,7 +1082,7 @@
   const showSensorValue = (id, value, unit) => {
     const el = $(id)
     if (value === null || value === undefined) {
-      el.textContent = '暂无读数';
+      UI.setText(el, '暂无读数');
       el.style.color = 'var(--dim)';
       return
     }
@@ -1046,12 +1114,13 @@
     statusAt = performance.now()
     syncPullbackTests(requestedAt)
     syncProjectCurrent(d.project)
-    $('printer').textContent = ['等待打印机连接', '打印机在线', '打印机离线'][d.printer] || '打印机状态未知'
+    UI.setText($('printer'), ['等待打印机连接', '打印机在线', '打印机离线'][d.printer] || '打印机状态未知')
     $('printer').style.color = d.printer === 1 ? 'var(--ok)' : d.printer === 2 ? 'var(--err)' : 'var(--dim)'
-    $('s-mode').textContent = d.mode === 'AP' ? 'AP 配网热点' : 'STA 已联网'
+    UI.setText($('s-mode'), d.mode === 'AP' ? 'AP 配网热点' : 'STA 已联网')
     const ipUrl = d.ip && d.ip !== '0.0.0.0' ? 'http://' + d.ip + '/' : ''
     setStatusAddress('s-ip', d.ip || '-', ipUrl)
-    $('s-ssid').textContent = d.ssid || '(未连接)'
+    if (d.ssid) $('s-ssid').textContent = d.ssid
+    else UI.setText($('s-ssid'), '(未连接)')
     if (requestedAt >= wifiLedStatusAfter && typeof d.wifi_led_enabled === 'boolean') {
       const led = $('w-led-enabled')
       led.checked = d.wifi_led_enabled
@@ -1061,26 +1130,26 @@
     const mdnsUrl = d.mdns_active ? 'http://' + d.mdns_active + '.local' : ''
     const mdnsAddress = mdnsUrl || (d.mode === 'AP' ? '联网后自动确定' : '等待 mDNS 名称更新')
     setStatusAddress('s-mdns', mdnsAddress, mdnsUrl)
-    $('wd-mdns').textContent = mdnsAddress
-    $('w-mdns-current').textContent = mdnsAddress
+    UI.setText($('wd-mdns'), mdnsAddress)
+    UI.setText($('w-mdns-current'), mdnsAddress)
     if (!mdnsLoaded && document.activeElement !== $('w-mdns')) {
       $('w-mdns').value = mdns
       $('w-mdns').dataset.saved = mdns
       mdnsLoaded = true
     }
-    $('s-rssi').textContent = d.mode === 'AP' ? ('已接入 ' + d.cli + ' 台设备') : (d.rssi + ' dBm')
-    $('s-mac').textContent = d.mac
-    $('s-uptime').textContent = fmtUptime(d.uptime)
-    $('s-heap').textContent = (d.heap / 1024).toFixed(1) + ' / ' + (d.heap_total / 1024).toFixed(1) + ' KB'
-    $('s-chip').textContent = d.chip
-    $('s-rs485').textContent = d.lan_ams?.enabled ? '局域网 MQTT' : d.rs485 == 1 ? '模式 1（仅 RXD/TXD）' : '模式 2（DE 控制方向）'
-    $('s-fw').textContent = (d.version || '-') + '  (' + (d.target || '-') + ')'
-    $('s-build').textContent = fmtBuild(d.build)
-    $('u-ver').textContent = d.version || '-'
-    $('u-target').textContent = d.target || '-'
-    $('u-build').textContent = fmtBuild(d.build)
+    UI.setText($('s-rssi'), d.mode === 'AP' ? ('已接入 ' + d.cli + ' 台设备') : (d.rssi + ' dBm'))
+    UI.setText($('s-mac'), d.mac)
+    UI.setText($('s-uptime'), fmtUptime(d.uptime))
+    UI.setText($('s-heap'), (d.heap / 1024).toFixed(1) + ' / ' + (d.heap_total / 1024).toFixed(1) + ' KB')
+    UI.setText($('s-chip'), d.chip)
+    UI.setText($('s-rs485'), d.lan_ams?.enabled ? '局域网 MQTT' : d.rs485 == 1 ? '模式 1（仅 RXD/TXD）' : '模式 2（DE 控制方向）')
+    UI.setText($('s-fw'), (d.version || '-') + '  (' + (d.target || '-') + ')')
+    UI.setText($('s-build'), fmtBuild(d.build))
+    UI.setText($('u-ver'), d.version || '-')
+    UI.setText($('u-target'), d.target || '-')
+    UI.setText($('u-build'), fmtBuild(d.build))
     const i2c = d.i2c || {}, env = d.env || {}
-    $('s-i2c').textContent = i2c.configured ? 'SDA/SCL 已配置' : '未配置'
+    UI.setText($('s-i2c'), i2c.configured ? 'SDA/SCL 已配置' : '未配置')
     $('s-i2c').style.color = i2c.configured ? 'var(--ok)' : 'var(--dim)'
     for (let device = 0; device < 4; device++) {
       const online = i2c.pcf_devices?.find(p => p.address === 0x20 + device)?.online ?? (device === 0 && i2c.pcf)
@@ -1092,7 +1161,7 @@
     showSensorValue('s-aht-hum', env.humidity, ' %')
     showSensorValue('s-bmp-temp', env.bmp_temp, ' ℃')
     showSensorValue('s-bmp-press', env.pressure, ' hPa')
-    $('hdr').textContent = (d.mode === 'AP' ? '配网中 ' : '') + d.ip
+    UI.setText($('hdr'), (d.mode === 'AP' ? '配网中 ' : '') + d.ip)
     $('b1').classList.toggle('on', d.buslog == 1)
     $('b0').classList.toggle('on', d.buslog == 0)
     renderMotorControls()
@@ -1113,7 +1182,7 @@
   const markStatusOffline = () => {
     statusAt = 0
     updateProjectControls()
-    $('printer').textContent = '设备连接中断，打印机状态未知'
+    UI.setText($('printer'), '设备连接中断，打印机状态未知')
     $('printer').style.color = 'var(--warn)'
     renderMotorControls()
     renderChannelStatus()
@@ -1138,12 +1207,12 @@
     }).then(d => {
       if (generation !== dataGeneration) return
       applyStatusPacket(d, requestedAt)
-      if (generation === dataGeneration && !otaBusy) $('data-state').textContent = '轮询中'
+      if (generation === dataGeneration && !otaBusy) UI.setText($('data-state'), '轮询中')
     }).catch(e => {
       if (generation !== dataGeneration || statusPollingPaused) return
       console.error('刷新设备状态失败', e)
       markStatusOffline()
-      $('data-state').textContent = '连接中断'
+      UI.setText($('data-state'), '连接中断')
     }).finally(() => {
       clearTimeout(timer)
       if (generation !== dataGeneration) return
@@ -1199,9 +1268,9 @@
     $('ha-summary').classList.toggle('hide', !configured)
     const unavailable = !deviceFresh ? '设备未连接' : ha?.error ? '读取异常' : !ha?.selected ? '等待选择实体' : !ha?.enabled ? '已停用' :
             !ha?.connected ? '等待连接' : '状态已过期'
-    $('ha-stage').textContent = fresh ? homeAssistantStateText(HA_STAGE_NAMES, ha.stage) : unavailable
-    $('ha-print-status').textContent = fresh ? homeAssistantStateText(HA_PRINT_STATUS_NAMES, ha.print_status) : unavailable
-    $('ha-summary').title = fresh ? 'HA 当前阶段：' + (ha.stage || 'unknown') + ' · 打印状态：' + (ha.print_status || 'unknown') : ha?.error || unavailable
+    UI.setText($('ha-stage'), fresh ? homeAssistantStateText(HA_STAGE_NAMES, ha.stage) : unavailable)
+    UI.setText($('ha-print-status'), fresh ? homeAssistantStateText(HA_PRINT_STATUS_NAMES, ha.print_status) : unavailable)
+    UI.setAttr($('ha-summary'), 'title', fresh ? 'HA 当前阶段：' + (ha.stage || 'unknown') + ' · 打印状态：' + (ha.print_status || 'unknown') : ha?.error || unavailable)
     for (const id of ['ha-stage', 'ha-print-status']) $(id).style.color = fresh ? 'var(--fg)' : 'var(--dim)'
     const busy = haConfigLoading || haConfigSaving || haSelectionSaving
     for (const id of ['ha-enabled', 'ha-url', 'ha-token'])
@@ -1215,11 +1284,11 @@
     $('ha-selection-save').disabled = selectionBlocked || !haSelection.stage || !haSelection.status
     $('ha-entities-refresh').disabled = selectionBlocked || haEntitiesLoading
     const connection = $('ha-connection-state')
-    connection.textContent = !ha ? '等待设备提供 HA 状态' : !configured ? '尚未配置 Home Assistant' :
+    UI.setText(connection, !ha ? '等待设备提供 HA 状态' : !configured ? '尚未配置 Home Assistant' :
             !deviceFresh ? '设备连接中断，HA 状态未更新' : ha.error ? ha.error :
                     !ha.selected ? 'HA 连接已保存，等待选择当前阶段和打印状态实体' :
                             !ha.enabled ? 'Home Assistant 状态读取已停用' : !ha.connected ? '正在连接 Home Assistant…' : !ha.fresh ? 'HA 状态已过期，正在重新读取' :
-                            '已连接 Home Assistant' + (Number.isFinite(ha.age_ms) && ha.age_ms >= 0 ? ' · ' + Math.floor(ha.age_ms / 1000) + ' 秒前更新' : '')
+                            '已连接 Home Assistant' + (Number.isFinite(ha.age_ms) && ha.age_ms >= 0 ? ' · ' + Math.floor(ha.age_ms / 1000) + ' 秒前更新' : ''))
     connection.classList.toggle('error', configured && (!deviceFresh || !!ha?.error))
   }
   /**
@@ -1255,12 +1324,12 @@
       const select = $(prefix + '-select'), options = homeAssistantEntityOptions(picker.key)
       const placeholder = document.createElement('option')
       placeholder.value = ''
-      placeholder.textContent = '请选择' + picker.label
+      UI.setText(placeholder, '请选择' + picker.label)
       select.replaceChildren(placeholder)
       if (id && !options.some(option => option.entity_id === id)) {
         const saved = document.createElement('option')
         saved.value = id
-        saved.textContent = '已选择的实体 · ' + id
+        UI.setText(saved, '已选择的实体 · ' + id)
         select.appendChild(saved)
       }
       for (const entity of options) {
@@ -1272,7 +1341,7 @@
       select.value = id
       select.title = entity ? homeAssistantEntityName(entity) + ' · ' + id : id
       const missing = !!id && haEntitiesComplete && !haEntities.has(id)
-      $(prefix + '-warning').textContent = missing ? '完整列表中未找到此实体，已保留原 ID，请检查 HA 或重新选择' : ''
+      UI.setText($(prefix + '-warning'), missing ? '完整列表中未找到此实体，已保留原 ID，请检查 HA 或重新选择' : '')
       $(prefix + '-warning').classList.toggle('hide', !missing)
     }
   }
@@ -1287,7 +1356,7 @@
     const entity = haEntities.get(id)
     if (entity?.printer) haPreferredPrinter = entity.printer
     haSelectionDirty = HA_ENTITY_PICKERS.some(picker => haSelection[picker.key] !== haSelectionSaved[picker.key])
-    $('ha-selection-state').textContent = haSelectionDirty ? '实体选择尚未保存' : '实体选择与已保存配置一致'
+    UI.setText($('ha-selection-state'), haSelectionDirty ? '实体选择尚未保存' : '实体选择与已保存配置一致')
     $('ha-selection-state').classList.remove('error')
     renderHomeAssistantPickers()
     renderHomeAssistant()
@@ -1303,7 +1372,7 @@
       wrapper.className = 'ha-picker'
       label.className = 'ha-picker-label'
       label.htmlFor = prefix + '-select'
-      label.textContent = picker.label
+      UI.setText(label, picker.label)
       select.id = prefix + '-select'
       select.name = picker.field
       select.required = true
@@ -1341,7 +1410,7 @@
     let offset = 0, first = true
     haEntitiesLoading = true
     haEntitiesTotal = 0
-    $('ha-entities-state').textContent = '正在获取 HA 实体列表…'
+    UI.setText($('ha-entities-state'), '正在获取 HA 实体列表…')
     $('ha-entities-state').classList.remove('error')
     renderHomeAssistant()
     renderHomeAssistantPickers()
@@ -1364,7 +1433,7 @@
         const {response, data} = page
         if (response.status === 409 || (response.ok && Number.isInteger(data.generation) && data.generation !== generation)) {
           cancelHomeAssistantEntities()
-          $('ha-entities-state').textContent = 'HA 连接已改变，正在重新读取配置…'
+          UI.setText($('ha-entities-state'), 'HA 连接已改变，正在重新读取配置…')
           await loadHomeAssistant({preserveDrafts: true})
           return
         }
@@ -1390,20 +1459,20 @@
         if (data.next_offset === null) {
           if (collected.size !== data.total) throw Error('实体列表数量发生变化，请重新刷新列表')
           haEntitiesComplete = true
-          $('ha-entities-state').textContent = '已获取 ' + haEntities.size + ' 个实体，请从下拉框选择'
+          UI.setText($('ha-entities-state'), '已获取 ' + haEntities.size + ' 个实体，请从下拉框选择')
           renderHomeAssistantPickers()
           return
         }
         if (!Number.isInteger(data.next_offset) || data.next_offset <= offset) throw Error('HA 实体列表分页无效')
         offset = data.next_offset
-        $('ha-entities-state').textContent = '已获取 ' + haEntities.size + ' / ' + haEntitiesTotal + ' 个实体，正在继续…'
+        UI.setText($('ha-entities-state'), '已获取 ' + haEntities.size + ' / ' + haEntitiesTotal + ' 个实体，正在继续…')
         renderHomeAssistantPickers()
       }
     } catch (error) {
       if (request !== haEntitiesRequest) return
       console.error('获取 HA 实体列表失败', error)
-      $('ha-entities-state').textContent = (error.name === 'AbortError' ? '获取实体列表超时' : error.message || '获取实体列表失败') +
-              '；已保留选择，可重试刷新列表'
+      UI.setText($('ha-entities-state'), (error.name === 'AbortError' ? '获取实体列表超时' : error.message || '获取实体列表失败') +
+              '；已保留选择，可重试刷新列表')
       $('ha-entities-state').classList.add('error')
     } finally {
       if (request === haEntitiesRequest) {
@@ -1420,9 +1489,9 @@
   const markHomeAssistantDirty = () => {
     haConfigDirty = true
     cancelHomeAssistantEntities()
-    $('ha-entities-state').textContent = '连接修改尚未保存，保存后重新获取实体列表'
+    UI.setText($('ha-entities-state'), '连接修改尚未保存，保存后重新获取实体列表')
     $('ha-entities-state').classList.remove('error')
-    $('ha-config-state').textContent = '连接配置尚未保存，请先保存连接再选择实体'
+    UI.setText($('ha-config-state'), '连接配置尚未保存，请先保存连接再选择实体')
     $('ha-config-state').classList.remove('error')
     renderHomeAssistantPickers()
     renderHomeAssistant()
@@ -1437,7 +1506,7 @@
     if (haConfigLoading || haConfigSaving || haSelectionSaving || otaBusy) return false
     cancelHomeAssistantEntities()
     haConfigLoading = true
-    $('ha-config-state').textContent = '正在读取 HA 配置…'
+    UI.setText($('ha-config-state'), '正在读取 HA 配置…')
     $('ha-config-state').classList.remove('error')
     renderHomeAssistant()
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 5000)
@@ -1468,17 +1537,17 @@
       if (!preserveDrafts || !haSelectionDirty || sourceChanged) haSelection = {...savedSelection}
       haSelectionDirty = HA_ENTITY_PICKERS.some(picker => haSelection[picker.key] !== haSelectionSaved[picker.key])
       haTokenSet = data.token_set
-      $('ha-token').placeholder = haTokenSet ? '已保存令牌，留空保留；填写新值可替换' : '粘贴 HA 长期访问令牌'
+      UI.setAttr($('ha-token'), 'placeholder', haTokenSet ? '已保存令牌，留空保留；填写新值可替换' : '粘贴 HA 长期访问令牌')
       haConfigLoaded = true
-      $('ha-config-state').textContent = haConfigDirty ? '已读取设备配置，保留尚未保存的连接修改' : '已读取 HA 连接配置'
-      $('ha-selection-state').textContent = haSelectionDirty ? '已保留尚未保存的实体选择' : sourceChanged ?
-              'HA 地址已改变，请为新的连接选择实体' : data.selected ? '已读取实体选择，可重新选择并单独保存' : '请选择当前阶段和打印状态'
+      UI.setText($('ha-config-state'), haConfigDirty ? '已读取设备配置，保留尚未保存的连接修改' : '已读取 HA 连接配置')
+      UI.setText($('ha-selection-state'), haSelectionDirty ? '已保留尚未保存的实体选择' : sourceChanged ?
+              'HA 地址已改变，请为新的连接选择实体' : data.selected ? '已读取实体选择，可重新选择并单独保存' : '请选择当前阶段和打印状态')
       $('ha-selection-state').classList.remove('error')
-      if (!haConnectionConfigured) $('ha-entities-state').textContent = '保存连接后获取实体列表'
+      if (!haConnectionConfigured) UI.setText($('ha-entities-state'), '保存连接后获取实体列表')
       loaded = true
     } catch (error) {
       console.error('读取 HA 配置失败', error)
-      $('ha-config-state').textContent = error.name === 'AbortError' ? '读取超时，请重新读取 HA 配置' : error.message || '读取 HA 配置失败'
+      UI.setText($('ha-config-state'), error.name === 'AbortError' ? '读取超时，请重新读取 HA 配置' : error.message || '读取 HA 配置失败')
       $('ha-config-state').classList.add('error')
     } finally {
       clearTimeout(timer)
@@ -1500,14 +1569,14 @@
     if (haConfigSaving || haConfigLoading || haSelectionSaving || !haConfigLoaded || otaBusy) return
     const url = $('ha-url').value.trim()
     if (url && !url.startsWith('http://')) {
-      $('ha-config-state').textContent = '请填写局域网 http:// 地址，本版不支持 HTTPS'
+      UI.setText($('ha-config-state'), '请填写局域网 http:// 地址，本版不支持 HTTPS')
       $('ha-config-state').classList.add('error')
       return
     }
     if (!$('ha-form').reportValidity()) return
     cancelHomeAssistantEntities()
     haConfigSaving = true
-    $('ha-config-state').textContent = '正在保存 HA 配置…'
+    UI.setText($('ha-config-state'), '正在保存 HA 配置…')
     $('ha-config-state').classList.remove('error')
     renderHomeAssistant()
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 8000)
@@ -1519,17 +1588,17 @@
       if (!response.ok || !data.ok) throw Error(data.msg || '保存 HA 配置失败')
       haTokenSet = haTokenSet || !!token
       $('ha-token').value = ''
-      $('ha-token').placeholder = haTokenSet ? '已保存令牌，留空保留；填写新值可替换' : '粘贴 HA 长期访问令牌'
+      UI.setAttr($('ha-token'), 'placeholder', haTokenSet ? '已保存令牌，留空保留；填写新值可替换' : '粘贴 HA 长期访问令牌')
       haConfigDirty = false
       haConnectionConfigured = false
       haConfigSaving = false
       if (await loadHomeAssistant({preserveDrafts: true, forceRefresh: true}))
-        $('ha-config-state').textContent = data.msg || 'HA 连接已保存，正在获取实体'
+        UI.setText($('ha-config-state'), data.msg || 'HA 连接已保存，正在获取实体')
       toast(data.msg || 'HA 连接已保存')
       await refreshStatus()
     } catch (error) {
       console.error('保存 HA 配置失败', error)
-      $('ha-config-state').textContent = error.name === 'AbortError' ? '保存请求超时，请重新读取确认结果' : error.message || '保存 HA 配置失败'
+      UI.setText($('ha-config-state'), error.name === 'AbortError' ? '保存请求超时，请重新读取确认结果' : error.message || '保存 HA 配置失败')
       $('ha-config-state').classList.add('error')
     } finally {
       clearTimeout(timer)
@@ -1548,18 +1617,18 @@
     renderHomeAssistant()
     if ($('ha-selection-save').disabled) return
     if (!/^sensor\.[a-z0-9_]+$/.test(haSelection.stage) || !/^sensor\.[a-z0-9_]+$/.test(haSelection.status)) {
-      $('ha-selection-state').textContent = '请从列表选择当前阶段和打印状态传感器'
+      UI.setText($('ha-selection-state'), '请从列表选择当前阶段和打印状态传感器')
       $('ha-selection-state').classList.add('error')
       return
     }
     if (haSelection.stage === haSelection.status) {
-      $('ha-selection-state').textContent = '当前阶段和打印状态需选择不同实体'
+      UI.setText($('ha-selection-state'), '当前阶段和打印状态需选择不同实体')
       $('ha-selection-state').classList.add('error')
       return
     }
     const submitted = {...haSelection}, generation = haGeneration
     haSelectionSaving = true
-    $('ha-selection-state').textContent = '正在保存实体选择…'
+    UI.setText($('ha-selection-state'), '正在保存实体选择…')
     $('ha-selection-state').classList.remove('error')
     renderHomeAssistant()
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 8000)
@@ -1577,12 +1646,12 @@
       if (!response.ok || !data.ok) throw Error(data.msg || '保存实体选择失败')
       haSelectionSaved = submitted
       haSelectionDirty = false
-      $('ha-selection-state').textContent = data.msg || '实体选择已保存'
+      UI.setText($('ha-selection-state'), data.msg || '实体选择已保存')
       toast(data.msg || '实体选择已保存')
       await refreshStatus()
     } catch (error) {
       console.error('保存 HA 实体选择失败', error)
-      $('ha-selection-state').textContent = error.name === 'AbortError' ? '保存请求超时，请重新读取配置确认结果' : error.message || '保存实体选择失败'
+      UI.setText($('ha-selection-state'), error.name === 'AbortError' ? '保存请求超时，请重新读取配置确认结果' : error.message || '保存实体选择失败')
       $('ha-selection-state').classList.add('error')
     } finally {
       clearTimeout(timer)
@@ -1625,8 +1694,8 @@
         if (timeout !== null) text += '，等待打印条件'
       }
     }
-    if (progress.textContent !== ratio) progress.textContent = ratio
-    if (state.textContent !== text) state.textContent = text
+    if (progress.textContent !== ratio) UI.setText(progress, ratio)
+    if (UI.source(state) !== text) UI.setText(state, text)
   }
   /**
    * 刷新通道卡片高亮、耗材颜色圆点与透明度、打印机状态标签和微动状态
@@ -1653,19 +1722,19 @@
       const color = typeof rawColor === 'string' && /^#[0-9a-f]{6}$/i.test(rawColor) ? rawColor.toUpperCase() : ''
       dot.classList.toggle('is-unknown', !color)
       dot.style.backgroundColor = color
-      dot.title = color ? '耗材颜色 ' + color + (fresh ? '' : ' · 上次读取') : '颜色未知'
-      dot.setAttribute('aria-label', dot.title)
+      UI.setAttr(dot, 'title', color ? '耗材颜色 ' + color + (fresh ? '' : ' · 上次读取') : '颜色未知')
+      UI.setAttr(dot, 'aria-label', UI.attributeSource(dot, 'title'))
       const transparency = $('channel-transparency-' + ch), alpha = S.filament_alpha?.[ch]
       const validAlpha = Number.isInteger(alpha) && alpha >= 0 && alpha <= 255
-      transparency.textContent = '透明度 ' + (validAlpha ? Math.round((255 - alpha) * 100 / 255) + '%' : '—')
-      transparency.title = validAlpha ? transparency.textContent + '（0% 不透明，100% 完全透明）' + (fresh ? '' : ' · 上次读取') : '透明度未知'
-      transparency.setAttribute('aria-label', transparency.title)
+      UI.setText(transparency, '透明度 ' + (validAlpha ? Math.round((255 - alpha) * 100 / 255) + '%' : '—'))
+      UI.setAttr(transparency, 'title', validAlpha ? UI.source(transparency) + '（0% 不透明，100% 完全透明）' + (fresh ? '' : ' · 上次读取') : '透明度未知')
+      UI.setAttr(transparency, 'aria-label', UI.attributeSource(transparency, 'title'))
       card.classList.toggle('is-online', fresh && (mode === 1 || (mode === 2 && filament === 1)))
       card.classList.toggle('is-empty', fresh && mode === 2 && filament === 0)
       badge.classList.toggle('is-current', using)
       badge.classList.toggle('hide', fresh && !selected)
-      badge.textContent = !fresh ? '状态待确认' : selected ? (labels[S.current_channel_state] || '打印机选中') : ''
-      $('channel-filament-' + ch).textContent = !fresh ? '微动状态待确认' : filament === 1 ? '微动 · 有料' : filament === 0 ? '微动 · 无料' : '微动未配置'
+      UI.setText(badge, !fresh ? '状态待确认' : selected ? (labels[S.current_channel_state] || '打印机选中') : '')
+      UI.setText($('channel-filament-' + ch), !fresh ? '微动状态待确认' : filament === 1 ? '微动 · 有料' : filament === 0 ? '微动 · 无料' : '微动未配置')
     }
   }
 
@@ -1695,7 +1764,7 @@
     }
     hallDialogChannel = channel;
     hallDialogPin = config.pin
-    $('hall-dialog-title').textContent = '通道 ' + (channel + 1) + ' · 霍尔检测'
+    UI.setText($('hall-dialog-title'), '通道 ' + (channel + 1) + ' · 霍尔检测')
     $('hall-lower').value = config.lower;
     $('hall-upper').value = config.upper;
     $('hall-timeout').value = config.timeout_s
@@ -1718,7 +1787,7 @@
       timeout_s: Number($('hall-timeout').value)
     }
     if (!validHallConfig(config)) {
-      $('hall-dialog-error').textContent = '下限必须小于上限，数值范围 0～4095，超时范围 0～3600 秒';
+      UI.setText($('hall-dialog-error'), '下限必须小于上限，数值范围 0～4095，超时范围 0～3600 秒');
       $('hall-upper').focus();
       return
     }
@@ -1726,7 +1795,7 @@
     $('hall-dialog-error').textContent = ''
     const controls = [...$('hall-detection-form').querySelectorAll('input,button')]
     controls.forEach(control => control.disabled = true);
-    $('hall-dialog-save').textContent = '保存中…'
+    UI.setText($('hall-dialog-save'), '保存中…')
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 8000)
     try {
       const body = new URLSearchParams({channel: hallDialogChannel, pin: hallDialogPin, ...config})
@@ -1748,12 +1817,12 @@
       toast('霍尔检测设置已保存')
     } catch (error) {
       console.error('保存霍尔检测参数失败', error);
-      $('hall-dialog-error').textContent = error.name === 'AbortError' ? '请求超时，请重试确认保存结果' : error.message || '保存失败，请重试'
+      UI.setText($('hall-dialog-error'), error.name === 'AbortError' ? '请求超时，请重试确认保存结果' : error.message || '保存失败，请重试')
     } finally {
       clearTimeout(timer);
       hallSaving = false;
       controls.forEach(control => control.disabled = false);
-      $('hall-dialog-save').textContent = '保存'
+      UI.setText($('hall-dialog-save'), '保存')
     }
   }
   $('hall-detection-form').addEventListener('submit', saveHallDetection)
@@ -1902,7 +1971,7 @@
     markStatusOffline()
     hallFailed = true
     socketRetryAt = performance.now() + Math.min(30000, 1000 * 2 ** Math.min(socketFailures++, 5))
-    $('data-state').textContent = '重连中'
+    UI.setText($('data-state'), '重连中')
   }
   /**
    * 通过 WebSocket 订阅或立即刷新一类数据
@@ -1945,7 +2014,7 @@
       const socket = new WebSocket(url.href)
       dataSocket = socket
       socketSeenAt = performance.now()
-      $('data-state').textContent = socketFailures ? '重连中' : '连接中'
+      UI.setText($('data-state'), socketFailures ? '重连中' : '连接中')
       socket.onopen = () => {
         if (generation !== dataGeneration || socket !== dataSocket) return
         socket.send(JSON.stringify({type: 'hello', token}))
@@ -1974,7 +2043,7 @@
           if (generation !== dataGeneration || otaBusy) return
           if (socketRequests[packet.type] === request) finishSocketRequest(packet.type)
           socketFailures = 0
-          $('data-state').textContent = '已连接'
+          UI.setText($('data-state'), '已连接')
         } catch (error) {
           console.error('接收 WebSocket 数据失败', error)
           retryDataSocket()
@@ -2021,7 +2090,7 @@
     socketRetryAt = socketFailures = 0
     markStatusOffline()
     hallFailed = true
-    $('data-state').textContent = otaBusy ? '升级期间暂停' : '连接中'
+    UI.setText($('data-state'), otaBusy ? '升级期间暂停' : '连接中')
     pollData()
   }
   /**
@@ -2042,6 +2111,7 @@
       canvas.height = Math.round(height * ratio)
     }
     const ctx = canvas.getContext('2d');
+    const palette = getComputedStyle(document.documentElement)
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, width, height)
     const left = 34, right = width - 5, top = 14, bottom = height - 25
@@ -2075,24 +2145,24 @@
     ctx.lineWidth = 1
     for (const value of [low, Math.round((low + high) / 2), high]) {
       const py = y(value);
-      ctx.strokeStyle = '#2b3342';
+      ctx.strokeStyle = palette.getPropertyValue('--chart-grid');
       ctx.beginPath();
       ctx.moveTo(left, py);
       ctx.lineTo(right, py);
       ctx.stroke()
-      ctx.fillStyle = '#8b93a7';
+      ctx.fillStyle = palette.getPropertyValue('--dim');
       ctx.textAlign = 'right';
       ctx.fillText(String(value), left - 5, py + 3)
     }
-    ctx.fillStyle = '#8b93a7';
+    ctx.fillStyle = palette.getPropertyValue('--dim');
     ctx.textAlign = 'left';
-    ctx.fillText('60 秒前', left, height - 5)
+    ctx.fillText(UI.text('60 秒前'), left, height - 5)
     ctx.textAlign = 'center';
-    ctx.fillText('30 秒前', (left + right) / 2, height - 5)
+    ctx.fillText(UI.text('30 秒前'), (left + right) / 2, height - 5)
     ctx.textAlign = 'right';
-    ctx.fillText('现在', right, height - 5)
+    ctx.fillText(UI.text('现在'), right, height - 5)
     if (!valid.length) {
-      ctx.fillStyle = '#8b93a7';
+      ctx.fillStyle = palette.getPropertyValue('--dim');
       ctx.textAlign = 'center';
       ctx.fillText(emptyText, (left + right) / 2, (top + bottom) / 2)
     }
@@ -2118,26 +2188,26 @@
       })
       for (let i = part.length - 1; i >= 0; i--) ctx.lineTo(x(part[i].age), y(part[i].min))
       ctx.closePath();
-      ctx.fillStyle = '#4da3ff22';
+      ctx.fillStyle = palette.getPropertyValue('--chart-range');
       ctx.fill()
       ctx.beginPath();
       part.forEach((point, i) => {
         if (i) ctx.lineTo(x(point.age), y(point.avg)); else ctx.moveTo(x(point.age), y(point.avg))
       })
-      ctx.strokeStyle = '#68b4ff';
+      ctx.strokeStyle = palette.getPropertyValue('--chart-series');
       ctx.lineWidth = 1.6;
       ctx.stroke()
       if (part.length === 1) {
         ctx.beginPath();
         ctx.arc(x(part[0].age), y(part[0].avg), 2, 0, Math.PI * 2);
-        ctx.fillStyle = '#68b4ff';
+        ctx.fillStyle = palette.getPropertyValue('--chart-series');
         ctx.fill()
       }
     }
     thresholds.forEach((value, index) => {
       const py = y(value), label = (index ? '上限 ' : '下限 ') + value
       ctx.lineWidth = 1;
-      ctx.strokeStyle = index ? '#ffbe70' : '#b9a0ff';
+      ctx.strokeStyle = index ? palette.getPropertyValue('--chart-upper') : palette.getPropertyValue('--chart-lower');
       ctx.setLineDash([5, 4])
       ctx.beginPath();
       ctx.moveTo(left, py);
@@ -2146,11 +2216,11 @@
       ctx.setLineDash([])
       ctx.font = '10px "Segoe UI",sans-serif';
       ctx.textAlign = 'right'
-      const labelY = index ? py - 4 : py + 12, labelWidth = ctx.measureText(label).width
-      ctx.fillStyle = '#161922dd';
+      const labelY = index ? py - 4 : py + 12, labelWidth = ctx.measureText(UI.text(label)).width
+      ctx.fillStyle = palette.getPropertyValue('--chart-tag');
       ctx.fillRect(right - labelWidth - 6, labelY - 10, labelWidth + 6, 13)
       ctx.fillStyle = ctx.strokeStyle;
-      ctx.fillText(label, right - 3, labelY)
+      ctx.fillText(UI.text(label), right - 3, labelY)
     })
   }
   /**
@@ -2195,22 +2265,22 @@
       $('hall-panel-' + ch).classList.toggle('hide', !configured)
       if (!configured) continue
       const current = fresh && entry?.raw != null
-      $('hall-pin-' + ch).textContent = '49E 霍尔 · IO' + pin
-      $('hall-raw-' + ch).textContent = current ? entry.raw : '—'
+      UI.setText($('hall-pin-' + ch), '49E 霍尔 · IO' + pin)
+      UI.setText($('hall-raw-' + ch), current ? entry.raw : '—')
       for (const field of ['avg_1s', 'avg_5s', 'min', 'max', 'avg']) {
         const value = fresh ? entry?.[field] : null
-        $('hall-' + field + '-' + ch).textContent = Number.isFinite(value) ? Math.round(value) : '—'
+        UI.setText($('hall-' + field + '-' + ch), Number.isFinite(value) ? Math.round(value) : '—')
       }
       const state = !fresh && hallAt ? '数据未更新，等待设备连接' :
               !entry || entry.raw == null ? '等待有效采样' : hallMore ? '正在补齐最近一分钟的曲线…' : '最近一分钟 · 折线为均值，阴影为最小至最大值'
-      $('hall-state-' + ch).textContent = state
+      UI.setText($('hall-state-' + ch), state)
       const saved = hallConfigs.get(ch), config = saved?.pin === pin ? saved : null
       const detection = entry?.detection, indicator = $('hall-detection-' + ch)
-      indicator.textContent = hallDetectionText(detection, config, fresh)
+      UI.setText(indicator, hallDetectionText(detection, config, fresh))
       indicator.classList.toggle('is-alarm', fresh && config?.timeout_s > 0 && ['timeout', 'sensor_error'].includes(detection?.state))
       const canvas = $('hall-chart-' + ch)
-      canvas.setAttribute('aria-label', '通道 ' + (ch + 1) + ' 霍尔最近一分钟曲线；' + state + (current ? '；当前 ADC ' + entry.raw : '') +
-              (config ? '；下限 ' + config.lower + '，上限 ' + config.upper : '') + '；' + indicator.textContent)
+      UI.setAttr(canvas, 'aria-label', '通道 ' + (ch + 1) + ' 霍尔最近一分钟曲线；' + state + (current ? '；当前 ADC ' + entry.raw : '') +
+              (config ? '；下限 ' + config.lower + '，上限 ' + config.upper : '') + '；' + UI.source(indicator))
       drawHallChart(canvas, entry, elapsed, '等待采样', config)
     }
   }
@@ -2229,8 +2299,8 @@
         sel.dataset.saved = sel.value
       }
       const st = (fl && typeof fl[i] === 'number') ? fl[i] : -1;
-      if (sel.value === '2' && st >= 0) sel.autoOpt.textContent = '自动(' + (st ? '有料' : '无料') + ')'
-      else sel.autoOpt.textContent = '自动'
+      if (sel.value === '2' && st >= 0) UI.setText(sel.autoOpt, '自动(' + (st ? '有料' : '无料') + ')')
+      else UI.setText(sel.autoOpt, '自动')
     }
   }
   /**
@@ -2358,17 +2428,17 @@
     const test = pullbackTests[motor], active = !!test && test.phase !== 'done'
     const button = $('pullback-test-' + motor), input = $('to' + motor), label = $('pullback-elapsed-' + motor)
     if (!button) return active
-    button.textContent = active ? '停止' : '检测时间'
+    UI.setText(button, active ? '停止' : '检测时间')
     button.classList.toggle('danger', active)
     button.disabled = active ? test.pending || motorPending[motor] != null || test.phase === 'saving' :
             !fresh || occupied || motorPending[motor] != null || input.disabled
     if (active) {
       input.disabled = true
       if (!fresh) test.invalid = true
-      label.textContent = test.phase === 'saving' ? '正在保存检测时间…' :
+      UI.setText(label, test.phase === 'saving' ? '正在保存检测时间…' :
               (test.started ? '已检测 ' + (pullbackElapsed(test) / 1000).toFixed(1) + ' 秒' : test.queued ? '排队等待，尚未计时' : '等待退料启动…') +
-              (!fresh ? ' · 连接中断，可尝试停止' : test.phase === 'stopping' ? ' · 等待停止确认' : '')
-    } else label.textContent = test?.message || ''
+              (!fresh ? ' · 连接中断，可尝试停止' : test.phase === 'stopping' ? ' · 等待停止确认' : ''))
+    } else UI.setText(label, test?.message || '')
     return active
   }
   /**
@@ -2385,20 +2455,20 @@
       document.querySelectorAll('[data-motor="' + i + '"]').forEach(b => {
         const stop = b.dataset.dir === '0'
         b.classList.toggle('hide', testing || (stop ? !occupied : queued || (running && !bufferFeeding)))
-        if (stop) b.textContent = queued ? '取消排队' : '停止'
+        if (stop) UI.setText(b, queued ? '取消排队' : '停止')
         b.disabled = stop ? motorPending[i] === 0 : !fresh || motorPending[i] != null || !!S.lan_ams?.busy
       })
       const el = $('run' + i)
       if (!el) continue
       const left = Math.max(0, (m.remaining_ms || 0) - (performance.now() - statusAt))
-      el.textContent = queued ? (sources[m.queued_source] || '') + ' · 等待' + (m.queued_dir > 0 ? '进料' : '退料') + ' · 排队第 ' + m.queue_position + ' 位' + (fresh ? '' : ' · 状态待确认') :
+      UI.setText(el, queued ? (sources[m.queued_source] || '') + ' · 等待' + (m.queued_dir > 0 ? '进料' : '退料') + ' · 排队第 ' + m.queue_position + ' 位' + (fresh ? '' : ' · 状态待确认') :
               running ? (sources[m.source] || '') + ' · ' + (m.dir > 0 ? '进料' : '退料') +
                       (!fresh ? ' · 状态待确认' : bufferFeeding ? ' · 等待微动恢复' : m.remaining_ms < 0 ? ' · 剩余时间未知' : left > 0 ? ' · 剩余 ' + (left / 1000).toFixed(1) + ' 秒' : ' · 等待停止确认') :
-                      ''
+                      '')
     }
-    $('manual-state').textContent = fresh ? (S.lan_ams?.busy ? '局域网换料中，可停止本次换料' :
+    UI.setText($('manual-state'), fresh ? (S.lan_ams?.busy ? '局域网换料中，可停止本次换料' :
                     '运行电机 ' + S.motor_running + ' / ' + S.motor_limit + ' · 排队 ' + (S.motors || []).filter(m => m.queue_position).length + '，可继续点击其他通道') :
-            '设备状态未更新，请检查连接；仍可尝试停止运行中的电机'
+            '设备状态未更新，请检查连接；仍可尝试停止运行中的电机')
   }
   /**
    * 发送手动电机控制或退料检测请求
@@ -2439,7 +2509,7 @@
    * 更新 WiFi 密码的字符计数，不显示或修改密码内容
    */
   const updateWifiPasswordCount = () => {
-    $('w-pass-count').textContent = `已输入 ${Array.from($('w-pass').value).length} 个字符`
+    UI.setText($('w-pass-count'), `已输入 ${Array.from($('w-pass').value).length} 个字符`)
   }
   $('w-pass').addEventListener('input', updateWifiPasswordCount)
   window.addEventListener('pageshow', updateWifiPasswordCount)
@@ -2449,7 +2519,7 @@
    * 显示扫描状态，持续请求 /api/scan，最长等待 20 秒后渲染可用网络列表
    */
   const doScan = () => {
-    $('scanlist').textContent = '扫描中...'
+    UI.setText($('scanlist'), '扫描中...')
     const started = Date.now();
     /**
      * 轮询一次 WiFi 扫描结果
@@ -2461,7 +2531,7 @@
         if (!response.ok) throw Error('扫描 WiFi 失败')
         if (list.scanning) {
           if (Date.now() - started > 20000) {
-            $('scanlist').textContent = '扫描超时';
+            UI.setText($('scanlist'), '扫描超时');
             return;
           }
           setTimeout(poll, 800);
@@ -2470,15 +2540,16 @@
         const box = $('scanlist');
         box.textContent = ''
         if (!list.length) {
-          box.textContent = '没有扫描到网络';
+          UI.setText(box, '没有扫描到网络');
           return;
         }
         list.forEach((ap) => {
           const d = document.createElement('div');
           const n = document.createElement('span');
-          n.textContent = ap.ssid || '(隐藏)'
+          if (ap.ssid) n.textContent = ap.ssid
+              else UI.setText(n, '(隐藏)')
           const i = document.createElement('i');
-          i.textContent = ap.rssi + ' dBm' + (ap.enc ? ' 加密' : ' 开放')
+          UI.setText(i, ap.rssi + ' dBm' + (ap.enc ? ' 加密' : ' 开放'))
           d.appendChild(n);
           d.appendChild(i)
           d.onclick = () => {
@@ -2529,8 +2600,8 @@
       el.dataset.saved = mdns;
       mdnsLoaded = true
       setStatusAddress('s-mdns', '等待 mDNS 名称更新')
-      $('wd-mdns').textContent = '等待 mDNS 名称更新'
-      $('w-mdns-current').textContent = '等待 mDNS 名称更新'
+      UI.setText($('wd-mdns'), '等待 mDNS 名称更新')
+      UI.setText($('w-mdns-current'), '等待 mDNS 名称更新')
       toast(d.msg || 'mDNS 名称已保存')
     } catch (e) {
       console.error('保存 mDNS 名称失败', e)
@@ -2607,11 +2678,11 @@
     const state = $('wd-state'), link = $('wd-link')
     toastOff()
     $('wifi-done').classList.remove('hide')
-    $('wd-ip').textContent = ip
+    UI.setText($('wd-ip'), ip)
     link.href = base
     link.onclick = () => {
       handoffRun++
-      state.textContent = '若新控制台无法访问，请切回设备连接的 WiFi 后重试'
+      UI.setText(state, '若新控制台无法访问，请切回设备连接的 WiFi 后重试')
     }
     /**
      * 探测设备新地址，收到响应后打开控制台
@@ -2621,10 +2692,10 @@
       if (run !== handoffRun) return
       const elapsed = performance.now() - started
       if (elapsed >= 180000) {
-        state.textContent = '自动跳转超时，请确认已切回设备连接的 WiFi，再手动打开新控制台'
+        UI.setText(state, '自动跳转超时，请确认已切回设备连接的 WiFi，再手动打开新控制台')
         return
       }
-      state.textContent = '等待设备恢复访问，已等待 ' + Math.floor(elapsed / 1000) + ' 秒'
+      UI.setText(state, '等待设备恢复访问，已等待 ' + Math.floor(elapsed / 1000) + ' 秒')
       const ac = new AbortController()
       const to = setTimeout(() => ac.abort(), 2500)
       apiFetch(base + 'api/status', {mode: 'no-cors', cache: 'no-store', signal: ac.signal})
@@ -2634,9 +2705,9 @@
                 const tab = window.open(base, '_blank')
                 if (tab) {
                   tab.opener = null
-                  state.textContent = '已在新标签页打开控制台'
+                  UI.setText(state, '已在新标签页打开控制台')
                 } else {
-                  state.textContent = '正在本页打开新控制台…'
+                  UI.setText(state, '正在本页打开新控制台…')
                   window.location.assign(base)
                 }
               }, (e) => {
@@ -2655,7 +2726,7 @@
         ping()
         return
       }
-      state.textContent = Math.ceil(remaining / 1000) + ' 秒后尝试打开新控制台'
+      UI.setText(state, Math.ceil(remaining / 1000) + ' 秒后尝试打开新控制台')
       setTimeout(countdown, remaining % 1000 || 1000)
     }
     countdown()
@@ -2681,8 +2752,8 @@
     $('apply-project').disabled = !$('project-preview').open || PROJECT_SAVING || !preset || !preset.available || !PROJECT_DIRTY || !ready
     $('cancel-project').disabled = PROJECT_SAVING
     if (PROJECT_SAVING) return
-    $('project-state').textContent = !preset ? '' : !preset.available ? preset.reason :
-            !PROJECT_DIRTY ? '当前已应用此项目' : !ready ? '设备空闲并连接正常后可应用' : '待应用：点击“应用并重启”保存整套配置'
+    UI.setText($('project-state'), !preset ? '' : !preset.available ? preset.reason :
+            !PROJECT_DIRTY ? '当前已应用此项目' : !ready ? '设备空闲并连接正常后可应用' : '待应用：点击“应用并重启”保存整套配置')
   }
   /**
    * 显示所选项目的整套接线
@@ -2691,7 +2762,7 @@
   const renderProjectPreview = () => {
     const preset = PROJECTS.find(p => p.id === $('project-select').value)
     if (preset) {
-      $('project-preview-title').textContent = preset.name + ' · 接线预览'
+      UI.setText($('project-preview-title'), preset.name + ' · 接线预览')
       /**
        * 格式化项目预览引脚，显示虚拟编号、扩展器序号和面板名称
        * @param {number} pin 配置中的引脚编号
@@ -2717,8 +2788,8 @@
         const row = document.createElement('div'), name = document.createElement('span'),
                 text = document.createElement('b')
         row.className = 'kv';
-        name.textContent = label;
-        text.textContent = value
+        UI.setText(name, label);
+        UI.setText(text, value)
         row.append(name, text);
         summary.appendChild(row)
       }
@@ -2726,9 +2797,9 @@
       body.textContent = ''
       preset.pins.forEach((pins, index) => {
         const tr = document.createElement('tr')
-        for (const value of [String(index + 1), ...pins.slice(0, 3).map(pinLabel), pinLabel(pins[4] ?? 255), pinLabel(pins[3] ?? 255)]) {
+        for (const value of [String(index + 1), pinLabel(pins[2] ?? 255), ...pins.slice(0, 2).map(pinLabel), pinLabel(pins[4] ?? 255), pinLabel(pins[3] ?? 255)]) {
           const td = document.createElement('td');
-          td.textContent = value;
+          UI.setText(td, value);
           tr.appendChild(td)
         }
         body.appendChild(tr)
@@ -2753,15 +2824,17 @@
   }
   /**
    * 关闭接线预览并取消待应用选择
-   * 保存期间保持弹窗打开；取消后恢复实际项目、页面滚动和下拉框焦点
+   * 保存期间保持弹窗打开；取消后恢复实际项目，回到网页设置并聚焦项目下拉框
    */
   const closeProjectPreview = () => {
     if (PROJECT_SAVING) return
+    const wasOpen = $('project-preview').open
     $('project-preview').close()
     document.body.classList.remove('project-open')
     PROJECT_DIRTY = false
     $('project-select').value = PROJECT_CURRENT
     updateProjectControls()
+    if (wasOpen && !$('ui-preferences').open) $('ui-preferences').showModal()
     $('project-select').focus()
   }
   $('project-preview').addEventListener('cancel', event => {
@@ -2770,7 +2843,7 @@
   })
   /**
    * 选择项目并弹出接线预览
-   * 选择“自定义”时恢复当前选择；仅弹窗中的应用按钮提交配置
+   * 选择“自定义”时恢复当前选择；用预览替换网页设置弹窗，仅应用按钮提交配置
    */
   const selectProject = () => {
     if (!PROJECTS.some(p => p.id === $('project-select').value)) {
@@ -2779,7 +2852,10 @@
     }
     PROJECT_DIRTY = $('project-select').value !== PROJECT_CURRENT
     renderProjectPreview()
-    if (!$('project-preview').open) $('project-preview').showModal()
+    if (!$('project-preview').open) {
+      $('ui-preferences').close()
+      $('project-preview').showModal()
+    }
     document.body.classList.add('project-open')
     $('project-preview').querySelector('.project-preview-body').scrollTop = 0
     updateProjectControls()
@@ -2797,11 +2873,11 @@
       PROJECTS = d.projects || []
       const select = $('project-select');
       select.textContent = ''
-      select.add(new Option(PROJECTS.length ? '自定义' : '自定义（暂无预设）', ''))
+      select.add(UI.option(PROJECTS.length ? '自定义' : '自定义（暂无预设）', ''))
       for (const preset of PROJECTS) {
-        const option = new Option(preset.name + (preset.available ? '' : '（不兼容）'), preset.id)
+        const option = preset.available ? new Option(preset.name, preset.id) : UI.option(preset.name + '（不兼容）', preset.id)
         option.disabled = !preset.available;
-        option.title = preset.reason || '';
+        UI.setAttr(option, 'title', preset.reason || '');
         select.add(option)
       }
       PROJECT_LOADED = true
@@ -2809,7 +2885,7 @@
     } catch (e) {
       console.error('读取项目预设失败', e)
       $('project-select').textContent = '';
-      $('project-select').add(new Option('读取失败，请刷新页面', ''))
+      $('project-select').add(UI.option('读取失败，请刷新页面', ''))
       toast(e.message)
     }
   }
@@ -2824,7 +2900,7 @@
     if ($('apply-project').disabled) return
     PROJECT_SAVING = true;
     updateProjectControls()
-    $('project-state').textContent = '正在保存项目配置…'
+    UI.setText($('project-state'), '正在保存项目配置…')
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 12000)
     try {
       const {response: r, data: d} = await apiJson('/api/projects', {
@@ -2832,8 +2908,8 @@
         body: new URLSearchParams({id: $('project-select').value}).toString(), signal: ac.signal
       })
       if (!r.ok || !d.ok) throw Error(d.msg || '项目保存失败')
-      $('apply-project').textContent = '正在重启…'
-      $('project-state').textContent = d.msg
+      UI.setText($('apply-project'), '正在重启…')
+      UI.setText($('project-state'), d.msg)
       toast(d.msg)
       setTimeout(() => location.reload(), 3500)
     } catch (e) {
@@ -2841,7 +2917,7 @@
       PROJECT_SAVING = false;
       updateProjectControls()
       const message = e.name === 'AbortError' ? '请求超时，请刷新确认设备配置' : e.message || '项目保存失败'
-      $('project-state').textContent = message;
+      UI.setText($('project-state'), message);
       toast(message, 6000)
     } finally {
       clearTimeout(timer)
@@ -2890,10 +2966,10 @@
       for (const op of sel.options) {
         const uses = op.value === '255' ? [] : (BUS_USES[op.value] || []).slice()
         for (const role of keys) if (op.value !== '255' && $('bus-' + role).value === op.value) uses.push('BambuBus ' + role.toUpperCase())
-        op.textContent = op.dataset.label + (op.title ? ' ⚠' : '') + (uses.length ? '（' + uses.join('、') + '）' : '')
+        UI.setText(op, op.dataset.label + (op.title ? ' ⚠' : '') + (uses.length ? '（' + uses.join('、') + '）' : ''))
       }
-      sel.title = sel.selectedOptions[0]?.title || ''
-      if (sel.title) warnings.push(sel.title)
+      UI.setAttr(sel, 'title', UI.attributeSource(sel.selectedOptions[0], 'title') || '')
+      if (sel.title) warnings.push(UI.attributeSource(sel, 'title'))
       if (sel.value === '') missing = true
       if (sel.value === '255') continue
       if (seen.has(sel.value)) duplicate = true
@@ -2909,15 +2985,15 @@
     const ready = statusAt > 0 && performance.now() - statusAt < 4000 && S?.maintenance === true
     const invalid = missing || duplicate || conflict || rxNone !== txNone || (lan && (!timing || (!empty && !credentials)))
     $('save-bus').disabled = !BUS_READY || BUS_SAVING || !ready || invalid
-    $('save-bus').textContent = lan ? '保存通信配置并重启' : '保存总线配置并重启'
+    UI.setText($('save-bus'), lan ? '保存通信配置并重启' : '保存总线配置并重启')
     $('pair-lan').disabled = $('save-bus').disabled || !credentials
     for (const id of ['r1', 'r2', 'bus-rx', 'bus-tx', 'bus-de', 'lan-ip', 'lan-code', 'lan-serial', 'lan-feed-ms', 'lan-nozzle-temp'])
       $(id).disabled = !BUS_READY || BUS_SAVING || !!S?.lan_ams?.busy
-    $('bus-state').textContent = !BUS_READY ? '正在读取总线配置…' : BUS_SAVING ? '正在保存通信配置…' : rxNone !== txNone ? 'RX/TX 必须同时配置或同时为无' : duplicate ? 'RX、TX、DE 不能重复' :
+    UI.setText($('bus-state'), !BUS_READY ? '正在读取总线配置…' : BUS_SAVING ? '正在保存通信配置…' : rxNone !== txNone ? 'RX/TX 必须同时配置或同时为无' : duplicate ? 'RX、TX、DE 不能重复' :
             conflict ? '所选 GPIO 已被通道、总微动或 I2C 占用，请先修改并保存对应接线' : missing ? '请选择完整接线' :
                     lan && !timing ? '进料时间为 100～29999 毫秒，温度为 170～300 ℃' : lan && !empty && !credentials ? '请填写有效 IP、8 位访问码和打印机序列号' :
                             !ready ? '设备空闲并连接正常后可保存' : lan ? (empty ? '可先保存局域网模式，再填写三个字段配对' : '配置将在保存并重启后生效') :
-                                    warnings.join(' ') || '模式与引脚将在保存并重启后生效'
+                                    warnings.join(' ') || '模式与引脚将在保存并重启后生效')
     renderLanStatus()
   }
   /**
@@ -2978,14 +3054,14 @@
       sel.textContent = '';
       sel.disabled = !BUS_READY
       if (key !== 'de') {
-        const none = new Option('无', '255');
+        const none = UI.option('无', '255');
         none.dataset.label = '无';
         sel.add(none)
       }
       for (const pin of b.pins || []) {
-        const op = new Option(pin.label, pin.id);
+        const op = UI.option(pin.label, pin.id);
         op.dataset.label = pin.label;
-        op.title = pin.warning_text || '';
+        UI.setAttr(op, 'title', pin.warning_text || '');
         sel.add(op)
       }
       sel.value = String(b[key])
@@ -2999,8 +3075,8 @@
     $('lan-nozzle-temp').value = lan.nozzle_temp ?? 250
     const channel = $('lan-channel');
     channel.textContent = '';
-    channel.add(new Option('未知 / 需确认', '-1'))
-    for (let ch = 0; ch < d.channels; ch++) channel.add(new Option('通道 ' + (ch + 1), ch))
+    channel.add(UI.option('未知 / 需确认', '-1'))
+    for (let ch = 0; ch < d.channels; ch++) channel.add(UI.option('通道 ' + (ch + 1), ch))
     LAN_CHANNEL_DIRTY = false
     updateBusLabels()
   }
@@ -3034,14 +3110,14 @@
         body: body.toString(), signal: ac.signal
       })
       if (!r.ok || !d.ok) throw Error(d.msg || '保存失败')
-      $('bus-state').textContent = d.msg;
+      UI.setText($('bus-state'), d.msg);
       toast(d.msg, 12000)
       setTimeout(() => location.reload(), 3500)
     } catch (e) {
       console.error('保存打印机连接配置失败', e)
       BUS_SAVING = false;
       updateBusLabels();
-      $('bus-state').textContent = e.name === 'AbortError' ? '请求超时，请刷新确认是否已保存' : e.message || '连接中断，请重新读取确认是否保存';
+      UI.setText($('bus-state'), e.name === 'AbortError' ? '请求超时，请刷新确认是否已保存' : e.message || '连接中断，请重新读取确认是否保存');
       toast($('bus-state').textContent, 8000)
     } finally {
       clearTimeout(timer)
@@ -3061,10 +3137,10 @@
     $('lan-cancel').disabled = !selected || !lan?.enabled || LAN_ACTION_PENDING || BUS_SAVING
     if (!LAN_CHANNEL_DIRTY && document.activeElement !== $('lan-channel')) $('lan-channel').value = String(lan?.current_channel ?? -1)
     const current = lan?.current_channel >= 0 ? ' · 当前通道 ' + (lan.current_channel + 1) : ' · 当前装料通道待确认'
-    $('lan-state').textContent = !lan?.enabled ? '保存并重启后启用局域网' : !fresh ? '设备状态未更新，可尝试停止局域网换料' :
+    UI.setText($('lan-state'), !lan?.enabled ? '保存并重启后启用局域网' : !fresh ? '设备状态未更新，可尝试停止局域网换料' :
             (lan.state || (!lan.connected ? '等待连接' : !lan.paired ? '已连接，等待打印机状态' : '已配对')) +
             (lan.paired ? current : '') + (lan.target_channel >= 0 && lan.busy ? ' → 通道 ' + (lan.target_channel + 1) : '') +
-            (lan.error ? ' · ' + lan.error : '')
+            (lan.error ? ' · ' + lan.error : ''))
   }
 
   /**
@@ -3131,22 +3207,22 @@
       for (const op of sel.options) {
         const uses = (PCF_USES[op.value] || []).slice()
         if (!isNone && op.value === sel.value) uses.push(sel === sda ? 'I2C SDA' : 'I2C SCL')
-        op.textContent = op.dataset.label + (op.title ? ' ⚠' : '') + (uses.length ? '（' + uses.join('、') + '）' : '')
+        UI.setText(op, op.dataset.label + (op.title ? ' ⚠' : '') + (uses.length ? '（' + uses.join('、') + '）' : ''))
       }
-      sel.title = sel.selectedOptions[0]?.title || ''
-      if (!isNone && sel.title) warnings.push(sel.title)
+      UI.setAttr(sel, 'title', UI.attributeSource(sel.selectedOptions[0], 'title') || '')
+      if (!isNone && sel.title) warnings.push(UI.attributeSource(sel, 'title'))
       if (!isNone && (PCF_USES[sel.value] || []).some(u => u.indexOf('通道') === 0 || u === '五通总微动')) channelConflict = true
       if (!isNone && (BUS_APPLIED[sel.value] || []).length) busConflict = true
     }
     $('save-pcf').disabled = PCF_SAVING || half || duplicate || busConflict
     const hint = warnings.join(' ')
-    $('pcf-state').textContent = half ? 'SDA 和 SCL 必须同时配置，或同时选择“无”' :
+    UI.setText($('pcf-state'), half ? 'SDA 和 SCL 必须同时配置，或同时选择“无”' :
             duplicate ? 'SDA 和 SCL 不能相同' :
                     busConflict ? '所选 GPIO 已被 BambuBus 占用，请先修改并保存总线接线' :
                             hint ? hint :
                                     channelConflict ? 'SDA/SCL 占用了通道或总微动引脚，保存时会清空对应接线' :
                                             changed ? (configured ? '保存后启用 I2C 总线，可用 PCF8575 扩展脚并重启' : '保存后关闭 I2C 总线，扩展脚会被清空并重启') :
-                                                    configured ? 'I2C 总线已配置，保存后重启生效' : 'I2C 总线未配置；同时选择 SDA、SCL 后保存启用'
+                                                    configured ? 'I2C 总线已配置，保存后重启生效' : 'I2C 总线未配置；同时选择 SDA、SCL 后保存启用')
   }
   /**
    * 渲染 I2C 总线配置
@@ -3161,13 +3237,13 @@
     for (const key of ['sda', 'scl']) {
       const sel = $('pcf-' + key);
       sel.textContent = ''
-      const none = new Option('无', '255');
+      const none = UI.option('无', '255');
       none.dataset.label = '无';
       sel.add(none)
       for (const pin of p.pins || []) {
-        const op = new Option(pin.label, pin.id);
+        const op = UI.option(pin.label, pin.id);
         op.dataset.label = pin.label;
-        op.title = pin.warning_text || '';
+        UI.setAttr(op, 'title', pin.warning_text || '');
         sel.add(op)
       }
       sel.value = String(p[key] ?? 255)
@@ -3186,7 +3262,7 @@
     const sdaNone = pcfPinIsNone($('pcf-sda'))
     const configured = !sdaNone
     const changed = configured !== PCF_DEV_ENABLED
-    if (changed && !confirm(configured ? '保存 I2C 总线配置：会清空与 SDA/SCL 冲突的通道引脚并重启，确定继续？' : '关闭 I2C 总线：会清空所有 PCF8575 扩展脚并重启，确定继续？')) return
+    if (changed && !confirm(UI.text(configured ? '保存 I2C 总线配置：会清空与 SDA/SCL 冲突的通道引脚并重启，确定继续？' : '关闭 I2C 总线：会清空所有 PCF8575 扩展脚并重启，确定继续？'))) return
     PCF_SAVING = true;
     updatePcfLabels()
     $('pcf-sda').disabled = $('pcf-scl').disabled = true
@@ -3198,14 +3274,14 @@
         body: body.toString()
       })
       if (!r.ok || !d.ok) throw Error(d.msg || '保存失败')
-      $('pcf-state').textContent = d.msg;
+      UI.setText($('pcf-state'), d.msg);
       toast(d.msg, 12000)
     } catch (e) {
       console.error('保存 I2C 配置失败', e)
       PCF_SAVING = false;
       updatePcfLabels()
       $('pcf-sda').disabled = $('pcf-scl').disabled = !BUS_READY
-      $('pcf-state').textContent = e.message || '连接中断，请重新读取确认是否保存';
+      UI.setText($('pcf-state'), e.message || '连接中断，请重新读取确认是否保存');
       toast($('pcf-state').textContent, 8000)
     }
   }
@@ -3238,20 +3314,20 @@
     const sel = document.createElement('select');
     sel.id = id
     if (allowNone) {
-      const none = new Option('无', 255);
+      const none = UI.option('无', 255);
       sel.appendChild(none)
     }
     for (let i = 0; i < options.length; i++) {
-      const p = options[i], op = new Option(p.label, p.id);
+      const p = options[i], op = UI.option(p.label, p.id);
       op.dataset.baseLabel = p.label
       op.dataset.warning = p.warning ? '1' : '0'
-      op.title = p.warning_text || ''
-      if (p.warning) op.textContent += ' ⚠'
+      UI.setAttr(op, 'title', p.warning_text || '')
+      if (p.warning) UI.setText(op, UI.source(op) + ' ⚠')
       sel.appendChild(op)
     }
     sel.value = String(value)
     if (sel.selectedIndex < 0) {
-      const missing = new Option('请选择引脚', '');
+      const missing = UI.option('请选择引脚', '');
       missing.disabled = true;
       sel.insertBefore(missing, sel.firstChild);
       sel.value = ''
@@ -3272,7 +3348,7 @@
    * @return {Array<Array<string>>} 控件 ID 与用途名称列表
    */
   const ioChannelFields = (channel, clutch = IO_RENDERED_CLUTCH) => {
-    const label = '通道' + (channel + 1)
+    const label = (channel + 1)
     return [...(clutch ? [['io-clutch' + channel, label + '离合']] :
             [['io-mf' + channel, label + '进料'], ['io-mb' + channel, label + '退料']]),
       ['io-sw' + channel, label + '进料微动'], ['io-buffer' + channel, label + '缓冲微动'], ['io-h' + channel, label + '霍尔']]
@@ -3307,16 +3383,16 @@
       for (let k = 0; k < options.length; k++) {
         const op = options[k], pin = +op.value;
         if (pin === 255) {
-          op.textContent = '无';
+          UI.setText(op, '无');
           continue
         }
         let label = op.dataset.baseLabel || op.textContent;
         if (op.dataset.warning === '1') label += ' ⚠'
         if (uses[pin] && uses[pin].length) label += ' (' + uses[pin].join('、') + ')'
-        op.textContent = label
+        UI.setText(op, label)
       }
       const selected = selects[i].selectedOptions[0];
-      selects[i].title = selected ? selected.title : ''
+      UI.setAttr(selects[i], 'title', selected ? UI.attributeSource(selected, 'title') : '')
     }
   }
   /**
@@ -3328,9 +3404,9 @@
     const fresh = !!statusAt && performance.now() - statusAt < 3000
     const valid = fresh && sw && (sw.pressed === 0 || sw.pressed === 1)
     const draft = sw && (String(sw.pin) !== $('io-switch').value || String(sw.active_level) !== $('total-switch-level').value)
-    el.textContent = !fresh || !sw ? '状态待确认' : sw.pin === 255 ? '未配置' :
-            !valid ? '输入不可用' : sw.pressed === 1 ? '已压下' : '未压下'
-    if (fresh && draft) el.textContent += '（当前生效配置）'
+    UI.setText(el, !fresh || !sw ? '状态待确认' : sw.pin === 255 ? '未配置' :
+            !valid ? '输入不可用' : sw.pressed === 1 ? '已压下' : '未压下')
+    if (fresh && draft) UI.setText(el, UI.source(el) + '（当前生效配置）')
     el.style.color = valid && sw.pin !== 255 && sw.pressed === 1 ? 'var(--ok)' : 'var(--dim)'
   }
   /**
@@ -3376,14 +3452,14 @@
               return includeTotalParameters && invalid
             })
     renderTotalSwitchStatus()
-    $('io-state').textContent = invalidSwitch ? '请选择压下电平，进料时长须为 1～29999 毫秒的整数' :
+    UI.setText($('io-state'), invalidSwitch ? '请选择压下电平，进料时长须为 1～29999 毫秒的整数' :
             invalidInterval ? '间隔时间须为 1～29999 毫秒的整数' :
             invalidPauseTimeout ? '持续压下暂停超时须为 1～3600 秒的整数' :
             invalidClutch ? '请选择离合闭合电平，吸合和释放延时须为 0～2000 毫秒的整数' :
             missing ? '请为所有启用通道选择引脚或“无”' :
             duplicate ? '存在重复引脚，请修改后再保存' :
                     unset.length ? '通道 ' + unset.join('、') + (IO_RENDERED_CLUTCH ? ' 缺少共享电机或离合接线，无法进退料' : ' 的电机引脚是「无」，这些通道无法进退料') :
-                            '配置可提交；保存前请确认设备处于空闲状态'
+                            '配置可提交；保存前请确认设备处于空闲状态')
     $('io-state').classList.toggle('error', duplicate || missing || invalidSwitch || invalidInterval || invalidPauseTimeout || invalidClutch)
   }
   /**
@@ -3429,23 +3505,22 @@
     $('total-switch-pause-timeout-s').value = String(d.total_switch_pause_timeout_s ?? 5)
     for (const id of ['total-switch-level', 'total-switch-feed-ms', 'total-switch-repeat', 'total-switch-interval-ms', 'total-switch-pause-timeout-s']) $(id).disabled = false
     $('save-total-switch').disabled = false
-    $('total-switch-save-state').textContent = '设置已加载'
+    UI.setText($('total-switch-save-state'), '设置已加载')
     const body = $('iobody');
     body.textContent = ''
     const table = body.closest('table'), inputs = ['进料微动', '缓冲微动', '霍尔 ADC']
     const labels = [...(IO_RENDERED_CLUTCH ? ['进退料（离合 IO）'] : ['进料', '退料']), ...inputs]
-    const headings = ['通道', ...(IO_RENDERED_CLUTCH ? ['进退料（离合 IO）'] : ['进料', '', '退料']),
-      '进料微动(自吸和耗材在线检测)', ...inputs.slice(1)]
+    const headings = ['通道', '进料微动(自吸和耗材在线)', ...(IO_RENDERED_CLUTCH ? ['进退料（离合 IO）'] : ['进料', '', '退料']), ...inputs.slice(1)]
     table.classList.toggle('clutch-layout', IO_RENDERED_CLUTCH)
     table.tHead.rows[0].replaceChildren(...headings.map(label => {
       const th = document.createElement('th')
-      th.textContent = label
-      if (!label) th.setAttribute('aria-label', '交换进退料引脚')
+      UI.setText(th, label)
+      if (!label) UI.setAttr(th, 'aria-label', '交换进退料引脚')
       return th
     }))
     for (let i = 0; i < IO_CHANNELS; i++) {
       const tr = document.createElement('tr'), td = document.createElement('td');
-      td.textContent = i + 1;
+      UI.setText(td, i + 1);
       tr.appendChild(td)
       const values = d.io || {}, motors = values.motor || [], sw = values.microswitch || [];
       // 电机引脚允许选「无」：留空表示该通道暂时不接电机
@@ -3454,13 +3529,13 @@
         ioMakeSelect('io-sw' + i, sw[i] ?? 255, true), ioMakeSelect('io-buffer' + i, values.buffer_switch?.[i] ?? 255, true),
         ioMakeSelect('io-h' + i, values.hall?.[i] ?? 255, true, IO_HALL_PIN_OPTIONS)]
       for (let k = 0; k < cells.length; k++) {
-        if (!IO_RENDERED_CLUTCH && k === 1) {
+        if (!IO_RENDERED_CLUTCH && k === 2) {
           const swapCell = document.createElement('td'), swap = document.createElement('button')
           swapCell.className = 'io-swap-cell';
           swap.type = 'button';
           swap.textContent = '⇄'
-          swap.title = '交换通道 ' + (i + 1) + ' 的进料和退料 IO';
-          swap.setAttribute('aria-label', swap.title)
+          UI.setAttr(swap, 'title', '交换通道 ' + (i + 1) + ' 的进料和退料 IO');
+          UI.setAttr(swap, 'aria-label', UI.attributeSource(swap, 'title'))
           swap.onclick = () => swapMotorIo(i)
           swapCell.appendChild(swap);
           tr.appendChild(swapCell)
@@ -3472,7 +3547,7 @@
       }
       body.appendChild(tr)
     }
-    $('io-state').textContent = '配置已加载'
+    UI.setText($('io-state'), '配置已加载')
     updateIoWarnings()
   }
   /**
@@ -3538,7 +3613,7 @@
     captureIoDraft()
     IO_DRAFT.channels = Number($('p-ams').value) * 4
     renderIoConfig(IO_DRAFT)
-    $('ams-hint').textContent = '待保存：' + $('p-ams').value + ' 个 AMS，共 ' + IO_CHANNELS + ' 通道；请在下方配置引脚后保存数量与引脚，减少数量会停止并移除停用通道的排队动作'
+    UI.setText($('ams-hint'), '待保存：' + $('p-ams').value + ' 个 AMS，共 ' + IO_CHANNELS + ' 通道；请在下方配置引脚后保存数量与引脚，减少数量会停止并移除停用通道的排队动作')
   }
   /**
    * 仅保存五通总微动引脚和运行参数
@@ -3556,7 +3631,7 @@
             ($('total-switch-repeat').value !== '1' || (/^\d+$/.test(interval) && Number(interval) >= 1 && Number(interval) <= 29999)) &&
             /^\d+$/.test($('total-switch-pause-timeout-s').value) && Number($('total-switch-pause-timeout-s').value) >= 1 && Number($('total-switch-pause-timeout-s').value) <= 3600
     if (!valid) {
-      $('total-switch-save-state').textContent = '请检查压下电平、补料时长、间隔时间和暂停超时'
+      UI.setText($('total-switch-save-state'), '请检查压下电平、补料时长、间隔时间和暂停超时')
       $('total-switch-save-state').classList.add('error')
       return
     }
@@ -3579,7 +3654,7 @@
         IO_DRAFT.total_switch_pause_timeout_s = $('total-switch-pause-timeout-s').value
         TOTAL_SWITCH_DIRTY = false
         IO_DIRTY = CHANNEL_IO_DIRTY
-        $('total-switch-save-state').textContent = '五通总微动配置已保存'
+        UI.setText($('total-switch-save-state'), '五通总微动配置已保存')
         $('total-switch-save-state').classList.remove('error')
       }
     } finally {
@@ -3596,7 +3671,7 @@
     if (!IO_DRAFT || IO_SAVING || $('save-io').disabled) return
     updateIoWarnings(false, false)
     if ($('io-state').classList.contains('error')) {
-      toast($('io-state').textContent)
+      toast(UI.source($('io-state')))
       return
     }
     captureIoDraft()
@@ -3663,7 +3738,7 @@
     if (!serial || !version || !state) return
     const saving = $('ams-identity-' + index).dataset.saving === '1'
     const dirty = serial.value !== serial.dataset.saved || version.value !== version.dataset.saved
-    state.textContent = saving ? '正在保存…' : dirty ? '有未保存修改' : serial.value ? '已保存 · 自定义后缀' : '已保存 · 自动生成'
+    UI.setText(state, saving ? '正在保存…' : dirty ? '有未保存修改' : serial.value ? '已保存 · 自定义后缀' : '已保存 · 自动生成')
   }
   /**
    * 按已保存的启用数量显示各 AMS 身份
@@ -3680,7 +3755,7 @@
         card = document.createElement('div');
         card.className = 'ams-identity';
         card.id = 'ams-identity-' + index
-        card.innerHTML = `<h3>AMS ${index + 1} <small>（编号 ${index}）</small></h3>
+        UI.setHtml(card, `<h3>AMS ${index + 1} <small>（编号 ${index}）</small></h3>
         <div class="hint" id="ams-identity-enabled-${index}"></div>
         <label for="p-effective-serial-${index}">实际完整序列号</label>
         <output id="p-effective-serial-${index}"></output>
@@ -3689,7 +3764,7 @@
         <label for="p-ams-version-${index}">AMS 版本</label>
         <input id="p-ams-version-${index}" maxlength="15" inputmode="decimal" autocomplete="off">
         <button id="save-ams-identity-${index}">保存此 AMS</button>
-        <div class="hint" id="ams-identity-state-${index}" role="status"></div>`
+        <div class="hint" id="ams-identity-state-${index}" role="status"></div>`)
         $('ams-identities').appendChild(card)
         $('p-serial-' + index).oninput = e => {
           e.target.value = e.target.value.toUpperCase();
@@ -3708,8 +3783,8 @@
         version.value = entry.ams_version;
         version.dataset.saved = version.value
       }
-      $('p-effective-serial-' + index).textContent = entry.effective_serial || '待读取'
-      $('ams-identity-enabled-' + index).textContent = entry.enabled ? '已启用' : '未启用 · 配置保留'
+      UI.setText($('p-effective-serial-' + index), entry.effective_serial || '待读取')
+      UI.setText($('ams-identity-enabled-' + index), entry.enabled ? '已启用' : '未启用 · 配置保留')
       updateAmsIdentityState(index)
     }
   }
@@ -3728,7 +3803,7 @@
         const group = document.createElement('section');
         group.className = 'channel-group'
         const heading = document.createElement('h3');
-        heading.textContent = 'AMS ' + (Math.floor(i / 4) + 1) + ' · 通道 ' + (i + 1) + '–' + Math.min(i + 4, d.channels)
+        UI.setText(heading, 'AMS ' + (Math.floor(i / 4) + 1) + ' · 通道 ' + (i + 1) + '–' + Math.min(i + 4, d.channels))
         grid = document.createElement('div');
         grid.className = 'channel-grid';
         group.append(heading, grid);
@@ -3739,7 +3814,7 @@
       card.className = 'channel-card'
       card.dataset.channel = i;
       card.dataset.hallPin = d.io?.hall?.[i] ?? 255
-      card.innerHTML = `<div class="channel-heading"><h4>通道 ${i + 1}<span class="channel-color is-unknown" id="channel-color-${i}" role="img" aria-label="颜色未知" title="颜色未知"></span><span class="channel-transparency" id="channel-transparency-${i}" aria-label="透明度未知" title="透明度未知">透明度 —</span></h4><span class="channel-badge" id="channel-state-${i}">状态待确认</span></div>
+      UI.setHtml(card, `<div class="channel-heading"><h4>通道 ${i + 1}<span class="channel-color is-unknown" id="channel-color-${i}" role="img" aria-label="颜色未知" title="颜色未知"></span><span class="channel-transparency" id="channel-transparency-${i}" aria-label="透明度未知" title="透明度未知">透明度 —</span></h4><span class="channel-badge" id="channel-state-${i}">状态待确认</span></div>
       <div class="channel-filament" id="channel-filament-${i}">微动状态待确认</div>
       <div class="hall-panel${Number(card.dataset.hallPin) === 255 ? ' hide' : ''}" id="hall-panel-${i}">
       <div class="hall-reading"><div class="hall-heading"><span id="hall-pin-${i}">49E 霍尔</span><button type="button" id="hall-settings-${i}" aria-haspopup="dialog" aria-label="通道 ${i + 1} 霍尔检测设置">检测设置</button></div><div><b id="hall-raw-${i}">—</b><small>ADC</small></div></div>
@@ -3753,13 +3828,13 @@
       <div><div class="pullback-heading"><label for="to${i}">退料超时（秒）</label><button type="button" class="field-help" id="pullback-help-${i}"
       aria-label="通道 ${i + 1} 退料时间检测说明" aria-expanded="false" aria-controls="pullback-help-text-${i}">?</button></div>
       <div class="pullback-controls" id="timeout-label-${i}"></div><div class="pullback-elapsed" id="pullback-elapsed-${i}"></div></div>
-      <div class="hint pullback-help hide" id="pullback-help-text-${i}">进料成功后点击“检测时间”，开始退料并计时；耗材退出五通后点击“停止”，检测时间会向上取整填入前面的退料超时并自动保存。最多退料约 30 秒，不足 3 秒不保存。</div></div>`
+      <div class="hint pullback-help hide" id="pullback-help-text-${i}">进料成功后点击“检测时间”，开始退料并计时；耗材退出五通后点击“停止”，检测时间会向上取整填入前面的退料超时并自动保存。最多退料约 30 秒，不足 3 秒不保存。</div></div>`)
       grid.appendChild(card)
       $('hall-settings-' + i).onclick = () => openHallDetection(i)
       const sel = document.createElement('select');
       sel.id = 'cm' + i
       for (let k = 0; k < CH_STATUS_NAMES.length; k++) {
-        const option = new Option(CH_STATUS_NAMES[k], k)
+        const option = UI.option(CH_STATUS_NAMES[k], k)
         if (k === 2) sel.autoOpt = option
         sel.appendChild(option)
       }
@@ -3781,7 +3856,7 @@
       const detect = document.createElement('button');
       detect.id = 'pullback-test-' + i;
       detect.type = 'button';
-      detect.textContent = '检测时间'
+      UI.setText(detect, '检测时间')
       detect.setAttribute('aria-describedby', 'pullback-elapsed-' + i)
       detect.onclick = () => togglePullbackTest(i);
       $('timeout-label-' + i).appendChild(detect)
@@ -3794,7 +3869,7 @@
       actions.className = 'acts'
       for (const [dir, label] of [[1, '进料'], [-1, '退料'], [0, '停止']]) {
         const button = document.createElement('button');
-        button.textContent = label;
+        UI.setText(button, label);
         button.dataset.motor = i;
         button.dataset.dir = dir
         if (!dir) button.className = 'danger hide'
@@ -3826,7 +3901,7 @@
     fields.disabled = save.disabled = true
     fields.classList.add('hide')
     message.classList.remove('error')
-    message.textContent = '正在读取参数…'
+    UI.setText(message, '正在读取参数…')
     dialog.showModal()
     try {
       const {response, data: d} = await apiJson('/api/settings', {cache: 'no-store'})
@@ -3840,7 +3915,7 @@
         if (el.tagName === 'SELECT') {
           el.querySelector('[data-custom-value]')?.remove()
           if (![...el.options].some(option => option.value === text)) {
-            const option = new Option(key === 'motor_limit' ? text : `${text} ms`, text)
+            const option = UI.option(key === 'motor_limit' ? text : `${text} ms`, text)
             option.dataset.customValue = '1'
             el.add(option)
           }
@@ -3848,7 +3923,7 @@
         el.value = el.dataset.saved = text
       }
       $('motor-limit').disabled = clutch
-      $('motor-limit-hint').textContent = clutch ? '电磁离合模式：一次驱动一个通道' : ''
+      UI.setText($('motor-limit-hint'), clutch ? '电磁离合模式：一次驱动一个通道' : '')
       fields.classList.remove('hide')
       fields.disabled = save.disabled = false
       message.textContent = ''
@@ -3856,7 +3931,7 @@
       console.error('读取通道设置失败', e)
       if (dialog.open && request === channelSettingsRequest) {
         message.classList.add('error')
-        message.textContent = e.message || '读取设置失败，请关闭后重试'
+        UI.setText(message, e.message || '读取设置失败，请关闭后重试')
       }
     }
   }
@@ -3883,7 +3958,7 @@
     const save = $('channel-settings-save'), cancel = $('channel-settings-cancel'), message = $('channel-settings-message')
     fields.disabled = save.disabled = cancel.disabled = true
     message.classList.remove('error')
-    message.textContent = '正在保存…'
+    UI.setText(message, '正在保存…')
     try {
       const {response, data: d} = await apiJson('/api/channel/options', {
         method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body
@@ -3895,7 +3970,7 @@
     } catch (e) {
       console.error('保存通道设置失败', e)
       message.classList.add('error')
-      message.textContent = e.message || '保存失败，请重试'
+      UI.setText(message, e.message || '保存失败，请重试')
     } finally {
       fields.disabled = save.disabled = cancel.disabled = false
     }
@@ -3915,7 +3990,7 @@
         if (validHallConfig(config)) hallConfigs.set(channel, {...config, pin: d.io?.hall?.[channel] ?? 255})
       })
       $('p-ams').value = d.ams
-      $('ams-hint').textContent = d.ams + ' 个 AMS，共 ' + d.channels + ' 通道；新增通道请先在下方配置引脚，再保存'
+      UI.setText($('ams-hint'), d.ams + ' 个 AMS，共 ' + d.channels + ' 通道；新增通道请先在下方配置引脚，再保存')
       IO_DRAFT = JSON.parse(JSON.stringify(d));
       IO_DIRTY = false
       CHANNEL_IO_DIRTY = false
@@ -4012,7 +4087,7 @@
       serial.dataset.saved = serialValue
       version.value = versionValue;
       version.dataset.saved = versionValue
-      $('p-effective-serial-' + index).textContent = '已保存，正在读取…'
+      UI.setText($('p-effective-serial-' + index), '已保存，正在读取…')
       const {response, data} = await apiJson('/api/settings')
       if (!response.ok) throw Error('AMS 设置已保存，完整序列号读取失败，请刷新页面')
       if (!Array.isArray(data.ams_identity)) throw Error('AMS 设置已保存，请刷新页面读取完整序列号')
@@ -4020,7 +4095,7 @@
       toast('AMS ' + (index + 1) + ' 已保存')
     } catch (e) {
       console.error('读取 AMS 身份失败', e)
-      $('p-effective-serial-' + index).textContent = '已保存，完整序列号待读取'
+      UI.setText($('p-effective-serial-' + index), '已保存，完整序列号待读取')
       toast(e.message || 'AMS 设置已保存，读取失败，请刷新页面', 6000)
     } finally {
       card.dataset.saving = '0'
@@ -4051,7 +4126,7 @@
    * 显示最新版本和当前版本，并取消横幅的隐藏状态
    */
   const showUpBar = (d) => {
-    $('upBar-txt').innerHTML = '发现新固件 <b>' + esc(d.latest) + '</b>（当前 ' + esc(d.current) + '）'
+    UI.setHtml($('upBar-txt'), '发现新固件 <b>' + esc(d.latest) + '</b>（当前 ' + esc(d.current) + '）')
     $('upBar').classList.remove('hide')
   }
   /**
@@ -4077,13 +4152,13 @@
   const setOtaUi = (d) => {
     gOtaLatest = d.has_update ? d : null
     updateOtaControls()
-    $('u-source').textContent = '本次检查渠道：' + (d.source || '当前更新源')
+    UI.setText($('u-source'), '本次检查渠道：' + (d.source || '当前更新源'))
     if (d.has_update) {
-      $('u-stat').innerHTML = '发现新版本 <b>' + esc(d.latest) + '</b>，当前 ' + esc(d.current) +
-              (d.size ? ('（' + Math.round(d.size / 1024) + ' KB）') : '') + (d.notes ? ('<br>' + esc(d.notes)) : '')
+      UI.setHtml($('u-stat'), '发现新版本 <b>' + esc(d.latest) + '</b>，当前 ' + esc(d.current) +
+              (d.size ? ('（' + Math.round(d.size / 1024) + ' KB）') : '') + (d.notes ? ('<br><span data-ui-raw>' + esc(d.notes) + '</span>') : ''))
       showUpBar(d)
     } else {
-      $('u-stat').textContent = '已是最新版本（' + d.current + '）'
+      UI.setText($('u-stat'), '已是最新版本（' + d.current + '）')
       hideUpBar()
     }
   }
@@ -4110,7 +4185,7 @@
     if (pauseData) {
       otaBusy = true;
       stopDataTransport()
-      $('data-state').textContent = '升级期间暂停'
+      UI.setText($('data-state'), '升级期间暂停')
     }
     otaProgressKey = ''
     $('u-steps').replaceChildren()
@@ -4127,13 +4202,13 @@
    * 未知总量使用活动指示；阶段及渠道变化追加到过程列表，下载进度不重复刷列表
    */
   const showOtaProgress = (d) => {
-    $('u-stat').textContent = d.msg
-    if (d.source) $('u-source').textContent = '当前渠道：' + d.source
+    UI.setText($('u-stat'), d.msg)
+    if (d.source) UI.setText($('u-source'), '当前渠道：' + d.source)
     const total = Number(d.total) || 0, loaded = Math.max(0, Math.min(Number(d.loaded) || 0, total))
     if (total > 0) {
       const percent = Math.floor(loaded * 100 / total)
       $('u-bar').value = percent
-      $('u-detail').textContent = percent + '% · ' + Math.round(loaded / 1024) + ' / ' + Math.round(total / 1024) + ' KB'
+      UI.setText($('u-detail'), percent + '% · ' + Math.round(loaded / 1024) + ' / ' + Math.round(total / 1024) + ' KB')
     } else {
       $('u-bar').removeAttribute('value')
       $('u-detail').textContent = ''
@@ -4142,7 +4217,7 @@
     if (key !== otaProgressKey) {
       otaProgressKey = key
       const li = document.createElement('li'), steps = $('u-steps')
-      li.textContent = (d.source ? d.source + ' · ' : '') + d.msg
+      UI.setText(li, (d.source ? d.source + ' · ' : '') + d.msg)
       steps.append(li)
       if (steps.children.length > 60) steps.firstElementChild.remove()
       steps.scrollTop = steps.scrollHeight
@@ -4157,7 +4232,7 @@
   const finishOtaProgress = (ok, msg) => {
     if (ok) $('u-bar').value = 100
     else if (!$('u-bar').hasAttribute('value')) $('u-bar').classList.add('hide')
-    $('u-stat').textContent = msg
+    UI.setText($('u-stat'), msg)
     $('u-stat').classList.toggle('error', !ok)
     if (otaBusy) {
       otaBusy = false
@@ -4360,7 +4435,7 @@
    */
   const pullUpdate = async () => {
     if (otaChecking || otaBusy || !S?.maintenance || !gOtaLatest) return
-    if (!confirm('请确认打印已停止，打印机总线已断开且所有电机已停止确定下载并安装新固件？过程中请勿断电')) return
+    if (!confirm(UI.text('请确认打印已停止，打印机总线已断开且所有电机已停止确定下载并安装新固件？过程中请勿断电'))) return
     beginOtaProgress('正在请求在线更新，请勿断电')
     try {
       const d = await requestOta('/api/ota/pull')
@@ -4389,7 +4464,7 @@
       toast('请选择 .bin 固件文件');
       return;
     }
-    if (!confirm('请确认打印已停止，打印机总线已断开且所有电机已停止确定写入 ' + f.name + '（' + Math.round(f.size / 1024) + ' KB）？')) return
+    if (!confirm(UI.text('请确认打印已停止，打印机总线已断开且所有电机已停止确定写入 ' + f.name + '（' + Math.round(f.size / 1024) + ' KB）？'))) return
 
     const fd = new FormData();
     fd.append('firmware', f, f.name)
@@ -4467,8 +4542,8 @@
     gOtaLatest = null;
     hideUpBar();
     $('btn-otapull').disabled = true
-    $('u-source').textContent = '渠道已保存，请检查更新'
-    $('u-stat').textContent = '尚未检查'
+    UI.setText($('u-source'), '渠道已保存，请检查更新')
+    UI.setText($('u-stat'), '尚未检查')
     toast('更新渠道已保存')
     return true
   }
@@ -4493,7 +4568,7 @@
    * 二次确认后调用 /api/reboot，并显示设备返回的提示
    */
   const doReboot = () => {
-    if (confirm('确定重启设备？')) apiJson('/api/reboot').then(({data}) => {
+    if (confirm(UI.text('确定重启设备？'))) apiJson('/api/reboot').then(({data}) => {
       toast(data.msg, 6000);
     });
   }
@@ -4505,7 +4580,7 @@
    */
   const doConfigReset = async () => {
     const button = $('btn-config-reset')
-    if (button.disabled || !confirm('确定恢复默认配置？接线、通道参数、AMS 身份和更新设置将恢复默认，WiFi 与 HA 配置会保留，设备将重启')) return
+    if (button.disabled || !confirm(UI.text('确定恢复默认配置？接线、通道参数、AMS 身份和更新设置将恢复默认，WiFi 与 HA 配置会保留，设备将重启'))) return
     button.disabled = true
     try {
       const {data} = await apiJson('/api/settings/reset', {method: 'POST'})
@@ -4523,7 +4598,7 @@
    * 明确提示 WiFi 凭据与 HA 配置会被清空，确认后调用 /api/factory 并显示结果
    */
   const doFactory = () => {
-    if (confirm('确定恢复出厂设置？WiFi 凭据与 HA 配置也会被清空')) apiJson('/api/factory', {method: 'POST'}).then(({data}) => {
+    if (confirm(UI.text('确定恢复出厂设置？WiFi 凭据与 HA 配置也会被清空'))) apiJson('/api/factory', {method: 'POST'}).then(({data}) => {
       toast(data.msg, 6000);
     });
   }
@@ -4577,41 +4652,41 @@
   }
   // 主板日志按现有模块前缀分类，未带前缀或未识别的日志归入系统/其他
   const MAIN_LOG_TYPES = [
-    {type: 'system', label: '系统/其他', color: '#cbd5e1'},
-    {type: 'hall', label: '霍尔', color: '#67e8f9'},
-    {type: 'motor', label: '电机', color: '#4ade80'},
-    {type: 'printer', label: '打印机', color: '#60a5fa'},
-    {type: 'autoload', label: '自动进料', color: '#2dd4bf'},
-    {type: 'bus', label: 'BambuBus', color: '#facc15'},
-    {type: 'lan', label: '局域网 / MQTT', color: '#22d3ee'},
-    {type: 'pause', label: '暂停保护', color: '#fb7185'},
-    {type: 'settings', label: '设置/存储', color: '#fb923c'},
-    {type: 'i2c', label: 'I2C/环境', color: '#a3e635'},
-    {type: 'web', label: '网页/配网', color: '#c084fc'},
-    {type: 'ota', label: 'OTA 升级', color: '#e879f9'}
+    {type: 'system', label: '系统/其他', color: 'var(--log-1)'},
+    {type: 'hall', label: '霍尔', color: 'var(--log-2)'},
+    {type: 'motor', label: '电机', color: 'var(--log-3)'},
+    {type: 'printer', label: '打印机', color: 'var(--log-4)'},
+    {type: 'autoload', label: '自动进料', color: 'var(--log-5)'},
+    {type: 'bus', label: 'BambuBus', color: 'var(--log-6)'},
+    {type: 'lan', label: '局域网 / MQTT', color: 'var(--log-7)'},
+    {type: 'pause', label: '暂停保护', color: 'var(--log-8)'},
+    {type: 'settings', label: '设置/存储', color: 'var(--log-9)'},
+    {type: 'i2c', label: 'I2C/环境', color: 'var(--log-10)'},
+    {type: 'web', label: '网页/配网', color: 'var(--log-11)'},
+    {type: 'ota', label: 'OTA 升级', color: 'var(--log-12)'}
   ];
   const mainLogColors = Object.fromEntries(MAIN_LOG_TYPES.map(item => [item.type, item.color]));
   const mainLogFilters = {};
   const mainLogFilterStorage = 'bmcu-main-log-filters';
   // BambuBus 日志类型定义：type 与固件 package_type 对应，color 用于高亮
   const BUS_LOG_TYPES = [
-    {type: 0, label: 'filament_motion_short 短包动作', color: '#67e8f9'},
-    {type: 1, label: 'filament_motion_long 长包动作', color: '#2dd4bf'},
-    {type: 2, label: 'online_detect 在线检测', color: '#60a5fa'},
-    {type: 3, label: 'REQx6', color: '#facc15'},
-    {type: 4, label: 'NFC_detect NFC检测', color: '#c084fc'},
-    {type: 5, label: 'set_filament 设置耗材', color: '#fb923c'},
-    {type: 6, label: 'MC_online', color: '#a5b4fc'},
-    {type: 7, label: 'filament_info 耗材信息', color: '#a3e635'},
-    {type: 8, label: 'version 版本', color: '#e879f9'},
-    {type: 9, label: 'heartbeat 心跳', color: '#4ade80'},
-    {type: 10, label: 'ETC 其他', color: '#cbd5e1'},
-    {type: 11, label: 'ERROR 错误', color: '#ff6b6b'},
-    {type: 12, label: 'set_filament_type2 长包设置耗材', color: '#fda4af'},
-    {type: 13, label: 'IGNORED 忽略其它设备报文', color: '#94a3b8'},
-    {type: 14, label: '0x040D 设备证书请求', color: '#fbbf24'},
-    {type: 15, label: '0x040E 设备授权请求', color: '#fb7185'},
-    {type: -1, label: 'unknown 未知/未关联', color: '#94a3b8'}
+    {type: 0, label: 'filament_motion_short 短包动作', color: 'var(--log-2)'},
+    {type: 1, label: 'filament_motion_long 长包动作', color: 'var(--log-5)'},
+    {type: 2, label: 'online_detect 在线检测', color: 'var(--log-4)'},
+    {type: 3, label: 'REQx6', color: 'var(--log-6)'},
+    {type: 4, label: 'NFC_detect NFC检测', color: 'var(--log-11)'},
+    {type: 5, label: 'set_filament 设置耗材', color: 'var(--log-9)'},
+    {type: 6, label: 'MC_online', color: 'var(--log-13)'},
+    {type: 7, label: 'filament_info 耗材信息', color: 'var(--log-10)'},
+    {type: 8, label: 'version 版本', color: 'var(--log-12)'},
+    {type: 9, label: 'heartbeat 心跳', color: 'var(--log-3)'},
+    {type: 10, label: 'ETC 其他', color: 'var(--log-1)'},
+    {type: 11, label: 'ERROR 错误', color: 'var(--log-14)'},
+    {type: 12, label: 'set_filament_type2 长包设置耗材', color: 'var(--log-15)'},
+    {type: 13, label: 'IGNORED 忽略其它设备报文', color: 'var(--log-16)'},
+    {type: 14, label: '0x040D 设备证书请求', color: 'var(--log-17)'},
+    {type: 15, label: '0x040E 设备授权请求', color: 'var(--log-8)'},
+    {type: -1, label: 'unknown 未知/未关联', color: 'var(--log-16)'}
   ];
   // 类型编号到日志颜色的快速索引
   const busLogColors = Object.fromEntries(BUS_LOG_TYPES.map(item => [item.type, item.color]));
@@ -4850,7 +4925,7 @@
         saveMainLogFilters();
         renderMainLog()
       }
-      text.textContent = item.label;
+      UI.setText(text, item.label);
       label.append(input, text);
       $('main-log-filters').appendChild(label)
     }
@@ -4926,7 +5001,7 @@
         saveBusLogFilters();
         renderBusLog()
       }
-      text.textContent = item.label;
+      UI.setText(text, item.label);
       label.append(input, text);
       $('bus-log-filters').appendChild(label)
     }
@@ -5024,8 +5099,8 @@
     L.el.scrollTop = top;
     L.programmaticTop = L.el.scrollTop
     rememberLogAnchor(L)
-    $('log-cache').textContent = (L.bytes / 1048576).toFixed(2) + ' / ' + (L.capacity / 1048576) + ' MiB · ' + (L.next - L.head) + ' 行' +
-            (L.evicted ? ' · 已淘汰 ' + L.evicted + ' 行' : '') + ' · ' + (logPollError ? '连接中断，正在重试' : paused ? '显示已暂停，仍在收集' : '正在收集')
+    UI.setText($('log-cache'), (L.bytes / 1048576).toFixed(2) + ' / ' + (L.capacity / 1048576) + ' MB · ' + (L.next - L.head) + ' 行' +
+            (L.evicted ? ' · 已淘汰 ' + L.evicted + ' 行' : '') + ' · ' + (logPollError ? '连接中断，正在重试' : paused ? '显示已暂停，仍在收集' : '正在收集'))
     if (corrected) requestLogRender()
   }
   /**
@@ -5082,9 +5157,9 @@
    */
   const togglePause = () => {
     paused = !paused;
-    $('btn-pause').textContent = paused ? '继续' : '暂停';
+    UI.setText($('btn-pause'), paused ? '继续' : '暂停');
     $('btn-pause').classList.toggle('on', paused)
-    $('log-cache').textContent = paused ? '显示已暂停，后台继续收集；继续后可查看仍在缓存中的日志' : ''
+    UI.setText($('log-cache'), paused ? '显示已暂停，后台继续收集；继续后可查看仍在缓存中的日志' : '')
     requestLogRender()
   }
   /**
@@ -5163,7 +5238,7 @@
       busCaptureRefresh();
       toast('总线日志已清空，抓取已取消')
     }
-    $('log-cache').textContent = '已清空浏览器缓存，正在同步设备';
+    UI.setText($('log-cache'), '已清空浏览器缓存，正在同步设备');
     requestLogRender();
     scheduleLogPoll(0)
   }
@@ -5250,7 +5325,7 @@
     const button = $('btn-buscap');
     button.disabled = !!busCapture || busCapturePending
     button.classList.toggle('on', !!busCapture)
-    button.textContent = busCapturePending ? '正在同步抓取起点' : busCapture ? ('抓取中 ' + Math.max(0, (busCapture.until - Date.now()) / 1000).toFixed(1) + 's') : '抓取 30 秒'
+    UI.setText(button, busCapturePending ? '正在同步抓取起点' : busCapture ? ('抓取中 ' + Math.max(0, (busCapture.until - Date.now()) / 1000).toFixed(1) + 's') : '抓取 30 秒')
     if ((busCapture || busCapturePending) && busCaptureLabelTimer === null) busCaptureLabelTimer = setInterval(busCaptureRefresh, 100)
     if (!busCapture && !busCapturePending && busCaptureLabelTimer !== null) {
       clearInterval(busCaptureLabelTimer);
@@ -5359,7 +5434,7 @@
       logPollError = true;
       delay = 1000
       if (busCapture && Date.now() > busCapture.until + 10000) finishBusCapture('连接中断')
-      if (TAB === 'logs') $('log-cache').textContent = '日志连接中断，正在重试；已收到的日志仍保留'
+      if (TAB === 'logs') UI.setText($('log-cache'), '日志连接中断，正在重试；已收到的日志仍保留')
     } finally {
       clearTimeout(timeout);
       logPollBusy = false
@@ -5430,6 +5505,58 @@
     }
   }
 
+  /**
+   * 绑定页头快捷切换与设置面板，不刷新页面或重建表单
+   * 支持关闭按钮、点击遮罩和原生 Esc；从面板内拖到遮罩不关闭
+   */
+  const initPreferences = () => {
+    const toggle = $('theme-toggle'), appearance = $('theme-mode'), language = $('language-mode')
+    const dialog = $('ui-preferences')
+    appearance.value = UI.themeMode
+    language.value = UI.languageMode
+
+    /**
+     * 同步快捷按钮的可读名称，并按主题重绘霍尔曲线
+     */
+    const updateTheme = () => {
+      const label = UI.theme === 'dark' ? '切换到浅色' : '切换到深色'
+      UI.setAttr(toggle, 'title', label)
+      UI.setAttr(toggle, 'aria-label', label)
+      renderHallCharts()
+    }
+    toggle.onclick = () => {
+      UI.setTheme(UI.theme === 'dark' ? 'light' : 'dark')
+      appearance.value = UI.themeMode
+    }
+    $('open-preferences').onclick = () => dialog.showModal()
+    $('close-preferences').onclick = () => dialog.close()
+
+    /**
+     * 判断事件是否落在窗体外的遮罩上，排除窗体边框和滚动区
+     * @param {MouseEvent} event 指针或点击事件
+     * @return {boolean} 是否命中遮罩
+     */
+    const isBackdrop = event => {
+      if (event.target !== dialog) return false
+      const {left, right, top, bottom} = dialog.getBoundingClientRect()
+      return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom
+    }
+    let backdropPressed = false
+    dialog.addEventListener('pointerdown', event => {
+      backdropPressed = event.isPrimary && event.button === 0 && isBackdrop(event)
+    })
+    dialog.addEventListener('click', event => {
+      if (backdropPressed && event.detail > 0 && isBackdrop(event)) dialog.close()
+      backdropPressed = false
+    })
+
+    appearance.onchange = () => UI.setTheme(appearance.value)
+    language.onchange = () => UI.setLanguage(language.value)
+    window.addEventListener('bmcu-themechange', updateTheme)
+    window.addEventListener('bmcu-languagechange', renderHallCharts)
+    updateTheme()
+  }
+
   // ---------- 启动 ----------
   // 安全上下文启用离线连接说明，应用安装由浏览器自身处理
   if (window.isSecureContext && 'serviceWorker' in navigator) {
@@ -5453,7 +5580,9 @@
     console.error('恢复标签页失败', e)
   }
   $('data-mode').value = dataMode
+  UI.init(UI_MESSAGES, UI_TEMPLATES)
   initCollapsibleCards()
+  initPreferences()
   initMainLogFilters()
   initBusLogFilters()
   initLogViews()
