@@ -158,7 +158,9 @@ void settings_restore_snapshot(const SettingsData &data);
 bool settings_save_to_flash();
 
 // 保存已校验的候选设置并重算 CRC、回读验证；不改变运行期配置
-bool settings_save_snapshot(const SettingsData &candidate);
+struct FanConfigs;
+bool settings_save_snapshot(const SettingsData &candidate, String *wiring_error = nullptr,
+                            const FanConfigs *fans_override = nullptr);
 
 /**
  * 持久化已校验的设置，不重复校验未修改的参数

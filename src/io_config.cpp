@@ -362,7 +362,7 @@ bool io_config_i2c_validate(const int sda, const int scl, const IoConfig &config
  * @return 中文提示；无风险时返回空串
  * 为 ESP32-C3/S3 的启动绑带脚及 C3 控制台复用提供网页提示
  */
-static const char *pin_warning_text(int pin) {
+const char *io_config_pin_warning_text(int pin) {
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
 #if !ARDUINO_USB_CDC_ON_BOOT
     if (pin == 20 || pin == 21) return "GPIO20/21 可用作普通 IO；占用任一脚时自动关闭 UART0 控制台，主板日志仍可在网页查看";
@@ -375,6 +375,7 @@ static const char *pin_warning_text(int pin) {
     if (pin == 8) return "ESP32-C3 GPIO8：进入串口下载模式时必须为高电平；复位时被微动开关等外部电路拉低，会导致无法进入下载模式、无法刷入固件刷机前请释放该引脚正常运行时可作为普通 IO";
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
     if (pin == 0) return "ESP32-S3 GPIO0：上电或复位时拉低会选择下载启动模式；正常运行固件时应避免外部电路在复位时将其拉低";
+    if (pin == 3 || pin == 45 || pin == 46) return "ESP32-S3 启动绑带脚，外部驱动电路在上电或复位时应保持板型要求的电平";
 #else
     (void) pin;
 #endif
@@ -385,10 +386,10 @@ static const char *pin_warning_text(int pin) {
  * 判断引脚是否需要风险提示
  * @param pin 引脚号
  * @return true 表示存在风险提示
- * 根据 pin_warning_text() 是否为空判断
+ * 根据引脚风险提示是否为空判断
  */
 bool io_config_pin_has_warning(const int pin) {
-    return pin_warning_text(pin)[0] != '\0';
+    return io_config_pin_warning_text(pin)[0] != '\0';
 }
 
 /**
@@ -495,7 +496,7 @@ void io_config_append_pin_options(String &json, const bool i2c_only) {
         json += "{\"id\":" + String(pin) +
                 R"(,"label":")" + io_config_pin_label(pin) +
                 R"(","warning":)" + String(io_config_pin_has_warning(pin) ? "true" : "false") +
-                R"(,"warning_text":")" + pin_warning_text(pin) + "\"}";
+                R"(,"warning_text":")" + io_config_pin_warning_text(pin) + "\"}";
     }
     json += "]";
 }
@@ -515,7 +516,7 @@ void io_config_append_hall_pin_options(String &json) {
         json += "{\"id\":" + String(pin) +
                 R"(,"label":")" + io_config_pin_label(pin) +
                 R"(","warning":)" + String(io_config_pin_has_warning(pin) ? "true" : "false") +
-                R"(,"warning_text":")" + pin_warning_text(pin) + "\"}";
+                R"(,"warning_text":")" + io_config_pin_warning_text(pin) + "\"}";
     }
     json += "]";
 }

@@ -123,6 +123,23 @@
       .spacer{flex:1}
       .hide{display:none!important}
       .hint{color:var(--dim);font-size:12px;margin-top:8px}
+      .fan-header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
+      .fan-card h2{margin:0;overflow-wrap:anywhere}
+      .fan-header .hint{grid-column:1/-1;margin:0;line-height:1.5;overflow-wrap:anywhere}
+      .fan-actions{display:flex;align-items:center;gap:8px}
+      .fan-enable{display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:0 6px;cursor:pointer}
+      .fan-enable input{flex:none;width:16px;height:16px;margin:0;padding:0;accent-color:var(--acc)}
+      .fan-enable input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+      .fan-output{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+      .fan-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,136px),1fr));gap:10px 12px}
+      .fan-fields>label{display:flex;flex-direction:column;gap:5px;min-width:0;color:var(--dim);font-size:13px;line-height:1.4}
+      .fan-fields>label>input,.fan-fields>label>select{margin-top:auto;min-width:0}
+      .fan-rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin-top:12px;align-items:start}
+      .fan-rule{min-width:0;margin:0;padding:9px 12px 12px;border:1px solid var(--line);border-radius:8px}
+      .fan-rule legend{padding:0 5px;font-weight:600}
+      .fan-rule .hint{line-height:1.5}
+      [data-fan-warning]{color:var(--warn);overflow-wrap:anywhere}
+      [data-fan-warning]:empty,[data-fan-status]:empty{display:none}
       .ota-progress{margin-top:12px}
       .ota-progress progress{display:block;width:100%;height:12px;accent-color:var(--acc)}
       .ota-steps{max-height:160px;overflow:auto;margin:8px 0 0;padding-left:24px;color:var(--dim);font-size:12px;overflow-wrap:anywhere}
@@ -296,6 +313,7 @@
     <nav>
         <button data-tab="status" class="on">状态</button>
         <button data-tab="settings">设置</button>
+        <button data-tab="fans">风扇</button>
         <button data-tab="update">更新</button>
         <button data-tab="wifi">配网</button>
         <button data-tab="logs">日志</button>
@@ -543,9 +561,9 @@
                 <thead>
                 <tr>
                     <th>通道</th>
-                    <th>进料</th>
+                    <th>点击-进料</th>
                     <th aria-label="交换进退料引脚"></th>
-                    <th>退料</th>
+                    <th>点击-退料</th>
                     <th>进料微动(自吸和耗材在线)</th>
                     <th>缓冲微动</th>
                     <th>霍尔 ADC</th>
@@ -583,6 +601,78 @@
                 <div class="hint">恢复出厂设置会清空 WiFi 凭据、HA 配置和通道参数，并重启进入配网模式</div>
             </div>
         </div>
+    </div>
+
+    <!-- ================= 风扇 ================= -->
+    <div id="t-fans" class="layout-page hide">
+        <form id="fan-form">
+            <div class="card">
+                <div class="row">
+                    <button type="button" id="fan-add" disabled>添加风扇</button>
+                    <button type="submit" id="fan-save" class="primary" disabled>保存风扇配置</button>
+                    <button type="button" id="fan-reload">重新加载</button>
+                </div>
+                <div id="fan-feedback" class="hint" role="status"></div>
+                <div class="hint">通过外部驱动接风扇。改线或删除前先断开原驱动</div>
+            </div>
+            <div id="fan-list"></div>
+        </form>
+        <template id="fan-template">
+            <section class="card fan-card">
+                <div class="fan-header">
+                    <h2 data-fan-title></h2>
+                    <div class="fan-actions">
+                        <label class="fan-enable"><input type="checkbox" data-fan="enabled">启用风扇</label>
+                        <button type="button" class="danger" data-fan-remove>删除</button>
+                    </div>
+                    <div class="hint" data-fan-status></div>
+                </div>
+                <div class="fan-fields fan-output">
+                    <label>名称<input type="text" data-fan="name" maxlength="31" autocomplete="off"></label>
+                    <label>驱动模式
+                        <select data-fan="drive">
+                            <option value="0">开关</option>
+                            <option value="1">PWM（25 kHz）</option>
+                        </select>
+                    </label>
+                    <label>输出引脚<select data-fan="pin" required></select></label>
+                    <label><span data-fan-polarity></span><select data-fan="active_high">
+                        <option value="1"></option><option value="0"></option>
+                    </select></label>
+                </div>
+                <div class="hint" data-fan-warning></div>
+                <div class="fan-rules">
+                    <fieldset class="fan-rule">
+                        <legend>打印联动</legend>
+                        <div class="fan-fields">
+                            <label>打印中风扇速度（%）<input type="number" data-fan="print_duty" min="0" max="100" required></label>
+                            <label>完成后续转时间（分钟）<input type="number" data-fan="finish_minutes" min="0" max="1440" required></label>
+                            <label>续转风扇速度（%）<input type="number" data-fan="finish_duty" min="1" max="100" required></label>
+                        </div>
+                        <div class="hint" data-fan-print-hint></div>
+                    </fieldset>
+                    <fieldset class="fan-rule">
+                        <legend>温度控制</legend>
+                        <div class="fan-fields">
+                            <label>温度来源
+                                <select data-fan="sensor">
+                                    <option value="0">无</option><option value="1">AHT20</option><option value="2">BMP280</option>
+                                </select>
+                            </label>
+                            <label>温度读数无效时
+                                <select data-fan="fault_full">
+                                    <option value="0">停用温控</option><option value="1">全速运行</option>
+                                </select>
+                            </label>
+                            <label>启动温度（℃）<input type="number" data-fan="start_temp" min="-40" max="85" step="0.1" required></label>
+                            <label>停止温度（℃）<input type="number" data-fan="stop_temp" min="-40" max="85" step="0.1" required></label>
+                            <label>全速温度（℃）<input type="number" data-fan="full_temp" min="-40" max="85" step="0.1" required></label>
+                            <label>最低风扇速度（%）<input type="number" data-fan="min_duty" min="1" max="100" required></label>
+                        </div>
+                    </fieldset>
+                </div>
+            </section>
+        </template>
     </div>
 
     <!-- ================= 日志 ================= -->
@@ -856,8 +946,8 @@
             <thead>
             <tr>
                 <th>通道</th>
-                <th>进料</th>
-                <th>退料</th>
+                <th>点击-进料</th>
+                <th>点击-退料</th>
                 <th>进料微动</th>
                 <th>缓冲微动</th>
                 <th>霍尔</th>
@@ -1053,7 +1143,7 @@
   }
 
   // ---------- 标签页 ----------
-  // 当前显示的标签页名称：status/wifi/settings/update/logs/ha
+  // 当前显示的标签页名称：status/wifi/settings/fans/update/logs/ha
   let TAB = 'status';
   /**
    * 切换页面标签页
@@ -1062,7 +1152,7 @@
    * 捕获异常时在控制台输出上下文与完整异常
    */
   const showTab = (name) => {
-    let tab = ['status', 'wifi', 'settings', 'update', 'logs', 'ha'];
+    let tab = ['status', 'wifi', 'settings', 'fans', 'update', 'logs', 'ha'];
     if (tab.indexOf(name) < 0) name = 'status'
     TAB = name
     try {
@@ -1074,10 +1164,268 @@
     const bs = document.querySelectorAll('nav button');
     for (let i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].getAttribute('data-tab') === name)
     if ((name === 'status' || name === 'settings') && !IO_DIRTY) loadPara()
+    if (name === 'fans' && !fanDirty) loadFanSettings()
     if ($('ha-card').closest('#t-' + name) && !haConfigLoaded) loadHomeAssistant()
     refreshHall()
     if (name === 'status') renderHallCharts()
     if (name === 'logs') startLogCollection()
+  }
+
+  // ---------- 风扇 ----------
+  const fanDefaults = {
+    name: '', pin: 255, enabled: 0, drive: 0, active_high: 1, print_duty: 0, finish_minutes: 0, finish_duty: 100,
+    sensor: 0, start_temp: 350, stop_temp: 320, full_temp: 450, min_duty: 40, fault_full: 0
+  }
+  let fanSettings = null, fanDirty = false, fanLoading = false, fanSaving = false, fanPolling = false
+
+  /**
+   * 读取风扇卡片当前表单参数
+   * @param {HTMLElement} card 风扇卡片
+   * @return {Object} 供固件保存的单路配置，温度转换为十分之一摄氏度
+   * 打印中速度和续转时间直接取表单值，零表示关闭对应规则
+   */
+  const readFanCard = (card) => {
+    const f = card.fanFields, pwm = f.drive.value === '1', sensor = Number(f.sensor.value)
+    return {
+      ...fanDefaults,
+      name: f.name.value.trim(), pin: f.pin.value === '' ? 255 : Number(f.pin.value),
+      enabled: Number(f.enabled.checked), drive: Number(pwm), active_high: Number(f.active_high.value),
+      print_duty: f.print_duty.valueAsNumber, finish_minutes: f.finish_minutes.valueAsNumber,
+      finish_duty: pwm ? f.finish_duty.valueAsNumber : fanDefaults.finish_duty,
+      sensor, start_temp: sensor ? Math.round(f.start_temp.valueAsNumber * 10) : fanDefaults.start_temp,
+      stop_temp: sensor ? Math.round(f.stop_temp.valueAsNumber * 10) : fanDefaults.stop_temp,
+      full_temp: sensor && pwm ? Math.round(f.full_temp.valueAsNumber * 10) : fanDefaults.full_temp,
+      min_duty: sensor && pwm ? f.min_duty.valueAsNumber : fanDefaults.min_duty,
+      fault_full: sensor ? Number(f.fault_full.value) : 0
+    }
+  }
+
+  /**
+   * 判断风扇草稿是否变更硬件输出
+   * @param {Object[]} fans 当前卡片配置
+   * @return {boolean} 路数、引脚、驱动模式或极性有变化时返回 true
+   */
+  const fansRewired = (fans) => fans.length !== fanSettings.fans.length || fans.some((fan, i) => {
+    const before = fanSettings.fans[i]
+    return fan.pin !== before.pin || fan.drive !== before.drive || fan.active_high !== before.active_high
+  })
+
+  /**
+   * 更新风扇选项和表单可用状态
+   * @param {boolean} [updatePins] 为 true 时重新计算引脚选项
+   * 按卡片草稿扣除已选择的引脚和 PWM 通道，显示当前驱动模式及温度来源的相关参数
+   */
+  const updateFanEditor = (updatePins = false) => {
+    const list = $('fan-list'), cards = [...list.children], busy = fanLoading || fanSaving
+    const pins = fanSettings?.pins || []
+    const pwmCapacity = fanSettings?.pwm_capacity || 0
+    const pwmCount = cards.filter(card => card.fanFields.drive.value === '1').length
+    const used = new Set()
+    for (const card of cards) {
+      const f = card.fanFields
+      if (f.drive.value === '1' && !pins.some(pin => String(pin.id) === f.pin.value && pin.pwm)) f.pin.value = ''
+      if (f.pin.value !== '') used.add(f.pin.value)
+    }
+    list.inert = busy
+    $('fan-reload').disabled = busy
+    $('fan-add').disabled = busy || cards.length >= pins.length
+    $('fan-save').disabled = busy || !fanDirty || !fanSettings
+    const rewired = fanSettings && fanDirty && fansRewired(cards.map(readFanCard))
+    UI.setText($('fan-save'), rewired ? '保存并重启' : '保存风扇配置')
+
+    cards.forEach((card, index) => {
+      const f = card.fanFields, pwm = f.drive.value === '1'
+      const value = f.pin.value
+      if (updatePins) {
+        const options = [UI.option('请选择引脚', '')]
+        for (const pin of pins) {
+          const id = String(pin.id)
+          if ((pwm && !pin.pwm) || (id !== value && used.has(id))) continue
+          const option = UI.option(pin.label + (pin.warning_text ? ' ⚠' : ''), id)
+          if (pin.warning_text) UI.setAttr(option, 'title', pin.warning_text)
+          options.push(option)
+        }
+        f.pin.replaceChildren(...options)
+        f.pin.value = options.some(option => option.value === value) ? value : ''
+      }
+      f.drive.options[1].disabled = !pwm && (pwmCount >= pwmCapacity ||
+        !pins.some(pin => pin.pwm && (String(pin.id) === value || !used.has(String(pin.id)))))
+      UI.setText(card.querySelector('[data-fan-title]'), f.name.value || '风扇 ' + (index + 1))
+      UI.setText(card.querySelector('[data-fan-polarity]'), pwm ? 'PWM 信号' : '有效电平')
+      UI.setText(f.active_high.options[0], pwm ? '正常' : '高电平开启')
+      UI.setText(f.active_high.options[1], pwm ? '反相' : '低电平开启')
+      const warning = UI.attributeSource(f.pin.selectedOptions[0], 'title')
+      UI.setAttr(f.pin, 'title', warning)
+      UI.setText(card.querySelector('[data-fan-warning]'), warning)
+      UI.setText(card.querySelector('[data-fan-print-hint]'), pwm ? '打印中速度或续转时间设为 0，可关闭对应规则' :
+        '打印中速度或续转时间设为 0，可关闭对应规则。开关模式下，非零速度按全速运行')
+      const thermal = f.sensor.value !== '0'
+      const visible = {
+        finish_duty: pwm,
+        start_temp: thermal, stop_temp: thermal, full_temp: pwm && thermal, min_duty: pwm && thermal, fault_full: thermal
+      }
+      for (const [key, show] of Object.entries(visible)) {
+        f[key].disabled = !show
+        f[key].closest('label').classList.toggle('hide', !show)
+      }
+    })
+  }
+
+  /**
+   * 从模板添加一张风扇卡片
+   * @param {Object} fan 要显示的风扇配置
+   * 挂载时绑定模板文案，支持中英文实时切换
+   */
+  const appendFanCard = (fan) => {
+    const template = $('fan-template').content.firstElementChild
+    const card = template.cloneNode(false)
+    UI.setHtml(card, template.innerHTML)
+    const f = Object.fromEntries([...card.querySelectorAll('[data-fan]')].map(input => [input.dataset.fan, input]))
+    card.fanFields = f
+    f.pin.add(new Option('', String(fan.pin)))
+    for (const [key, input] of Object.entries(f)) {
+      const value = fan[key]
+      if (input.type === 'checkbox') input.checked = Boolean(value)
+      else if (key.endsWith('_temp')) input.value = value / 10
+      else input.value = value
+    }
+    card.querySelector('[data-fan-remove]').onclick = () => {
+      card.remove()
+      fanDirty = true
+      updateFanEditor(true)
+    }
+    $('fan-list').append(card)
+  }
+
+  /**
+   * 读取已保存的风扇配置及当前引脚资源
+   * @return {Promise<void>} 本次读取结束后完成
+   */
+  const loadFanSettings = async () => {
+    if (fanLoading || fanSaving) return
+    fanLoading = true
+    updateFanEditor()
+    UI.setText($('fan-feedback'), '正在读取风扇配置')
+    try {
+      const {response, data} = await apiJson('/api/fans', {cache: 'no-store'})
+      if (!response.ok) throw new Error(data.msg)
+      fanSettings = data
+      fanDirty = false
+      $('fan-list').replaceChildren()
+      for (const fan of data.fans) appendFanCard(fan)
+      UI.setText($('fan-feedback'), data.pins.length ? '' : '没有可分配的风扇引脚')
+    } catch (error) {
+      console.error('读取风扇配置失败', error)
+      UI.setText($('fan-feedback'), '读取风扇配置失败，请重新加载')
+    } finally {
+      fanLoading = false
+      updateFanEditor(true)
+    }
+    refreshFanStatus()
+  }
+
+  /**
+   * 刷新已保存风扇的输出、触发原因、温度和剩余时间
+   * @return {Promise<void>} 本轮状态更新结束后完成
+   * 仅在风扇页查询，草稿内容留在控件内
+   */
+  const refreshFanStatus = async () => {
+    if (TAB !== 'fans' || !fanSettings || fanLoading || fanSaving || fanPolling) return
+    fanPolling = true
+    const revision = fanSettings.revision
+    try {
+      const {response, data} = await apiJson('/api/fans/status', {cache: 'no-store'})
+      if (!response.ok) throw new Error(data.msg)
+      if (fanLoading || fanSaving || revision !== fanSettings.revision) return
+      if (data.revision !== revision) {
+        UI.setText($('fan-feedback'), '风扇配置已在其他页面更新，请重新加载后再编辑')
+        return
+      }
+      const byPin = new Map(data.outputs.map(output => [String(output.pin), output]))
+      const configs = new Map(fanSettings.fans.map(fan => [String(fan.pin), fan]))
+      for (const card of $('fan-list').children) {
+        const draft = card.fanFields, pin = draft.pin.value, saved = configs.get(pin), output = byPin.get(pin)
+        const status = card.querySelector('[data-fan-status]')
+        if (!saved || !output || Number(draft.drive.value) !== saved.drive || Number(draft.active_high.value) !== saved.active_high) {
+          UI.setText(status, '等待保存')
+          continue
+        }
+        const labels = [!saved.enabled ? '已停用' : output.duty === null ? '输出不可用' :
+          saved.drive ? '风扇速度 ' + output.duty + '%' : output.duty ? '运行中' : '已关闭']
+        if (output.reasons & 1) labels.push('打印中')
+        if (output.reasons & 2) labels.push('续转剩余 ' + output.remaining_s + ' 秒')
+        if (output.reasons & 4) labels.push('温度控制')
+        if (output.reasons & 8) labels.push('温度读数无效')
+        if (output.temp !== null) labels.push(output.temp.toFixed(1) + ' °C')
+        if (!data.ha && saved.enabled && (saved.print_duty || saved.finish_minutes)) labels.push('等待 HA 打印状态')
+        status.textContent = labels.map(UI.text).join(' · ')
+      }
+    } catch (error) {
+      for (const status of $('fan-list').querySelectorAll('[data-fan-status]')) UI.setText(status, '风扇状态暂不可用')
+    } finally {
+      fanPolling = false
+    }
+  }
+
+  /**
+   * 保存所有风扇卡片的配置
+   * @param {SubmitEvent} event 表单提交事件
+   * @return {Promise<void>} 保存响应处理完毕后完成
+   */
+  const saveFans = async (event) => {
+    event.preventDefault()
+    if (!fanSettings || !fanDirty || fanLoading || fanSaving) return
+    const fans = [...$('fan-list').children].map(readFanCard)
+    const body = new URLSearchParams({revision: fanSettings.revision})
+    for (const fan of fans) {
+      if (new TextEncoder().encode(fan.name).length > 31) {
+        UI.setText($('fan-feedback'), '风扇名称最多 31 个 UTF-8 字节')
+        return
+      }
+      if (fan.sensor && (fan.stop_temp >= fan.start_temp || (fan.drive && fan.start_temp >= fan.full_temp))) {
+        UI.setText($('fan-feedback'), '停止温度须低于启动温度，PWM 全速温度须高于启动温度')
+        return
+      }
+      body.append('fan', JSON.stringify(fan))
+    }
+    fanSaving = true
+    updateFanEditor()
+    let reboot = false
+    try {
+      const {response, data} = await apiJson('/api/fans', {method: 'POST', body})
+      if (!response.ok || !data.ok) throw new Error(data.msg)
+      fanSettings = {...fanSettings, fans, revision: data.revision}
+      fanDirty = false
+      reboot = data.reboot
+      UI.setText($('fan-feedback'), data.msg)
+      if (reboot) setTimeout(() => {
+        fanSaving = false
+        loadFanSettings()
+      }, 4500)
+    } catch (error) {
+      UI.setText($('fan-feedback'), error.message || '保存风扇配置失败')
+    } finally {
+      fanSaving = reboot
+      updateFanEditor()
+    }
+    if (!reboot) refreshFanStatus()
+  }
+
+  $('fan-form').addEventListener('submit', saveFans)
+  $('fan-form').addEventListener('input', (event) => {
+    if (!event.target.dataset.fan) return
+    fanDirty = true
+    updateFanEditor(['drive', 'pin'].includes(event.target.dataset.fan))
+  })
+  $('fan-reload').onclick = loadFanSettings
+  $('fan-add').onclick = () => {
+    const used = new Set([...$('fan-list').children].map(card => card.fanFields.pin.value))
+    const pin = fanSettings.pins.find(item => !used.has(String(item.id)))
+    if (!pin) return
+    appendFanCard({...fanDefaults, pin: pin.id})
+    fanDirty = true
+    updateFanEditor(true)
+    $('fan-list').lastElementChild.fanFields.name.focus()
   }
 
   // ---------- 状态 ----------
@@ -2192,6 +2540,7 @@
    */
   const pollData = () => {
     if (otaBusy) return
+    if (TAB === 'fans') refreshFanStatus()
     if (dataMode === 'http') {
       refreshStatus()
       refreshHall()
@@ -3154,6 +3503,7 @@
       add(io.hall?.[ch], '通道' + (ch + 1) + '霍尔')
     }
     add(io.switch_pin, '五通总微动')
+    for (const pin of io.fan_pins || []) add(pin, '风扇')
     return uses
   }
   /**
@@ -3310,6 +3660,7 @@
   // ---------- I2C 总线配置 ----------
   // I2C 引脚占用表：pin -> [使用该引脚的通道/功能标签]
   let PCF_USES = {}
+  let PCF_HAS_FANS = false
   // 设备当前已生效的 I2C 总线是否已配置
   let PCF_DEV_ENABLED = false
   // I2C 配置是否正在保存
@@ -3323,7 +3674,7 @@
   const pcfPinIsNone = (sel) => sel.value === '' || sel.value === '255'
   /**
    * 刷新 I2C 引脚标签和保存状态
-   * 检查 SDA/SCL 是否成对配置、重复、BambuBus 冲突及通道/总微动占用
+   * 检查 SDA/SCL 是否成对配置、重复、BambuBus 冲突及通道、总微动和风扇占用
    */
   const updatePcfLabels = () => {
     const sda = $('pcf-sda'), scl = $('pcf-scl'), warnings = []
@@ -3333,8 +3684,7 @@
     const duplicate = configured && !sdaNone && !sclNone && sda.value === scl.value
     const changed = configured !== PCF_DEV_ENABLED
     // 输入输出占用不拦截保存：固件会清空与 SDA/SCL 冲突的通道和总微动引脚
-    // 只有 BambuBus 占用必须先去改总线接线
-    let busConflict = false, channelConflict = false
+    let busConflict = false, channelConflict = false, fanConflict = !configured && PCF_HAS_FANS
     for (const sel of [sda, scl]) {
       const isNone = pcfPinIsNone(sel)
       for (const op of sel.options) {
@@ -3346,12 +3696,14 @@
       if (!isNone && sel.title) warnings.push(UI.attributeSource(sel, 'title'))
       if (!isNone && (PCF_USES[sel.value] || []).some(u => u.indexOf('通道') === 0 || u === '五通总微动')) channelConflict = true
       if (!isNone && (BUS_APPLIED[sel.value] || []).length) busConflict = true
+      if (!isNone && PCF_USES[sel.value]?.includes('风扇')) fanConflict = true
     }
-    $('save-pcf').disabled = PCF_SAVING || half || duplicate || busConflict
+    $('save-pcf').disabled = PCF_SAVING || half || duplicate || busConflict || fanConflict
     const hint = warnings.join(' ')
     UI.setText($('pcf-state'), half ? 'SDA 和 SCL 必须同时配置，或同时选择“无”' :
             duplicate ? 'SDA 和 SCL 不能相同' :
                     busConflict ? '所选 GPIO 已被 BambuBus 占用，请先修改并保存总线接线' :
+                            fanConflict ? '请先调整占用引脚或依赖 I2C 的风扇接线' :
                             hint ? hint :
                                     channelConflict ? 'SDA/SCL 占用了通道或总微动引脚，保存时会清空对应接线' :
                                             changed ? (configured ? '保存后启用 I2C 总线，可用 PCF8575 扩展脚并重启' : '保存后关闭 I2C 总线，扩展脚会被清空并重启') :
@@ -3366,6 +3718,7 @@
     const p = d.pcf || {}
     PCF_DEV_ENABLED = !!p.configured
     PCF_USES = JSON.parse(JSON.stringify(BUS_APPLIED))
+    PCF_HAS_FANS = (d.io?.fan_pins || []).some(pin => pin >= 50)
     for (const [pin, uses] of Object.entries(appliedIoUsage(d))) (PCF_USES[pin] ??= []).push(...uses)
     for (const key of ['sda', 'scl']) {
       const sel = $('pcf-' + key);
@@ -3615,8 +3968,9 @@
    */
   const renderIoConfig = (d) => {
     IO_CHANNELS = d.channels || 0
-    IO_PIN_OPTIONS = d.io && d.io.pins || []
-    IO_HALL_PIN_OPTIONS = d.io?.hall_pins || []
+    const fanPins = new Set(d.io?.fan_pins || [])
+    IO_PIN_OPTIONS = (d.io?.pins || []).filter(pin => !fanPins.has(pin.id))
+    IO_HALL_PIN_OPTIONS = (d.io?.hall_pins || []).filter(pin => !fanPins.has(pin.id))
     $('io-feed-switch-level').value = String(d.io?.microswitch_active_level ?? 0)
     $('io-buffer-switch-level').value = String(d.io?.buffer_switch_active_level ?? 0)
     $('io-feed-switch-level').disabled = $('io-buffer-switch-level').disabled = false
@@ -4716,7 +5070,7 @@
    */
   const doConfigReset = async () => {
     const button = $('btn-config-reset')
-    if (button.disabled || !confirm(UI.text('确定恢复默认配置？接线、通道参数、AMS 身份和更新设置将恢复默认，WiFi 与 HA 配置会保留，设备将重启'))) return
+    if (button.disabled || !confirm(UI.text('确定恢复默认配置？接线、通道参数、风扇、AMS 身份和更新设置将恢复默认，WiFi 与 HA 配置会保留，设备将重启'))) return
     button.disabled = true
     try {
       const {data} = await apiJson('/api/settings/reset', {method: 'POST'})

@@ -38,6 +38,7 @@
 #include "version.h"
 #include "i2c_bus.h"
 #include "env_sensor.h"
+#include "fan_control.h"
 #include "hall_sensor.h"
 #include "lan_ams.h"
 #include "PCF8575_PinMap.h"
@@ -50,6 +51,8 @@ static DNSServer   dns;
 static Preferences wprefs;
 
 static bool ap_mode = false;
+static bool settings_restart_pending = false;
+static uint32_t fans_revision = 0;
 
 /**
  * 安全复制字符串到固定缓冲区
@@ -121,6 +124,8 @@ namespace {
         bool connected = false, sampled = false;
         uint32_t received = 0;
         HaFilamentSample filament;
+        FanPrintState fan_print = FanPrintState::Unavailable;
+        uint32_t fan_print_received = 0;
         char stage[96] = {}, print_status[40] = {};
         char error[160] = {};
     };
@@ -579,24 +584,47 @@ static bool ha_publish_status(const uint32_t generation, const HaStatus &status)
 }
 
 /**
+ * 转换 HA 打印状态为风扇规则使用的任务状态
+ * @param state 打印状态实体的状态文本
+ * @return 打印中、暂停、完成、空闲或不可用
+ */
+static FanPrintState ha_fan_print_state(const char *state) {
+    if (!strcmp(state, "running")) return FanPrintState::Running;
+    if (!strcmp(state, "pause")) return FanPrintState::Paused;
+    if (!strcmp(state, "finish")) return FanPrintState::Finished;
+    if (!strcmp(state, "idle") || !strcmp(state, "failed") || !strcmp(state, "prepare") ||
+        !strcmp(state, "init") || !strcmp(state, "slicing")) return FanPrintState::Idle;
+    return FanPrintState::Unavailable;
+}
+
+/**
  * 读取一轮 HA 当前阶段和打印状态
  * @param config 本轮配置
  * @param generation 配置代次
  * @param status 输出实体快照
- * @return 两个传感器读取成功且配置代次未改变时返回 true
+ * @return 两个实体读取成功且配置代次未改变时返回 true
+ * 打印状态的成功样本单独供风扇使用，霍尔与五通仍检查两个实体
  */
 static bool ha_poll(const HaConfig &config, const uint32_t generation, HaStatus &status) {
     const uint32_t started = millis();
     String error;
     status = HaStatus();
-    const bool valid = ha_read_entity(config, config.stage_entity, status.stage, sizeof(status.stage), error) &&
-                       ha_read_entity(config, config.status_entity, status.print_status, sizeof(status.print_status), error);
+    const bool stage_valid = ha_read_entity(config, config.stage_entity, status.stage, sizeof(status.stage), error);
+    String print_error;
+    const uint32_t print_started = millis();
+    const bool print_valid = ha_read_entity(config, config.status_entity, status.print_status,
+                                           sizeof(status.print_status), print_error);
+    if (print_valid) {
+        status.fan_print = ha_fan_print_state(status.print_status);
+        status.fan_print_received = print_started;
+    }
+    const bool valid = stage_valid && print_valid;
     if (valid) {
         status.connected = status.sampled = true;
         status.received = started;
     } else {
         status.stage[0] = status.print_status[0] = 0;
-        copy_str(status.error, sizeof(status.error), error.c_str());
+        copy_str(status.error, sizeof(status.error), (stage_valid ? print_error : error).c_str());
     }
     return ha_publish_status(generation, status) && valid;
 }
@@ -1019,6 +1047,22 @@ bool web_config_ha_printing() {
     return enabled && WiFi.status() == WL_CONNECTED && status.connected && status.sampled &&
            millis() - status.received < HA_FRESH_MS &&
            !strcmp(status.stage, "printing") && !strcmp(status.print_status, "running");
+}
+
+/**
+ * 读取风扇联动所需的 HA 打印任务状态
+ * @return 当前配置代次及有效期内的状态，离线或过期返回不可用
+ * 仅读取已发布的状态快照，由主循环消费，不等待网络
+ */
+FanPrintSample web_config_ha_fan_state() {
+    portENTER_CRITICAL(&ha_lock);
+    const uint32_t generation = ha_generation;
+    const bool enabled = ha_config.enabled;
+    const auto state = ha_status.fan_print;
+    const uint32_t received = ha_status.fan_print_received;
+    portEXIT_CRITICAL(&ha_lock);
+    const bool fresh = enabled && WiFi.status() == WL_CONNECTED && millis() - received < HA_FRESH_MS;
+    return {fresh ? state : FanPrintState::Unavailable, generation};
 }
 
 /**
@@ -3124,7 +3168,11 @@ static void handle_project_save() {
     if (!maintenance_required()) return;
     SettingsData candidate = settings_snapshot();
     project_preset_apply(*preset, candidate);
-    if (!settings_save_snapshot(candidate)) {
+    if (!settings_save_snapshot(candidate, &error)) {
+        if (!error.isEmpty()) {
+            server.send(400, "application/json", Json::message(false, error.c_str()));
+            return;
+        }
         server.send(500, "application/json",
                     "{\"ok\":false,\"msg\":\"保存或回读校验失败，当前接线未切换，请重试\"}");
         return;
@@ -3252,6 +3300,13 @@ static void handle_settings_get() {
     io_config_append_hall_pin_options(j);
     j += ",\"switch_pin\":" + String(IO_CONFIG.switch_pin) + ",\"pins\":";
     io_config_append_pin_options(j);
+    j += R"(,"fan_pins":[)";
+    const auto &fans = fan_control_configs();
+    for (size_t i = 0; i < fans.count; ++i) {
+        if (i) j += ',';
+        j += String(fans.entries[i].pin);
+    }
+    j += ']';
     j += R"(},"pcf":{"configured":)" + String(i2c_bus_configured() ? "true" : "false") +
          ",\"sda\":" + String(PCF_SDA) + ",\"scl\":" + String(PCF_SCL) + ",\"pins\":";
     io_config_append_pin_options(j, true);
@@ -3348,7 +3403,7 @@ static bool parse_i2c_pin(const String &key, int &value) {
 
 /**
  * 处理 I2C 总线配置保存
- * 校验 SDA/SCL 必须同时配置或同时留空，清理冲突通道引脚，写入设置并重启
+ * 校验 SDA/SCL 必须同时配置或同时留空，清理冲突通道引脚；风扇冲突须先调整接线
  */
 static void handle_pcf_save() {
     int sda = PIN_NONE;
@@ -3364,26 +3419,17 @@ static void handle_pcf_save() {
     }
     const bool configured = sda != PIN_NONE;
     if (!maintenance_required()) return;
-    const SettingsData previous = settings_snapshot();
-    PCF_SDA = sda;
-    PCF_SCL = scl;
+    SettingsData candidate = settings_snapshot();
+    candidate.pcf_sda = sda;
+    candidate.pcf_scl = scl;
     // 只清掉在新状态下不可用的引脚：配置时是与 SDA/SCL 冲突的，关闭时是扩展脚，
     // 其余接线保留，用户已有接线不会被整套冲掉
-    const int cleared = io_config_clear_invalid_pins(IO_CONFIG, configured, PCF_SDA, PCF_SCL);
+    const int cleared = io_config_clear_invalid_pins(candidate.io_config, configured, sda, scl);
     String error;
-    bool wiring_ok = !configured ||
-        (io_config_i2c_validate(PCF_SDA, PCF_SCL, IO_CONFIG, active_channel_count(), &error) &&
-         io_config_bus_validate(BUS_RX, BUS_TX, BUS_DE, RS485_MODE, PCF_SDA, PCF_SCL,
-                                IO_CONFIG, active_channel_count(), &error));
-    if (wiring_ok) wiring_ok = io_config_validate(IO_CONFIG, active_channel_count(), &error);
-    if (!wiring_ok) {
-        settings_restore_snapshot(previous);
-        server.send(400, "application/json", Json::message(false, error.c_str()));
-        return;
-    }
-    if (!settings_save_to_flash()) {
-        settings_restore_snapshot(previous);
-        server.send(500, "application/json", "{\"ok\":false,\"msg\":\"保存或回读校验失败，未切换接线，请重新保存\"}");
+    if (!settings_save_snapshot(candidate, &error)) {
+        const bool invalid = !error.isEmpty();
+        server.send(invalid ? 400 : 500, "application/json", Json::message(false, invalid ? error.c_str() :
+            "保存或回读校验失败，未切换接线，请重新保存"));
         return;
     }
     String msg = configured ? "I2C 总线已配置，设备正在重启"
@@ -3394,7 +3440,7 @@ static void handle_pcf_save() {
         msg += "；请断电后按新引脚接线";
     if (configured)
         LOG_MAIN("[web] I2C 总线已配置：SDA=IO%d，SCL=IO%d，清空引脚数=%d，重启生效",
-                 PCF_SDA, PCF_SCL, cleared);
+                 sda, scl, cleared);
     else
         LOG_MAIN("[web] I2C 总线已关闭，清空引脚数=%d，重启生效", cleared);
     server.send(200, "application/json", Json::message(true, msg.c_str()));
@@ -3452,7 +3498,11 @@ static void handle_bus_save() {
         }
     }
     if (!maintenance_required()) return;
-    if (!settings_save_snapshot(candidate)) {
+    if (!settings_save_snapshot(candidate, &error)) {
+        if (!error.isEmpty()) {
+            server.send(400, "application/json", Json::message(false, error.c_str()));
+            return;
+        }
         server.send(500, "application/json", "{\"ok\":false,\"msg\":\"保存或回读校验失败，未切换通信配置，请重试\"}");
         return;
     }
@@ -3537,9 +3587,169 @@ static void reply_settings(const int status, const char *message) {
  * @return 持久化成功时返回 true；否则向客户端发送错误
  */
 static bool persist_settings(const SettingsData &candidate, const bool wiring = false) {
-    if (wiring ? settings_save_snapshot(candidate) : settings_write_validated_snapshot(candidate)) return true;
-    reply_settings(500, "保存或回读校验失败，原配置仍生效");
+    String error;
+    if (wiring ? settings_save_snapshot(candidate, &error) : settings_write_validated_snapshot(candidate)) return true;
+    if (!error.isEmpty()) reply_settings(400, error.c_str());
+    else reply_settings(500, "保存或回读校验失败，原配置仍生效");
     return false;
+}
+
+/**
+ * 向 JSON 追加一路风扇的可编辑配置
+ * @param json 正在构建的响应
+ * @param fan 当前风扇配置
+ */
+static void append_fan_config(String &json, const FanConfig &fan) {
+    char fields[240];
+    snprintf(fields, sizeof(fields), "\",\"pin\":%u,\"enabled\":%u,\"drive\":%u,\"active_high\":%u,"
+             "\"print_duty\":%u,\"finish_minutes\":%u,\"finish_duty\":%u,\"sensor\":%u,"
+             "\"start_temp\":%d,\"stop_temp\":%d,\"full_temp\":%d,\"min_duty\":%u,\"fault_full\":%u}",
+             fan.pin, fan.enabled, static_cast<unsigned>(fan.drive), fan.active_high, fan.print_duty,
+             fan.finish_minutes, fan.finish_duty, static_cast<unsigned>(fan.sensor), fan.start_temp,
+             fan.stop_temp, fan.full_temp, fan.min_duty, fan.fault_full);
+    json += R"({"name":")";
+    json += Json::escape(fan.name);
+    json += fields;
+}
+
+/**
+ * 返回风扇配置、可用引脚和 PWM 资源
+ * 引脚列表扣除其他功能占用，由网页按草稿配置过滤风扇间的重复分配
+ */
+static void handle_fans_get() {
+    const auto &fans = fan_control_configs();
+    String json;
+    if (!json.reserve(1024 + fans.count * 240)) return reply_settings(503, "内存不足，请稍后重试");
+    json = "{\"revision\":" + String(fans_revision) + ",\"pwm_capacity\":" + String(hal_fan_pwm_capacity()) + ",\"fans\":[";
+    for (size_t i = 0; i < fans.count; ++i) {
+        if (i) json += ',';
+        append_fan_config(json, fans.entries[i]);
+    }
+    json += R"(],"pins":[)";
+    bool first = true;
+    for (int pin = 0; pin < PCF8575_VIRTUAL_PIN_LIMIT; ++pin) {
+        if (!fan_pin_available(pin, FanDrive::Switch, IO_CONFIG, active_channel_count())) continue;
+        if (!first) json += ',';
+        first = false;
+        json += "{\"id\":" + String(pin) + R"(,"label":")" + io_config_pin_label(pin) +
+                R"(","pwm":)" + (IS_PCF8575_VIRTUAL_PIN(pin) ? "false" : "true") +
+                R"(,"warning_text":")" + io_config_pin_warning_text(pin) + "\"}";
+    }
+    json += "]}";
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", json);
+}
+
+/**
+ * 返回实时风扇输出及 HA 状态
+ * 把不可用的输出或温度写为 null，避免误报实际风扇状态
+ */
+static void handle_fans_status() {
+    const auto &fans = fan_control_configs();
+    const bool ha = web_config_ha_fan_state().state != FanPrintState::Unavailable;
+    String json;
+    if (!json.reserve(64 + fans.count * 75)) return reply_settings(503, "内存不足，请稍后重试");
+    json = "{\"revision\":" + String(fans_revision) + ",\"ha\":" + (ha ? "true" : "false") + ",\"outputs\":[";
+    for (size_t i = 0; i < fans.count; ++i) {
+        if (i) json += ',';
+        const auto &fan = fans.entries[i];
+        const auto status = fan_control_status(fan);
+        json += "{\"pin\":" + String(fan.pin) + ",\"duty\":" + (status.ready ? String(status.duty) : String("null")) +
+                ",\"reasons\":" + String(status.reasons) + ",\"remaining_s\":" + String(status.remaining_s) +
+                ",\"temp\":" + sensor_json_value(status.temperature_valid, status.temperature_c, 1) + '}';
+    }
+    json += "]}";
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "application/json", json);
+}
+
+/**
+ * 解析一个固定范围的风扇整数字段
+ * @param row 单路风扇 JSON 对象
+ * @param key 字段名
+ * @param value 通过校验后的目标配置字段
+ * @param low 最小值
+ * @param high 最大值
+ * @return 字段存在且类型与范围正确时返回 true
+ */
+template <typename T>
+static bool read_fan_number(const cJSON *row, const char *key, T &value, const int low, const int high) {
+    double number;
+    if (!Json::read_number(row, key, number, low, high)) return false;
+    value = static_cast<T>(number);
+    return true;
+}
+
+/**
+ * 解析风扇卡片一次提交的全部配置
+ * @param body 单路风扇的 JSON 文本
+ * @param fan 输出配置
+ * @return 字段齐全且范围有效时返回 true
+ * 每次只解析一路，避免多路风扇同时保存时积累 JSON 节点
+ */
+static bool parse_fan_config(const String &body, FanConfig &fan) {
+    if (body.length() > 512) return false;
+    const auto doc = Json::parse(body.c_str(), body.length());
+    const cJSON *row = doc.get();
+    const cJSON *name = Json::item(row, "name");
+    if (!cJSON_IsString(name) || !name->valuestring || strlen(name->valuestring) >= sizeof(fan.name) ||
+        cJSON_GetArraySize(row) != 14) return false;
+    for (const auto *p = reinterpret_cast<const uint8_t *>(name->valuestring); *p; ++p)
+        if (*p < 0x20 || *p == 0x7f) return false;
+    copy_str(fan.name, sizeof(fan.name), name->valuestring);
+    return read_fan_number(row, "pin", fan.pin, 0, PCF8575_VIRTUAL_PIN_LIMIT - 1) &&
+        read_fan_number(row, "enabled", fan.enabled, 0, 1) &&
+        read_fan_number(row, "drive", fan.drive, 0, static_cast<int>(FanDrive::Pwm)) &&
+        read_fan_number(row, "active_high", fan.active_high, 0, 1) &&
+        read_fan_number(row, "print_duty", fan.print_duty, 0, 100) &&
+        read_fan_number(row, "finish_minutes", fan.finish_minutes, 0, FAN_MAX_FINISH_MINUTES) &&
+        read_fan_number(row, "finish_duty", fan.finish_duty, 1, 100) &&
+        read_fan_number(row, "sensor", fan.sensor, 0, static_cast<int>(FanTempSource::Bmp280)) &&
+        read_fan_number(row, "start_temp", fan.start_temp, FAN_MIN_TEMP, FAN_MAX_TEMP) &&
+        read_fan_number(row, "stop_temp", fan.stop_temp, FAN_MIN_TEMP, FAN_MAX_TEMP) &&
+        read_fan_number(row, "full_temp", fan.full_temp, FAN_MIN_TEMP, FAN_MAX_TEMP) &&
+        read_fan_number(row, "min_duty", fan.min_duty, 1, 100) &&
+        read_fan_number(row, "fault_full", fan.fault_full, 0, 1);
+}
+
+/**
+ * 保存整个风扇列表，允许一次增删和修改多个接线
+ * 校验网页配置代次、参数和全部候选接线，写入回读成功后时序参数即时生效，接线变更由主循环重启
+ */
+static void handle_fans_save() {
+    const int count = server.args() - 1;
+    int32_t revision;
+    if (count < 0 || count > static_cast<int>(FAN_CONFIG_CAPACITY) || server.argName(0) != "revision" ||
+        !parse_setting_number(server.arg(0), 0, INT32_MAX, revision))
+        return reply_settings(400, "风扇配置无效");
+    if (static_cast<uint32_t>(revision) != fans_revision)
+        return reply_settings(409, "风扇配置已在其他页面更新，请重新加载后再编辑");
+
+    FanConfigs fans;
+    fans.count = count;
+    if (fans.count) {
+        fans.entries.reset(new (std::nothrow) FanConfig[fans.count]);
+        if (!fans.entries) return reply_settings(503, "内存不足，请稍后重试");
+    }
+    for (int i = 0; i < count; ++i) {
+        if (server.argName(i + 1) != "fan" || !parse_fan_config(server.arg(i + 1), fans.entries[i]))
+            return reply_settings(400, "风扇参数无效");
+    }
+    const bool rewired = !fan_control_same_wiring(fans);
+    if (rewired && !maintenance_required()) return;
+    String error;
+    if (!settings_save_snapshot(settings_snapshot(), &error, &fans)) {
+        if (!error.isEmpty()) return reply_settings(400, error.c_str());
+        return reply_settings(500, "保存或回读校验失败，原配置仍生效");
+    }
+    fans_revision = (fans_revision + 1u) & INT32_MAX;
+    if (rewired) settings_restart_pending = true;
+    else fan_control_apply_rules(std::move(fans));
+
+    String json = "{\"ok\":true,\"revision\":" + String(fans_revision) + ",\"reboot\":" +
+                  (rewired ? "true" : "false") + R"(,"msg":")" +
+                  (rewired ? "风扇接线已保存，设备正在重启" : "风扇配置已保存") + "\"}";
+    server.send(200, "application/json", json);
 }
 
 struct SettingsNumber {
@@ -4225,8 +4435,21 @@ static void handle_reboot() {
     if (!maintenance_required()) return;
     LOG_MAIN("[web] 收到重启指令");
     server.send(200, "application/json", "{\"ok\":true,\"msg\":\"设备正在重启\"}");
-    delay(300);
-    ESP.restart();
+    settings_restart_pending = true;
+}
+
+/**
+ * 保存默认设置及空风扇列表
+ * @return 默认配置写入并回读一致时返回 true
+ * 生成快照后立即还原运行期设置，由重启应用完整默认配置
+ */
+static bool save_default_settings() {
+    const SettingsData previous = settings_snapshot();
+    settings_reset_to_defaults();
+    const SettingsData defaults = settings_snapshot();
+    settings_restore_snapshot(previous);
+    const FanConfigs no_fans;
+    return settings_save_snapshot(defaults, nullptr, &no_fans);
 }
 
 /**
@@ -4246,13 +4469,12 @@ static void handle_factory_reset() {
     if (++ha_connection_generation == 0) ++ha_connection_generation;
     ha_status = HaStatus();
     portEXIT_CRITICAL(&ha_lock);
-    settings_reset_to_defaults();
-    settings_save_to_flash();
+    if (!save_default_settings())
+        return reply_settings(500, "设备配置保存或回读校验失败，请重试");
     forget_wifi_creds(true);
     LOG_MAIN("[web] 已恢复出厂设置（含 WiFi 与 HA 凭据），即将重启");
     server.send(200, "application/json", "{\"ok\":true,\"msg\":\"已恢复默认，设备重启中\"}");
-    delay(300);
-    ESP.restart();
+    settings_restart_pending = true;
 }
 
 /**
@@ -4261,11 +4483,7 @@ static void handle_factory_reset() {
  */
 static void handle_config_reset() {
     if (!maintenance_required()) return;
-    const SettingsData previous = settings_snapshot();
-    settings_reset_to_defaults();
-    const SettingsData defaults = settings_snapshot();
-    settings_restore_snapshot(previous);
-    if (!settings_save_snapshot(defaults)) {
+    if (!save_default_settings()) {
         server.send(500, "application/json",
                     "{\"ok\":false,\"msg\":\"保存或回读校验失败，当前运行配置未改变，请重试\"}");
         return;
@@ -4273,8 +4491,7 @@ static void handle_config_reset() {
     LOG_MAIN("[web] 已恢复默认配置（保留 WiFi），即将重启");
     server.send(200, "application/json",
                 "{\"ok\":true,\"msg\":\"已恢复默认配置，WiFi 已保留，设备重启中\"}");
-    delay(300);
-    ESP.restart();
+    settings_restart_pending = true;
 }
 
 // 配网模式下的强制门户：任何未知请求都跳回首页
@@ -4349,6 +4566,9 @@ static void setup_routes() {
     server.on("/api/hall", HTTP_GET, handle_hall);
     server.on("/api/hall/detection", HTTP_POST, handle_hall_detection_save);
     server.on("/api/settings", HTTP_GET, handle_settings_get);
+    server.on("/api/fans", HTTP_GET, handle_fans_get);
+    server.on("/api/fans", HTTP_POST, handle_fans_save);
+    server.on("/api/fans/status", HTTP_GET, handle_fans_status);
     server.on("/api/channel/mode", HTTP_POST, []() { save_channel_setting(false); });
     server.on("/api/channel/timeout", HTTP_POST, []() { save_channel_setting(true); });
     server.on("/api/channel/options", HTTP_POST, handle_channel_options_save);
@@ -4391,6 +4611,7 @@ static void setup_routes() {
  * 初始化 WiFi 状态灯，读取 WiFi、HA 配置与网页项目名并异步联网，未配置 WiFi 时启动热点，按开关刷新灯效后启动 Web 与 HA 服务
  */
 void web_config_init() {
+    fans_revision = esp_random() & INT32_MAX;
     hal_wifi_led_init();
     load_wifi_settings();
     ha_load_config();
@@ -4437,6 +4658,11 @@ void web_config_run() {
     wifi_indicator_run();
     sync_mdns_name();
     server.handleClient();
+    if (settings_restart_pending) {
+        fan_control_stop_outputs();
+        delay(300);
+        ESP.restart();
+    }
     websocket_run();
     if (ap_mode) dns.processNextRequest();
 }

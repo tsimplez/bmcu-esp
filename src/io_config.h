@@ -55,6 +55,7 @@ String io_config_pin_label(int pin);
 
 // 启动绑带脚等可用但需要用户注意的引脚
 bool io_config_pin_has_warning(int pin);
+const char *io_config_pin_warning_text(int pin);
 
 // 校验整组配置error 可选，用于返回可读的拒绝原因
 bool io_config_validate(const IoConfig &config, int active_channels, String *error = nullptr,

@@ -9,6 +9,12 @@
 
 #if defined(ARDUINO_ARCH_ESP32)
 #include <nvs.h>
+#include <driver/gpio.h>
+#include <driver/ledc.h>
+#include <soc/soc_caps.h>
+#include <memory>
+#include <new>
+#include "fan_control.h"
 #include "PCF8575_PinMap.h"
 #include "io_config.h"
 #include "settings_storage.h"
@@ -53,11 +59,12 @@ uint32_t wifi_led_state_started = 0;
 /**
  * 判断 GPIO 是否被当前接线占用
  * @param pin 要检查的主控 GPIO
- * @return 当前通道、总线或 I2C 配置使用该 GPIO 时返回 true
+ * @return 当前通道、风扇、总线或 I2C 配置使用该 GPIO 时返回 true
  * 未启用通道及 RX/TX 未启用时的 DE 不视为占用
  */
 bool wifi_led_pin_in_use(const int pin) {
     if (pin == PIN_NONE) return false;
+    if (fan_control_uses_pin(pin)) return true;
     if (io_config_uses_pin(IO_CONFIG, active_channel_count(), pin)) return true;
     if (PCF_SDA == pin || PCF_SCL == pin) return true;
     if (io_config_bus_enabled() &&
@@ -123,10 +130,11 @@ bool console_pin(const int pin, const int first, const int second) { return pin 
  * 判断当前启用接线是否占用指定控制台引脚对
  * @param first 控制台的第一根引脚
  * @param second 控制台的第二根引脚
- * @return 任一启用的通道、总微动、I2C 或 BambuBus 使用任一控制台引脚时返回 true
+ * @return 通道、总微动、风扇、I2C 或 BambuBus 使用任一控制台引脚时返回 true
  * 未启用通道和未启用总线的 DE 不占用引脚
  */
 bool console_pins_used(const int first, const int second) {
+    if (fan_control_uses_pin(first) || fan_control_uses_pin(second)) return true;
     if (io_config_uses_pin(IO_CONFIG, active_channel_count(), first) ||
         io_config_uses_pin(IO_CONFIG, active_channel_count(), second)) return true;
     if (console_pin(IO_CONFIG.switch_pin, first, second)) return true;
@@ -549,6 +557,108 @@ bool hal_storage_write(const int region, const void *buf, const uint32_t len) {
     const size_t written = nvs.putBytes("blob", buf, len);
     nvs.end();
     return written == len;
+}
+
+/**
+ * 更新 ESP32 设置记录并校验实际落盘的内容
+ * @param data 待写入的完整记录
+ * @param len 记录的字节数
+ * @return 提交及回读均成功时返回 true
+ * 写入前保留原始字节，校验失败时尝试恢复原记录或空键
+ */
+bool hal_settings_write_verified(const void *data, const uint32_t len) {
+    nvs_handle_t handle;
+    if (!data || !len || nvs_open(region_ns(HAL_REGION_SETTINGS), NVS_READWRITE, &handle) != ESP_OK) return false;
+    size_t previous_len = 0;
+    const esp_err_t lookup = nvs_get_blob(handle, "blob", nullptr, &previous_len);
+    const bool empty = lookup == ESP_ERR_NVS_NOT_FOUND;
+    bool verified = false;
+    if (empty || lookup == ESP_OK) {
+        const std::unique_ptr<uint8_t[]> previous(empty ? nullptr : new (std::nothrow) uint8_t[previous_len]);
+        const std::unique_ptr<uint8_t[]> readback(new (std::nothrow) uint8_t[len]);
+        if (readback && (empty || (previous && nvs_get_blob(handle, "blob", previous.get(), &previous_len) == ESP_OK))) {
+            const esp_err_t written = nvs_set_blob(handle, "blob", data, len);
+            size_t read_len = len;
+            verified = written == ESP_OK && nvs_commit(handle) == ESP_OK &&
+                nvs_get_blob(handle, "blob", readback.get(), &read_len) == ESP_OK &&
+                read_len == len && memcmp(data, readback.get(), len) == 0;
+            if (!verified && (written == ESP_OK || written == ESP_ERR_NVS_REMOVE_FAILED)) {
+                const esp_err_t restored = empty ? nvs_erase_key(handle, "blob") :
+                    nvs_set_blob(handle, "blob", previous.get(), previous_len);
+                if (restored != ESP_OK || nvs_commit(handle) != ESP_OK)
+                    LOG_MAIN("[settings] 写入校验失败，无法恢复原始记录");
+            }
+        }
+    }
+    nvs_close(handle);
+    return verified;
+}
+
+/**
+ * 判断 ESP32 的一根主控引脚能否输出
+ * @param pin GPIO 编号
+ * @return 芯片支持数字输出时返回 true
+ * 板级保留脚和当前接线占用由接线层校验
+ */
+bool hal_fan_gpio_output_available(const int pin) {
+    return GPIO_IS_VALID_OUTPUT_GPIO(pin);
+}
+
+/**
+ * 在启用 GPIO 输出前设置关闭时的锁存电平
+ * @param pin 已通过接线校验的主控 GPIO
+ * @param idle 关闭风扇时的电平
+ */
+void hal_fan_prepare_gpio_output(const uint8_t pin, const uint8_t idle) {
+    gpio_set_level(static_cast<gpio_num_t>(pin), idle);
+}
+
+/**
+ * 获取本板型风扇可用的 LEDC 低速通道数量
+ * @return 芯片提供的独立硬件通道数
+ */
+uint8_t hal_fan_pwm_capacity() { return SOC_LEDC_CHANNEL_NUM; }
+
+/**
+ * 初始化标准四线风扇的 25 kHz PWM 输出
+ * @param pin 主控 GPIO
+ * @param channel 独立 LEDC 通道
+ * @param active_high true 表示输出使用正常极性，false 表示信号反相
+ * @return 共享定时器和指定通道初始化成功时返回 true
+ * 路由输出前设零占空比和极性，避免低有效驱动在初始化时转为全速
+ */
+bool hal_fan_pwm_init(const uint8_t pin, const uint8_t channel, const bool active_high) {
+    static bool timer_ready = false;
+    if (!timer_ready) {
+        ledc_timer_config_t timer{};
+        timer.speed_mode = LEDC_LOW_SPEED_MODE;
+        timer.duty_resolution = LEDC_TIMER_8_BIT;
+        timer.timer_num = LEDC_TIMER_0;
+        timer.freq_hz = 25000;
+        timer.clk_cfg = LEDC_AUTO_CLK;
+        timer_ready = ledc_timer_config(&timer) == ESP_OK;
+    }
+    if (!timer_ready) return false;
+
+    ledc_channel_config_t config{};
+    config.gpio_num = pin;
+    config.speed_mode = LEDC_LOW_SPEED_MODE;
+    config.channel = static_cast<ledc_channel_t>(channel);
+    config.timer_sel = LEDC_TIMER_0;
+    config.flags.output_invert = !active_high;
+    return ledc_channel_config(&config) == ESP_OK;
+}
+
+/**
+ * 写入一路硬件 PWM 的工作占空比
+ * @param channel 已初始化的 LEDC 通道
+ * @param duty 逻辑占空比，范围 0～100
+ * @return 占空比设置并应用成功时返回 true
+ */
+bool hal_fan_pwm_write(const uint8_t channel, const uint8_t duty) {
+    const auto ledc = static_cast<ledc_channel_t>(channel);
+    return ledc_set_duty(LEDC_LOW_SPEED_MODE, ledc, (duty * 256u + 50u) / 100u) == ESP_OK &&
+           ledc_update_duty(LEDC_LOW_SPEED_MODE, ledc) == ESP_OK;
 }
 
 #else

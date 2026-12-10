@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+import re
 from pathlib import Path
 
 Import("env")
@@ -13,6 +14,13 @@ def byte_array(name, data):
             for i in range(0, len(data), 16)]
     return (f"static const uint8_t {name}[] = {{\n    "
             + ",\n    ".join(rows) + "\n};\n")
+
+
+def strip_script_docs(html):
+    """去掉内联脚本中单独成行的 JSDoc，保留脚本换行和源码文档"""
+    docs = re.compile(rb"(?m)^[ \t]*/\*\*\r?\n(?:[ \t]*\*(?!/)[^\r\n]*\r?\n)*[ \t]*\*/[ \t]*(?=\r?$)")
+    return re.sub(rb"(<script>)(.*?)(</script>)",
+                  lambda match: match[1] + docs.sub(b"", match[2]) + match[3], html, flags=re.S)
 
 
 def prepare_web(env):
@@ -37,6 +45,7 @@ def prepare_web(env):
             if sources[page].count(marker) != 1 or b"</script" in data.lower():
                 raise ValueError(f"无法内联脚本：{page} / {script}")
             sources[page] = sources[page].replace(marker, b"<script>\n" + data + b"</script>")
+    sources["index.html"] = strip_script_docs(sources["index.html"])
     digest = hashlib.sha256()
     for path, data in sources.items():
         digest.update(path.encode("utf-8") + b"\0" + data + b"\0")

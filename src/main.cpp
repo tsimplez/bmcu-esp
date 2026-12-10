@@ -7,6 +7,7 @@
 #include "i2c_bus.h"
 #include "env_sensor.h"
 #include "hall_sensor.h"
+#include "fan_control.h"
 
 /**
  * 初始化平台、已保存接线及业务模块
@@ -24,6 +25,9 @@ void setup() {
     settings_log_all(); // 启动时把保存的设置全部打印一遍，方便排查
 
     i2c_bus_begin(); // PCF8575 与温湿度模块共用 I2C 总线
+#if defined(ARDUINO_ARCH_ESP32)
+    fan_control_init(); // 在 BMCU 探测 PCF8575 前登记风扇空闲电平
+#endif
     env_sensor_init(); // 扫描 AHT20/BMP280，未检测到则忽略
     BMCU_init();
     hall_sensor_init();
@@ -31,6 +35,10 @@ void setup() {
     web_config_init(); // ESP32: 配网 + Web 管理页面；其它平台为空实现
 }
 
+/**
+ * 调度电机、传感器、风扇及网页服务
+ * 各模块从主循环推进状态并让出 CPU 供平台后台任务运行
+ */
 void loop() {
     while (true) {
         hal_watchdog_feed(); // 看门狗
@@ -38,6 +46,9 @@ void loop() {
         BambuBus_save_run(); // 总线空闲时限频保存离线设置和耗材记录
         hall_sensor_run(); // 每轮最多一个 ADC 转换，持续保留最近一分钟的统计
         env_sensor_run(); // 非阻塞刷新 AHT20/BMP280 读数
+#if defined(ARDUINO_ARCH_ESP32)
+        fan_control_run();
+#endif
         check_microswitch_status(); // 检查微动开关状态并更新自动模式下的通道状态
         web_config_run(); // 处理 Web 请求（非 ESP32 平台为空实现）
         yield(); // ESP32: 让出 CPU，避免饿死 IDLE 与串口事件任务

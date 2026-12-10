@@ -4,9 +4,11 @@
 #include "i2c_bus.h"
 #include "project_presets.h"
 #include "PCF8575_PinMap.h"
+#include "fan_control.h"
 #include <cstring>
 #include <memory>
 #include <new>
+#include <utility>
 
 // 各通道退料动作超时时间，单位秒；打印机请求退料时用作电机限时停止保护
 int PULLBACK_TIMEOUT[16] = {7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7};
@@ -119,6 +121,11 @@ constexpr size_t CHANNEL_SWITCH_IO_SIZE = sizeof(IoConfig::buffer_switch) + 2 * 
 constexpr size_t LEGACY_BUFFER_RECORD_SIZE = LEGACY_REPEAT_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE;
 constexpr size_t SETTINGS_READ_CAPACITY = sizeof(SettingsData) > LEGACY_NAMED_RECORD_SIZE
                                               ? sizeof(SettingsData) : LEGACY_NAMED_RECORD_SIZE;
+#if defined(ARDUINO_ARCH_ESP32)
+// 基础布局与 0x53415438 一致，尾部仅存放已配置的风扇，CRC 覆盖整条记录
+constexpr uint32_t SETTINGS_MAGIC_FANS = 0x53415439;
+static_assert(sizeof(SettingsData) + sizeof(FanConfig) > SETTINGS_READ_CAPACITY);
+#endif
 static_assert(offsetof(SettingsData, checksum) == 144 &&
               offsetof(SettingsData, io_config) + offsetof(IoConfig, buffer_switch) == LEGACY_CLUTCH_IO_END &&
               offsetof(SettingsData, pcf_sda) == LEGACY_CLUTCH_IO_END + CHANNEL_SWITCH_IO_SIZE &&
@@ -556,20 +563,67 @@ static void apply_settings_values(const SettingsData& data) {
     IO_CONFIG = loaded;
 }
 
+#if defined(ARDUINO_ARCH_ESP32)
+/**
+ * 按实际风扇路数写入 ESP32 设置记录
+ * @param candidate 候选基础设置
+ * @param fans 已校验的风扇配置
+ * @return 写入及回读校验成功时返回 true
+ * 空列表使用基础布局，非空列表的格式标识和 CRC 包含风扇尾部
+ */
+static bool write_esp_settings_record(const SettingsData &candidate, const FanConfigs &fans) {
+    const size_t length = sizeof(candidate) + fans.count * sizeof(FanConfig);
+    const std::unique_ptr<uint8_t[]> bytes(new (std::nothrow) uint8_t[length]);
+    if (!bytes) return false;
+    constexpr size_t magic_offset = offsetof(SettingsData, magic);
+    constexpr size_t checksum_offset = offsetof(SettingsData, checksum);
+    const uint32_t magic = fans.count ? SETTINGS_MAGIC_FANS : SETTINGS_MAGIC_NUMBER;
+    memcpy(bytes.get(), &candidate, sizeof(candidate));
+    memcpy(bytes.get() + magic_offset, &magic, sizeof(magic));
+    if (fans.count) memcpy(bytes.get() + sizeof(candidate), fans.entries.get(), fans.count * sizeof(FanConfig));
+    const uint32_t crc = calculate_record_crc32(bytes.get(), length, checksum_offset);
+    memcpy(bytes.get() + checksum_offset, &crc, sizeof(crc));
+    return hal_settings_write_verified(bytes.get(), length);
+}
+#endif
+
 /**
  * 读取并校验当前或历史设置记录
  * @param data 已填入当前默认值的候选设置
  * @param empty 返回存储是否真正为空
+ * @param fans 可选的风扇列表输出，旧记录使用空列表
  * @return 当前格式或已发布历史格式完整校验成功时返回 true
- * 历史记录先按原长度和 CRC 验证，固定 Flash 只允许全 0xFF 尾部；失败不写入存储
+ * 历史记录先按原长度和 CRC 验证，固定 Flash 只允许全 0xFF 尾部；带风扇的记录单独验证扩展长度和完整 CRC
  */
-static bool load_settings_record(SettingsData &data, bool &empty) {
+static bool load_settings_record(SettingsData &data, bool &empty, FanConfigs *fans = nullptr) {
     const uint32_t stored_size = hal_storage_size(HAL_REGION_SETTINGS);
     empty = stored_size == 0;
     if (empty || stored_size == UINT32_MAX) return false;
     bool padded = false;
 #if defined(ARDUINO_ARCH_RP2040)
     padded = true;
+#endif
+#if defined(ARDUINO_ARCH_ESP32)
+    if (stored_size > SETTINGS_READ_CAPACITY) {
+        const size_t tail = stored_size - sizeof(data);
+        const size_t count = tail / sizeof(FanConfig);
+        if (!count || count > FAN_CONFIG_CAPACITY || tail % sizeof(FanConfig)) return false;
+        const std::unique_ptr<uint8_t[]> bytes(new (std::nothrow) uint8_t[stored_size]);
+        if (!bytes) return false;
+        hal_storage_read(HAL_REGION_SETTINGS, bytes.get(), stored_size);
+        if (!matches_format(bytes.get(), stored_size, SETTINGS_MAGIC_FANS, stored_size,
+                            offsetof(SettingsData, checksum), false)) return false;
+        if (fans) {
+            fans->entries.reset(new (std::nothrow) FanConfig[count]);
+            if (!fans->entries) return false;
+            memcpy(fans->entries.get(), bytes.get() + sizeof(data), tail);
+            fans->count = count;
+        }
+        memcpy(&data, bytes.get(), sizeof(data));
+        return true;
+    }
+#else
+    (void)fans;
 #endif
     uint8_t bytes[SETTINGS_READ_CAPACITY];
     if (!padded && stored_size > sizeof(bytes)) return false;
@@ -596,10 +650,17 @@ void settings_storage_init() {
     settings_reset_to_defaults();
     SettingsData data = settings_snapshot();
     bool empty = false;
-    if (load_settings_record(data, empty)) {
-        apply_settings_values(data);
-        return;
-    }
+#if defined(ARDUINO_ARCH_ESP32)
+    FanConfigs fans;
+    const bool valid = load_settings_record(data, empty, &fans);
+#else
+    const bool valid = load_settings_record(data, empty);
+#endif
+    if (valid) apply_settings_values(data);
+#if defined(ARDUINO_ARCH_ESP32)
+    fan_control_load_configs(std::move(fans));
+#endif
+    if (valid) return;
     if (!empty) {
         LOG_MAIN("[settings] 设置记录无效或无法迁移，使用运行期默认值，原始记录已保留");
         return;
@@ -682,10 +743,12 @@ bool settings_save_to_flash() {
 /**
  * 保存候选设置并完整回读校验
  * @param candidate 已完成范围和接线校验的候选设置
+ * @param wiring_error 可选的接线错误说明
+ * @param fans_override 可选的候选风扇列表，空指针使用当前配置
  * @return true 表示写入成功且回读完全一致
- * 校验进料停止延迟和间隔、全部霍尔检测、五通总微动和局域网参数并重算魔数和 CRC，不修改运行期设置，供项目切换在重启后统一生效
+ * 校验进料停止延迟和间隔、全部霍尔检测、五通总微动、局域网参数和风扇接线并重算魔数和 CRC，不修改运行期设置
  */
-bool settings_save_snapshot(const SettingsData &candidate) {
+bool settings_save_snapshot(const SettingsData &candidate, String *wiring_error, const FanConfigs *fans_override) {
     if (!io_config_clutch_valid(candidate.io_config)) return false;
     if (candidate.ams_count < 1 || candidate.ams_count > IO_CONFIG_MAX_CHANNELS / 4) return false;
     const IoBusConfig bus{
@@ -696,11 +759,11 @@ bool settings_save_snapshot(const SettingsData &candidate) {
         (bus.sda == PIN_NONE) != (bus.scl == PIN_NONE) ||
         !io_config_bus_validate(
             bus.rx, bus.tx, bus.de, bus.mode, bus.sda, bus.scl,
-            candidate.io_config, channels) ||
+            candidate.io_config, channels, wiring_error) ||
         (bus.sda != PIN_NONE && !io_config_i2c_validate(
-             bus.sda, bus.scl, candidate.io_config, channels, nullptr,
+             bus.sda, bus.scl, candidate.io_config, channels, wiring_error,
              &bus)) ||
-        !io_config_validate(candidate.io_config, channels, nullptr, &bus))
+        !io_config_validate(candidate.io_config, channels, wiring_error, &bus))
         return false;
     if (candidate.feed_stop_delay_ms < 0 || candidate.feed_stop_delay_ms >= MAX_PULSE_MS ||
         candidate.feed_stop_interval_ms < 0 || candidate.feed_stop_interval_ms >= MAX_PULSE_MS) return false;
@@ -713,17 +776,26 @@ bool settings_save_snapshot(const SettingsData &candidate) {
     if (!settings_lan_config_valid(candidate.lan_ams)) return false;
     for (const auto &config : candidate.hall_detection)
         if (!settings_hall_detection_valid(config)) return false;
+#if defined(ARDUINO_ARCH_ESP32)
+    const auto &fans = fans_override ? *fans_override : fan_control_configs();
+    return fan_configs_validate(fans, candidate.io_config, candidate.ams_count * 4, &bus, wiring_error) &&
+           write_esp_settings_record(candidate, fans);
+#else
+    (void)fans_override;
     return settings_write_validated_snapshot(candidate);
+#endif
 }
 
 /**
  * 写入并逐字节回读已校验的设置快照
  * @param candidate 已校验的候选设置，不修改运行期变量
  * @return 写入并回读一致时返回 true
- * 接线改动须通过 settings_save_snapshot()；写入和回读缓冲区从堆分配，避免叠加调用方快照耗尽主循环栈
- * 保持原有记录布局、魔数与 CRC 规则；回读按原始字节比较，不重算 CRC
+ * 接线改动须通过 settings_save_snapshot()；ESP32 保存基础配置时一并保留风扇，RP2040 使用固定布局
  */
 bool settings_write_validated_snapshot(const SettingsData &candidate) {
+#if defined(ARDUINO_ARCH_ESP32)
+    return write_esp_settings_record(candidate, fan_control_configs());
+#else
     struct SaveBuffers {
         SettingsData data;
         uint8_t readback[sizeof(SettingsData)];
@@ -740,6 +812,7 @@ bool settings_write_validated_snapshot(const SettingsData &candidate) {
     if (!hal_storage_write(HAL_REGION_SETTINGS, written, sizeof(data))) return false;
     hal_storage_read(HAL_REGION_SETTINGS, buffers->readback, sizeof(buffers->readback));
     return memcmp(written, buffers->readback, sizeof(buffers->readback)) == 0;
+#endif
 }
 
 /**

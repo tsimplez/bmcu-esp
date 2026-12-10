@@ -192,6 +192,15 @@ void hal_storage_read(int region, void* buf, uint32_t len);
 uint32_t hal_storage_size(int region);
 bool hal_storage_write(int region, const void* buf, uint32_t len);
 
+#if defined(ARDUINO_ARCH_ESP32)
+bool hal_settings_write_verified(const void *data, uint32_t len);
+bool hal_fan_gpio_output_available(int pin);
+void hal_fan_prepare_gpio_output(uint8_t pin, uint8_t idle);
+uint8_t hal_fan_pwm_capacity();
+bool hal_fan_pwm_init(uint8_t pin, uint8_t channel, bool active_high);
+bool hal_fan_pwm_write(uint8_t channel, uint8_t duty);
+#endif
+
 // 在控制台和外设接线初始化之前释放 USB 焊盘，运行期仅在停用原生 USB 后调用
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
 #include <soc/soc.h>
