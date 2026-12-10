@@ -57,6 +57,19 @@ extern void BambuBus_save_run();
 
 extern bool BambuBus_recent_activity(uint32_t quiet_ms);
 
+#if defined(ARDUINO_ARCH_ESP32)
+enum class BambuBusRs485TestStart : uint8_t { accepted, unconfigured, already_running, bus_active };
+
+struct BambuBusRs485TestStatus {
+    const char *state;
+    unsigned sent;
+    unsigned total;
+};
+
+BambuBusRs485TestStart BambuBus_start_rs485_test();
+BambuBusRs485TestStatus BambuBus_rs485_test_status();
+#endif
+
 // 0=尚未连接，1=在线，2=超时离线；有线统计合法心跳，局域网使用有效 MQTT 状态
 extern int BambuBus_printer_status();
 

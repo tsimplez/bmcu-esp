@@ -149,6 +149,8 @@
       .log-panel{display:flex;flex-direction:column;min-width:0;padding:10px;border:1px solid var(--line);border-radius:8px}
       .log-panel h3{margin:0 auto 0 0;font-size:14px;font-weight:600}
       .log-panel button{padding:5px 9px;font-size:12px}
+      .log-bus-heading{margin-right:auto}
+      .log-bus-heading .hint,#rs485-test-status:empty{margin:0}
       .log-capture-tools{margin-top:8px}
       .log-capture-tools .hint{flex:1 1 180px;margin:0}
       #log-state:empty{display:none}
@@ -616,11 +618,16 @@
                 </section>
                 <section id="log-panel-1" class="log-panel hide" aria-labelledby="log-title-1">
                     <div class="row">
-                        <h3 id="log-title-1">BambuBus 报文</h3>
+                        <div class="row log-bus-heading">
+                            <h3 id="log-title-1">BambuBus 报文</h3>
+                            <span id="log-rs485-io" class="hint">正在读取总线配置…</span>
+                        </div>
+                        <button id="btn-rs485-test" type="button" onclick="startRs485Test()" disabled>485 模块测试</button>
                         <button id="btn-buscap" onclick="startBusCapture()">抓取 30 秒</button>
                         <button aria-label="清空 BambuBus 日志" onclick="clearLog(1)">清空</button>
                         <button aria-label="下载 BambuBus 日志" onclick="downloadLog(1)">下载</button>
                     </div>
+                    <div id="rs485-test-status" class="hint" role="status"></div>
                     <div class="row log-capture-tools">
                         <span style="color:var(--dim)">BambuBus 原始报文日志</span>
                         <button id="b1" onclick="setBusLog(1)">开</button>
@@ -1169,13 +1176,15 @@
    * 应用状态快照并刷新页面
    * @param {Object} d 设备的完整状态
    * @param {number} requestedAt 本帧采样对应的浏览器时间下界，用于隔离操作前状态和估算退料截止
-   * 同步电机、局域网配对、HA、传感器、项目、设备访问地址和 WiFi 指示灯开关
+   * 同步电机、局域网配对、485 接线及测试进度、HA、传感器、项目、设备访问地址和 WiFi 指示灯开关
    * 首次收到 WiFi 已连接的状态时按设置自动检查更新
    */
   const applyStatusPacket = (d, requestedAt) => {
     if (!d || !Array.isArray(d.motors) || !Number.isInteger(d.channels)) throw Error('状态数据格式不完整')
     S = d
     statusAt = performance.now()
+    if (requestedAt >= rs485TestStatusAfter) rs485TestStatusAfter = 0
+    renderRs485Test()
     syncPullbackTests(requestedAt)
     syncProjectCurrent(d.project)
     UI.setText($('printer'), ['等待打印机连接', '打印机在线', '打印机离线'][d.printer] || '打印机状态未知')
@@ -1241,9 +1250,11 @@
   }
   /**
    * 标记设备状态过期并更新依赖在线状态的控件
+   * 保留上次读取的 485 接线并暂停测试入口
    */
   const markStatusOffline = () => {
     statusAt = 0
+    renderRs485Test()
     updateProjectControls()
     updateOtaControls()
     UI.setText($('printer'), '设备连接中断，打印机状态未知')
@@ -4729,6 +4740,71 @@
   }
 
   // ---------- 日志 ----------
+  let rs485TestPending = false, rs485TestStatusAfter = 0
+  const rs485TestLabels = {
+    running: '485 模块测试中',
+    completed: '485 模块测试完成',
+    interrupted: '485 模块测试中止'
+  }
+  /**
+   * 显示设备当前的 485 接线和测试发送进度
+   * 以状态快照为准，等待接口响应、新状态或测试结束期间禁用按钮
+   */
+  const renderRs485Test = () => {
+    const bus = S?.bus
+    const configured = bus && bus.rx !== 255 && bus.tx !== 255
+    let pins = '正在读取总线配置…'
+    if (configured) {
+      pins = 'RX IO' + bus.rx + ' / TX IO' + bus.tx
+      if (S.rs485 === 2) pins += ' / DE IO' + bus.de
+    } else if (bus) pins = '未配置 485'
+    UI.setText($('log-rs485-io'), pins)
+
+    const test = bus?.test, starting = rs485TestPending || rs485TestStatusAfter > 0
+    const label = rs485TestLabels[test?.state]
+    $('btn-rs485-test').disabled = !configured || !statusAt || !test || starting || test.state === 'running'
+    let message = ''
+    if (configured && !statusAt) message = '状态待确认'
+    else if (starting && test?.state !== 'running') message = '正在启动 485 模块测试…'
+    else if (label) message = label + ' · 已发送 ' + test.sent + '/' + test.total
+    UI.setText($('rs485-test-status'), message)
+  }
+  /**
+   * 确认断开打印机后提交一次 485 模块发送测试
+   * @return {Promise<void>} 启动请求处理完成的 Promise
+   * 收到受理响应后等待更新的固件状态，避免操作前的快照提前恢复按钮
+   */
+  const startRs485Test = async () => {
+    if ($('btn-rs485-test').disabled || otaBusy) return
+    const warning = [
+      '需先断开和打印机连接',
+      'AMS 类型切换 AMS / AMS 2 Pro / AMS HT',
+      'A1 版本需要 01.07.02.00',
+      '测试的时候485模块上的TX灯会间隔1秒亮一下 持续10秒'
+    ].map(UI.text).join('\n')
+    if (!confirm(warning)) return
+
+    rs485TestPending = true
+    renderRs485Test()
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
+    try {
+      const {response, data} = await apiJson('/api/bus/test', {method: 'POST', signal: controller.signal})
+      if (!response.ok || !data.ok) {
+        toast(data.msg || '启动 485 模块测试失败')
+        return
+      }
+      rs485TestStatusAfter = performance.now()
+    } catch (error) {
+      console.error('启动 485 模块测试失败', error)
+      toast('无法确认 485 模块测试是否启动，请查看测试状态')
+    } finally {
+      clearTimeout(timer)
+      rs485TestPending = false
+      renderRs485Test()
+    }
+  }
+
   // 设备开机毫秒数到浏览器本地时间的换算基准；null 表示尚未同步
   let logClockOffset = null
   // 最近一次同步的设备毫秒数，用有符号差值处理 32 位运行时间回绕。

@@ -2221,6 +2221,85 @@ bool BambuBus_recent_activity(const uint32_t quiet_ms) {
            (bus_tx_seen && now - last_bus_tx_ms < quiet_ms);
 }
 
+#if defined(ARDUINO_ARCH_ESP32)
+static constexpr uint32_t RS485_TEST_INTERVAL_MS = 1000u;
+static constexpr unsigned RS485_TEST_SEND_COUNT = 10u;
+static constexpr uint32_t RS485_TEST_DURATION_MS = RS485_TEST_INTERVAL_MS * RS485_TEST_SEND_COUNT;
+
+namespace {
+    enum class Rs485TestState : uint8_t { idle, running, completed, interrupted };
+    // Web 请求和测试调度均在主循环中访问，串口接收回调只发布原有接收队列
+    struct Rs485Test {
+        Rs485TestState state = Rs485TestState::idle;
+        unsigned sent = 0;
+        uint32_t started_ms = 0;
+        uint32_t last_send_ms = 0;
+    } rs485_test;
+}
+
+/**
+ * 提交一次 485 模块发送测试
+ * @return 已受理、未配置有线接线、正在测试或总线有活动
+ * 总线静默时记录测试起点，由主循环发送第一组数据
+ */
+BambuBusRs485TestStart BambuBus_start_rs485_test() {
+    if (!io_config_bus_enabled()) return BambuBusRs485TestStart::unconfigured;
+    if (rs485_test.state == Rs485TestState::running) return BambuBusRs485TestStart::already_running;
+    if (BambuBus_recent_activity(1000u)) return BambuBusRs485TestStart::bus_active;
+
+    rs485_test = {.state = Rs485TestState::running, .sent = 0, .started_ms = millis(), .last_send_ms = 0};
+    LOG_MAIN("[bus] 485 模块测试已启动");
+    return BambuBusRs485TestStart::accepted;
+}
+
+/**
+ * 获取 485 模块发送测试的状态
+ * @return 当前状态、已发送次数和计划发送次数
+ */
+BambuBusRs485TestStatus BambuBus_rs485_test_status() {
+    static constexpr const char *states[] = {"idle", "running", "completed", "interrupted"};
+    return {states[static_cast<unsigned>(rs485_test.state)], rs485_test.sent, RS485_TEST_SEND_COUNT};
+}
+
+/**
+ * 结束 485 模块发送测试并记录结果
+ * @param completed 是否已发送完毕
+ * @param detail 写入主板日志的结果说明
+ */
+static void finish_rs485_test(const bool completed, const char *detail) {
+    rs485_test.state = completed ? Rs485TestState::completed : Rs485TestState::interrupted;
+    LOG_MAIN("[bus] 485 模块测试%s，已发送 %u/%u", detail, rs485_test.sent, RS485_TEST_SEND_COUNT);
+}
+
+/**
+ * 推进 485 模块发送测试
+ * @param now 当前毫秒时间
+ * @param received_frame 本轮是否收到了通过校验的 BambuBus 报文
+ * 整轮最多持续十秒，收到有效报文时中止；每轮最多发送一次，间隔不足或 UART 正在收发时等待下一轮
+ * 将空闲发送槽填满 0x55，延长每组串口发送时间，便于观察模块指示灯
+ */
+static void run_rs485_test(const uint32_t now, const bool received_frame) {
+    if (rs485_test.state != Rs485TestState::running) return;
+    if (received_frame) {
+        finish_rs485_test(false, "中止，检测到 BambuBus 报文");
+        return;
+    }
+    if (now - rs485_test.started_ms >= RS485_TEST_DURATION_MS) {
+        const bool completed = rs485_test.sent == RS485_TEST_SEND_COUNT;
+        finish_rs485_test(completed, completed ? "完成" : "中止，发送未完成");
+        return;
+    }
+    if (rs485_test.sent == RS485_TEST_SEND_COUNT ||
+        (rs485_test.sent && now - rs485_test.last_send_ms < RS485_TEST_INTERVAL_MS) ||
+        BambuBus_recent_activity(0u)) return;
+
+    memset(packge_send_buf, 0x55, sizeof(packge_send_buf));
+    send_uart(packge_send_buf, sizeof(packge_send_buf));
+    rs485_test.last_send_ms = now;
+    ++rs485_test.sent;
+}
+#endif
+
 /**
  * 获取报文类型名称
  * @param type package_type 枚举值
@@ -2284,6 +2363,7 @@ static void log_auth_request(uint8_t *frame, const uint16_t length, const int ty
  * 发送槽空闲时才预占并解析队首，每轮最多处理一帧；全部回复及日志完成后释放请求和缓冲
  * 发送忙时不消费请求、不改变业务状态，仍更新通信超时；保存由独立后台入口执行
  * 每轮维护暂停保护请求和故障锁存；有效 0x040D/0x040E 请求独立写入主板日志，不执行认证应答；没有有线接线时不处理协议
+ * ESP32 在本轮报文处理完成后推进 485 模块测试
  */
 int BambuBus_run() {
     if (!io_config_bus_enabled()) return 0;
@@ -2363,7 +2443,11 @@ int BambuBus_run() {
         bus_request_active = false;
     }
 
-    update_bus_timeouts(millis());
+    const uint32_t finished_ms = millis();
+#if defined(ARDUINO_ARCH_ESP32)
+    run_rs485_test(finished_ms, slot >= 0 && cmd != BambuBus_package_ERROR);
+#endif
+    update_bus_timeouts(finished_ms);
     if (bus_packet_timed_out)
         stu = -1;
 

@@ -2555,6 +2555,7 @@ static String sensor_json_value(const bool valid,const float value,const int dig
  * 汇总 WiFi、项目、总线、局域网换料、HA 阶段、有效当前通道、电机、耗材和传感器；五通压下状态、时长及暂停进度只读取主循环缓存
  * wifi_connected 表示设备实际的 WiFi STA 连接状态
  * mdns 保留配置名称，mdns_active 返回重名避让后的实际名称，离线或尚未读取时为空
+ * bus 返回当前生效的 RX/TX/DE 引脚和 485 模块测试状态
  * filament_colors 按启用的全局通道顺序返回记录中的 #RRGGBB，供网页以不透明圆点显示
  * filament_alpha 按相同顺序返回 0-255 的 A 分量，0 为完全透明，255 为不透明
  */
@@ -2578,6 +2579,9 @@ static String status_json() {
     j += R"(,"chip":")" + String(ESP.getChipModel()) + "\"";
     j += R"(,"project":")" + String(project_preset_match(settings_snapshot())) + "\"";
     j += ",\"rs485\":" + String(RS485_MODE);
+    const auto [test_state, test_sent, test_total] = BambuBus_rs485_test_status();
+    j += R"(,"bus":{"rx":)" + String(BUS_RX) + ",\"tx\":" + String(BUS_TX) + ",\"de\":" + String(BUS_DE) +
+         R"(,"test":{"state":")" + test_state + "\",\"sent\":" + String(test_sent) + ",\"total\":" + String(test_total) + "}}";
     j += ",\"buslog\":" + String(BUS_LOG_ENABLE);
     j += ",\"ams\":" + String(AMS_COUNT);
     j += ",\"channels\":" + String(BMCU_motor_count());
@@ -3461,6 +3465,28 @@ static void handle_bus_save() {
 }
 
 /**
+ * 接收已确认的 485 模块测试请求
+ * 测试由主循环执行，已受理返回 202，未配置有线接线、已有测试或总线有活动时返回 409
+ */
+static void handle_rs485_test() {
+    switch (BambuBus_start_rs485_test()) {
+        case BambuBusRs485TestStart::accepted:
+            ws_status_dirty = true;
+            server.send(202, "application/json", "{\"ok\":true}");
+            return;
+        case BambuBusRs485TestStart::unconfigured:
+            server.send(409, "application/json", Json::message(false, "未配置 485"));
+            return;
+        case BambuBusRs485TestStart::already_running:
+            server.send(409, "application/json", Json::message(false, "485 模块测试已在运行"));
+            return;
+        case BambuBusRs485TestStart::bus_active:
+            server.send(409, "application/json", Json::message(false, "检测到总线活动，请先断开和打印机连接"));
+            return;
+    }
+}
+
+/**
  * 提交局域网当前装料通道确认
  * 仅在已配对且允许维护时接受有效通道或 -1；实际状态更新交给主循环，不启动电机
  */
@@ -4298,7 +4324,7 @@ static bool handle_local_preview_cors(WebServer &request, Middleware::Callback n
 
 /**
  * 注册 Web 路由与 localhost 预览跨域处理
- * 把首页、PWA 静态资源、状态、项目名、设置、接线、局域网换料、HA、电机、WiFi、日志、重启、恢复默认配置、恢复出厂和 OTA 绑定到处理函数
+ * 把首页、PWA 静态资源、状态、项目名、设置、接线、485 测试、局域网换料、HA、电机、WiFi、日志、重启、恢复默认配置、恢复出厂和 OTA 绑定到处理函数
  */
 static void setup_routes() {
     const char *headers[] = {"Origin"};
@@ -4336,6 +4362,7 @@ static void setup_routes() {
     server.on("/api/projects", HTTP_GET, handle_projects_get);
     server.on("/api/projects", HTTP_POST, handle_project_save);
     server.on("/api/bus", HTTP_POST, handle_bus_save);
+    server.on("/api/bus/test", HTTP_POST, handle_rs485_test);
     server.on("/api/lan/channel", HTTP_POST, handle_lan_channel);
     server.on("/api/lan/cancel", HTTP_POST, handle_lan_cancel);
     server.on("/api/pcf", HTTP_POST, handle_pcf_save);

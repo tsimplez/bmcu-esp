@@ -161,7 +161,12 @@ BMCU先不和打印机连接, 先设置打印机
 4. 485坏了 没日志
 
 ##### 万用表测量485模块
-
+- 正常通信的时候 485 【rx 5v】【tx 3.3】【B 0v】【A 3.8v】
+- rx tx配置正常 485不连打印机 的时候 485 【rx 5v】【tx 3.3】【B 0v】【A 4.5v】两个灯不亮
+- a b要是反了 日志现在没有乱码了 打印机重启会有一点点乱码
+- rx tx配置如果错误 485不连打印机 的时候 485 【rx 3.3v】【tx 5v】【B 0v】【A 4.5v】 两个灯不亮
+- 485不通电但是连接打印机 正常的时候 A 1.7 B 0v
+- 485不通电 就是打印机正常的时候 A 3.3 B 0v
 
 #### PCF8575 说明
 https://github.com/RobTillaart/PCF8575
@@ -323,6 +328,7 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 | `/api/home-assistant/channels/{id}/motor` | POST | 提交单次点动，表单 `motor` 为从 0 起的通道，`dir` 为 1 或 -1；202 表示已排队 |
 | `/api/home-assistant/channels/{id}/timeout` | POST | 仅接受单个 `toN` 表单字段，N 为从 0 起的有效通道，值为 3–30 的整数秒 |
 | `/api/bus` | POST | 保存 BambuBus 接线与 RS485 模式，或双空 RX/TX 的局域网配对/换料参数，重启生效 |
+| `/api/bus/test` | POST | 提交一次 485 模块发送测试，返回 202 表示已受理；未配置有线接线、测试进行中或总线有活动时返回 409。状态接口 `bus` 返回生效的 `rx`、`tx`、`de`，`bus.test` 含 `state`（`idle`、`running`、`completed`、`interrupted`）、`sent` 和 `total` |
 | `/api/lan/channel` | POST | 已配对且空闲时确认当前装料通道，`channel` 为 0 基编号或 -1（未知），不启动电机 |
 | `/api/lan/cancel` | POST | 提交停止局域网换料请求，由主循环停车并清除当前通道确认 |
 | `/api/pcf` | POST | 保存 I2C 接线（SDA/SCL 同时有效才启用） |
