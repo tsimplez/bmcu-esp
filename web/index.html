@@ -681,9 +681,10 @@
                 <button id="u-n0" onclick="setNotify(0)">提示更新：关</button>
             </div>
             <div class="row" style="margin-top:12px">
-                <button id="btn-otacheck" onclick="checkUpdate(1)">检查更新</button>
+                <button id="btn-otacheck" onclick="checkUpdate(1)" disabled>检查更新</button>
                 <button id="btn-otapull" class="primary" onclick="pullUpdate()" disabled>在线更新</button>
             </div>
+            <div class="hint hide" id="u-wifi-hint">请先将设备连接到 WiFi</div>
             <div class="hint" id="u-stat" role="status">尚未检查更新</div>
             <div class="ota-progress hide" id="u-progress">
                 <progress id="u-bar" max="100" aria-label="固件更新进度" aria-describedby="u-stat u-detail"></progress>
@@ -1168,7 +1169,8 @@
    * 应用状态快照并刷新页面
    * @param {Object} d 设备的完整状态
    * @param {number} requestedAt 本帧采样对应的浏览器时间下界，用于隔离操作前状态和估算退料截止
-   * 同步电机、局域网配对、HA、传感器、项目、设备访问地址和 WiFi 指示灯开关，首次成功时自动检查更新
+   * 同步电机、局域网配对、HA、传感器、项目、设备访问地址和 WiFi 指示灯开关
+   * 首次收到 WiFi 已连接的状态时按设置自动检查更新
    */
   const applyStatusPacket = (d, requestedAt) => {
     if (!d || !Array.isArray(d.motors) || !Number.isInteger(d.channels)) throw Error('状态数据格式不完整')
@@ -1232,8 +1234,7 @@
     updateBusLabels()
     updateChannelStateText(true)
     updateOtaControls()
-    /* 首次拿到状态后自动检查一次更新，有新版就把常驻横幅亮出来 */
-    if (!otaAutoTried) {
+    if (!otaAutoTried && d.wifi_connected) {
       otaAutoTried = true;
       if (d.otanotify == 1 && d.otaurl) checkUpdate(0);
     }
@@ -1244,6 +1245,7 @@
   const markStatusOffline = () => {
     statusAt = 0
     updateProjectControls()
+    updateOtaControls()
     UI.setText($('printer'), '设备连接中断，打印机状态未知')
     $('printer').style.color = 'var(--warn)'
     renderMotorControls()
@@ -4286,14 +4288,17 @@
   let otaProgressKey = ''
   /**
    * 同步更新控件的禁用状态
-   * 检查、升级与重连期间锁定更新卡片；检查无需维护状态，安装按钮仍按维护条件恢复
+   * 检查、升级与重连期间锁定更新卡片，检查和在线更新要求 WiFi 已连接
+   * 安装按钮还受维护状态限制
    */
   const updateOtaControls = () => {
     const locked = otaChecking || otaBusy
+    const wifiConnected = statusAt > 0 && S?.wifi_connected === true
     for (const el of $('card-ota').querySelectorAll('button,input,select')) el.disabled = locked
-    $('btn-otacheck').disabled = locked
-    $('btn-otapull').disabled = locked || !gOtaLatest || !S?.maintenance
+    $('btn-otacheck').disabled = locked || !wifiConnected
+    $('btn-otapull').disabled = locked || !wifiConnected || !gOtaLatest || !S?.maintenance
     $('btn-otaupload').disabled = locked || !S?.maintenance
+    $('u-wifi-hint').classList.toggle('hide', !statusAt || S?.wifi_connected !== false)
   }
   /**
    * 开始显示一次 OTA 操作
@@ -4503,14 +4508,14 @@
 
   // force=0 是进页面的静默检查（出错不打扰用户），force=1 是手动点按钮
   /**
-   * 检查服务器是否存在新固件
+   * 设备连接 WiFi 后检查服务器是否存在新固件
    * @param {boolean} force 是否强制检查并弹出结果提示
    * @return {Promise<void>} 检查完成后的 Promise
    * 手动检查期间暂停 HTTP 状态请求，逐步显示检查渠道与解析阶段；失败清空旧更新结果，手动模式额外弹出提示
    * 捕获异常时在控制台输出上下文与完整异常
    */
   const checkUpdate = async (force) => {
-    if (otaChecking || otaBusy) return
+    if (otaChecking || otaBusy || !statusAt || !S?.wifi_connected) return
     const pauseStatus = Boolean(force) && dataMode === 'http'
     if (pauseStatus) {
       statusPollingPaused = true
@@ -4548,13 +4553,13 @@
   }
 
   /**
-   * 下载并安装服务器上的新固件
+   * 设备连接 WiFi 后下载并安装服务器上的新固件
    * @return {Promise<void>} 更新及重连流程完成后的 Promise
    * 确认设备空闲后逐步显示渠道、实际下载进度与校验阶段，收到成功结果后等待设备上线
    * 捕获异常时在控制台输出上下文与完整异常
    */
   const pullUpdate = async () => {
-    if (otaChecking || otaBusy || !S?.maintenance || !gOtaLatest) return
+    if (otaChecking || otaBusy || !statusAt || !S?.wifi_connected || !S.maintenance || !gOtaLatest) return
     if (!confirm(UI.text('请确认打印已停止，打印机总线已断开且所有电机已停止确定下载并安装新固件？过程中请勿断电'))) return
     beginOtaProgress('正在请求在线更新，请勿断电')
     try {

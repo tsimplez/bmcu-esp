@@ -34,9 +34,9 @@ ESPHome Web 手动选文件时会擦除 Flash 并从 `0x0` 写入；普通 `.bin
 在 Web 管理页的「配网」中可切换「WiFi 指示灯」。关闭后，配网、连接和重连期间均保持熄灯。设置立即生效，重启或忘记网络后保留。旧配置默认开启，恢复出厂设置后重新开启
 
 ## 和打印机连接
-BMCU 先不和打印机连接 打印机
+BMCU先不和打印机连接, 先设置打印机
 1. AMS类型切换 AMS/AMS 2 Pro/AMS HT
-2. 版本需要 01.07.02.00 
+2. A1版本需要 01.07.02.00 
 
 (不然就第一次有效，后续打印会失败(具体可以看这个 https://github.com/jarczakpawel/BMCU-C-PJARCZAK/blob/main/bmcu-vs-firmware-locks.md))
 3. 都准备好后接线, 接线为【A - A】【B - B】【GND - GND】【24v - 24v】(这个24v可以不要，用数据线供电就行)
@@ -112,24 +112,15 @@ BMCU 先不和打印机连接 打印机
 一般都是用来实现缓冲功能（可以减少对打印头的压力，打印机拉耗材更轻松）
 也可以用来实现耗材空打和检测（本项目就是）
 
-### 网页布局与日志
-
-- 页头「网页连接」同时显示当前模式（WebSocket 或 HTTP 轮询）与连接状态，点击可打开「网页设置」并定位到「网页通信方式」
-- 右上角「网页设置 → 布局方式」可选自动、水平优先或垂直，只保存在当前浏览器。自动在窗口宽度达到 1200 CSS 像素时并排，水平优先从 960 CSS 像素开始，低于该宽度仍用单列
-- 横排时状态、设置和日志都铺满窗口可用宽度。状态页左侧为「通道」，右侧上下排列「I2C 设备与温湿度」和「运行状态」；设置页左列为通信方式、I2C 总线和五通总微动，中列为通道配置，右列为 AMS 序列号与版本、设备操作
-- 日志页宽窗默认同时显示主板和 BambuBus 日志，也可单独查看一路；窄窗可点「同时显示」上下查看。两路各自筛选、滚动、清空和下载，同时显示不会开启 BambuBus 原始报文记录
-
-### Home Assistant 打印机状态
-
-- 在「选择打印机实体」中选择一台打印机，可填入同机的当前阶段、打印状态和挤出机耗材实体。找不到或有多项匹配的字段留空，也可手动调整；点「保存实体选择」才生效
-- 挤出机耗材状态可留空。保存 `binary_sensor.*_extruder_filament` 后，页头显示有料、无料或未知，只用于显示，不参与电机控制；升级保留原 HA 连接和两项打印状态实体
-
 ## 关于挤出机
+### tt挤出机模型
+以下两种方案来自群内大佬【Ethan QQ: 12204597】
+- 【tup】可用【压脉带(医院打针前 绑大手臂那个)】替换 规格【内径4，外径8】
+- 齿轮可以用【滚花螺母(中间接触耗材处需要打磨一下)】替换 规格【m6 6~12 10】
+
 ### 进料问题
 - [到五通不进料  https://b23.tv/3ujCycz](https://b23.tv/3ujCycz)
 - 离合型tt挤出力比较小
-- tt挤出机模型 的【tup】可用【压麦带(医院打针前压大手臂那个)】替换,规格(内径4，外径8)
-- tt挤出机模型 的齿轮可以用【滚花螺母(中间接触耗材处需要打磨一下(两个齿轮和一起(比较圆就可以)))】替换
 
 ## BOM清单
 也可以看这个清单 https://b.242499.xyz/bmcu
@@ -157,16 +148,23 @@ BMCU 先不和打印机连接 打印机
 
 ### 模块使用说明
 #### 关于 485 模块
-有点容易坏
-显示 固件和打印机不匹配是正常的
+成功和打印机连接后, 显示【固件与打印机不匹配】是正常的
 
-就亮一个灯，很多种情况可以触发 a b gnd(地)可以随便接,只要24v线不要搞错就可以
+- 有点容易坏
+- a b gnd(地)可以随便接,只要24v线不要搞错就可以
+- 正常情况是两个灯一起闪烁
+
+##### 就亮一个灯，很多种情况可以触发
 1. web中 io没配置对
 2. ab反了 有乱码日志
-3. 烧录多次固件有时候就这样 没日志 彻底断电再插
+3. 没日志(烧录多次固件有时候就这样) 彻底断电再插
 4. 485坏了 没日志
 
+##### 万用表测量485模块
+
+
 #### PCF8575 说明
+https://github.com/RobTillaart/PCF8575
 - 只支持单纯的io输入输出（1 或者 0）
 - 支持2.5v~5.5v(板子上使用了AMS1117-3.3)
 - 焊接背后【vcc-vdd】后(vcc和两个vdd引脚相通)
@@ -194,71 +192,68 @@ BMCU 先不和打印机连接 打印机
 - ULT 默认高电平 为保护输出(过热或电流过大输出低电平)
 
 ## 有关于市面上的 BMCU 项目
-- 【Top ams】和【天枢TTC DMS】相似 （模块思路 价格便宜 手动制作难度低（优化不用了,模块还可以拿来做其他的 比如 小车））
-- 【孔明】和【怪兽】相似 （pcb贴片 价格贵 手动制作难度高）
+- 【Top ams】【天枢TTC DMS】【Ams Lite Mini 485】 （价格便宜 手动制作难度低（以后不用了,零件还可以拿来做其他的））
+- 【孔明】【怪兽】【BMCU pro】【NeMCU】 （pcb贴片 价格贵 手动制作难度高）
 
 [130电机和370区别 https://b23.tv/GiIful5](https://b23.tv/GiIful5)
 
 n20电机声音比tt(130)电机小一点，所以力也小一点（不推荐）
 
-### Ams Lite Mini 485
-[教程 https://docs.qq.com/doc/DVm9tRkhkSXF1ZGZi](https://docs.qq.com/doc/DVm9tRkhkSXF1ZGZi)
-
-### Top ams
-之前使用此方案的，可以沿用上述局域网换料方式，或增加 TTL 转 RS485 模块后改用有线 BambuBus
-- 功能: esp32 微动 tt电机 n20电机 mqtt（局域网）方案（使用这个手机就不能发送模型打印了）
-- 群: 882091399
-- [教程 https://docs.qq.com/doc/DVkZIR0NtYUtsenB6](https://docs.qq.com/doc/DVkZIR0NtYUtsenB6)
-- [仓库 https://github.com/nccrrv/Top-AMS](https://github.com/nccrrv/Top-AMS)
-- [tt模型 https://makerworld.com.cn/models/1418429](https://makerworld.com.cn/models/1418429)
-
 ### 天枢TTC
 之前使用此方案的，可以很方便迁移到本项目（只需要加 一个esp32 ）
-- 功能: RP2024(无联网功能) 微动 tt电机 n20电机 屏幕控制
+- 功能: 【RP2024(无联网功能)】【微动】【tt电机】【n20电机】【屏幕控制】
 - 群: 981655616
 - [教程 https://my.feishu.cn/wiki/N4bXwJpWUirYBFkMr81cw0umn72](https://my.feishu.cn/wiki/N4bXwJpWUirYBFkMr81cw0umn72)
 - [仓库 https://github.com/hu504011383/Tianshu](https://github.com/hu504011383/Tianshu)
 - [tt模型 https://makerworld.com.cn/models/1418429](https://makerworld.com.cn/models/1418429)
 - [TTC模型 https://makerworld.com.cn/models/2226484](https://makerworld.com.cn/models/2226484)
 
+### Top ams
+之前使用此方案的，可以沿用上述局域网换料方式，或增加 TTL 转 RS485 模块后改用有线 BambuBus
+- 功能: 【esp32】【微动】【tt电机】【n20电机】【mqtt（局域网）方案（使用这个手机就不能发送模型打印了!!!）】
+- 群: 882091399
+- [教程 https://docs.qq.com/doc/DVkZIR0NtYUtsenB6](https://docs.qq.com/doc/DVkZIR0NtYUtsenB6)
+- [仓库 https://github.com/nccrrv/Top-AMS](https://github.com/nccrrv/Top-AMS)
+- [tt模型 https://makerworld.com.cn/models/1418429](https://makerworld.com.cn/models/1418429)
+
+### Ams Lite Mini 485
+比较旧了，具体的没了解
+[教程 https://docs.qq.com/doc/DVm9tRkhkSXF1ZGZi](https://docs.qq.com/doc/DVm9tRkhkSXF1ZGZi)
+
 ### 孔明(主板使用ttl烧录)
-- 功能: 霍尔 双微动 370电机
+- 功能: 【霍尔】【双微动】【370电机】
 - 群 981889040
 - [教程 https://b23.tv/zsuv8dt](https://b23.tv/zsuv8dt)
 
 ### 怪兽(比孔明的主板多了typec烧录(340芯片)(烧录更简单))
-- 功能: 霍尔 双微动 370电机
+- 功能: 【霍尔】【双微动】【370电机】
 - 群 1025731130
 - [教程](https://b23.tv/F88rm5g)
 - 26-10-17: 配件包价格 185(塑料)
 
 ### BMCU pro
-- 功能: 霍尔 双微动 370电机 回卷
+- 功能: 【霍尔】【双微动】【370电机】【回卷】
 - 群 735647789
 - [教程 https://www.yuque.com/yuqueyonghu-yxa2f7/uv47x9](https://www.yuque.com/yuqueyonghu-yxa2f7/uv47x9)
 
 ### NeMCU
-- 功能: web页面 esp32 全霍尔 370电机
+- 功能: 【web页面】【esp32】【全霍尔】【370电机】
 - 群 851019565
 - [组装教程 https://www.bilibili.com/video/BV1mV4n6MELF](https://www.bilibili.com/video/BV1mV4n6MELF)
 - [模型地址 https://makerworld.com.cn/zh/models/3193216](https://makerworld.com.cn/zh/models/3193216)
 
 ### ap-ams
-- 功能: 打印机中齿轮不咬合，需要两个电机实现 tt电机
-- 项目地址 https://github.com/applenana/AP-AMS
+- 功能: 【打印机中齿轮不咬合，需要两个电机实现】【tt电机】
+- [仓库: https://github.com/applenana/AP-AMS](https://github.com/applenana/AP-AMS)
 - [组装教程 https://b23.tv/9hSzVES](https://b23.tv/9hSzVES)
 - [模型地址 https://makerworld.com.cn/models/166504](https://makerworld.com.cn/models/166504)
 
-### 波兰固件
+### 波兰固件（原始项目）
 [仓库](https://github.com/jarczakpawel/BMCU-C-PJARCZAK)
 
 #### 和 BMCU-esp(本项目) 的区别
-本项目基于[Tianshu](https://github.com/hu504011383/Tianshu)
-然后 Tianshu 似乎是基于 BMCU-C-PJARCZAK 的 V9 PJarczak 2026/2/24 07:04 修改而来
-所以 本项目一样也是
-不过 后续会同步一些相同的地方，文件上方有标记
-
-https://github.com/RobTillaart/PCF8575
+本项目基于【天枢TTC】
+然后 天枢TTC 似乎是基于 BMCU-C-PJARCZAK 的 V9 PJarczak 2026/2/24 07:04 修改而来
 
 ### 其他
 #### 最新版本支持（第一次打印有效）
@@ -307,7 +302,7 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 | 接口 | 方法 | 用途 |
 |---|---|---|
 | `/manifest.webmanifest`、`/sw.js`、`/offline.html`、`/icons/*` | GET | 构建时编入固件的应用清单、Service Worker、离线说明和图标 |
-| `/api/status` | GET | 运行状态、通道与电机状态、耗材颜色与透明度、并发上限等；`home_assistant.filament_selected` 表示是否选择耗材实体，`extruder_filament` 为 `true`（有料）、`false`（无料）或 `null`（未选、过期或未知）；`mdns` 为配置名称，`mdns_active` 为实际名称（离线或待更新时为空）；`total_switch` 中 `pressed_elapsed_s` 为持续压下秒数，`pause_elapsed_s` / `pause_timeout_s` 为暂停计时进度与对应超时，未压下或未开始对应计时的时长为 `-1` |
+| `/api/status` | GET | 运行状态、通道与电机状态、耗材颜色与透明度、并发上限等。`wifi_connected` 为设备实际的 WiFi 连接状态（布尔值）。`home_assistant.filament_selected` 表示是否选择耗材实体，`extruder_filament` 为 `true`（有料）、`false`（无料）或 `null`（未选、过期或未知）；`mdns` 为配置名称，`mdns_active` 为实际名称（离线或待更新时为空）；`total_switch` 中 `pressed_elapsed_s` 为持续压下秒数，`pause_elapsed_s` / `pause_timeout_s` 为暂停计时进度与对应超时，未压下或未开始对应计时的时长为 `-1` |
 | `/api/ws-token` | GET | 获取本次启动的 WebSocket 连接凭据，沿用 HTTP 同源与 localhost 跨域限制，禁止缓存 |
 | `/api/ws` | WebSocket，端口 81 | 订阅状态与霍尔增量历史，数据字段与对应 HTTP 接口一致 |
 | `/api/settings` | GET | 统一读取设置；不再接受通用 POST，按下列入口分别保存 |
@@ -339,7 +334,7 @@ loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_
 | `/api/log` | GET | 增量拉取日志（`dl=1` 下载附件） |
 | `/api/hall` | GET | 霍尔当前值、短期均值与增量历史；通道的 `avg_1s` / `avg_5s` 为近 1 秒 / 5 秒有效样本平均 ADC 值，无有效样本返回 `null` |
 | `/api/hall/detection` | POST | 保存单通道霍尔 ADC 上下限与无转动超时，字段和状态见霍尔停转检测说明 |
-| `/api/ota/check` | POST / GET | POST 启动或加入后台版本检查，GET 携带 `id` 查询进度和结果，无需维护状态 |
-| `/api/ota/pull` / `upload` | POST | 在线更新 / 本地上传，要求满足维护条件且没有正在执行的版本检查 |
+| `/api/ota/check` | POST / GET | POST 启动或加入后台版本检查，设备未连接 WiFi 时返回 503。关闭自动提示时普通 POST 返回跳过结果，可用 `force=1` 手动检查。GET 携带 `id` 查询进度和结果，两者均无需维护状态 |
+| `/api/ota/pull` / `upload` | POST | 在线更新 / 本地上传，要求满足维护条件且没有正在执行的版本检查。在线更新还要求设备已连接 WiFi |
 | `/api/reboot` | GET | 重启 |
 | `/api/factory` | POST | 恢复默认设置 |

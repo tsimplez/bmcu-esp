@@ -166,6 +166,7 @@ const UI_MESSAGES = {
   "提示更新：开": "Update alerts: On",
   "提示更新：关": "Update alerts: Off",
   "检查更新": "Check for updates",
+  "请先将设备连接到 WiFi": "Connect the device to WiFi first",
   "在线更新": "Online update",
   "固件更新进度": "Firmware update progress",
   "更新过程": "Update log",

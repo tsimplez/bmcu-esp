@@ -1207,7 +1207,7 @@ static void handle_mdns_save() {
 #define STA_RETRY_MS    30000      // 连接失败后再次尝试的间隔（毫秒）
 
 #define AP_SSID_PREFIX  "BMCU"     // 配网热点名前缀
-#define AP_PASS         "12345678" // 配网热点密码（至少 8 位）
+#define AP_PASS         "" // 配网热点密码（至少 8 位）
 static constexpr char WIFI_LED_KEY[] = "led_enabled";
 // 是否显示 WiFi 灯效，旧配置默认开启
 static bool     wifi_led_enabled = true;
@@ -1440,7 +1440,11 @@ static void start_config_ap() {
     wifi_set_mode(WIFI_AP_STA);
     const char *ssid = build_ap_ssid();
     // 固定 AP 网段，并把网关/DNS 都指向自己，客户端才能被强制门户接管
-    WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
+    WiFi.softAPConfig(
+        IPAddress(192, 168, 4, 1),
+        IPAddress(192, 168, 4, 1),
+        IPAddress(255, 255, 255, 0)
+    );
     WiFi.softAP(ssid, AP_PASS);
     dns.start(53, "*", WiFi.softAPIP());
     ap_mode = true;
@@ -1678,6 +1682,7 @@ static String g_ota_file;
 // 仅 progress=1 请求使用逐行 JSON 回传；普通 API 请求仍返回单个 JSON
 static bool g_ota_streaming = false;
 static String g_ota_progress_source;
+static constexpr char OTA_WIFI_REQUIRED[] = "请先将设备连接到 WiFi";
 
 namespace {
     // 版本检查独占 OTA 清单缓存；运行期间拒绝安装请求，进度与结果通过互斥锁交给主循环
@@ -1939,7 +1944,8 @@ namespace {
  * @param resource 当前下载的资源名称
  * @param background 是否仅在后台读取清单；此时不访问运动状态或主循环看门狗
  * @return true 表示服务器返回 HTTP 200
- * 回传连接与跳转阶段，安装时每次跳转前检查设备状态并喂狗，连接及读取各等待至多 2 秒；失败保留 TLS 诊断
+ * 每次请求前确认 WiFi 已连接，回传连接与跳转阶段，安装时检查设备状态并喂狗
+ * 连接及读取各等待至多 2 秒，失败保留 TLS 诊断
  */
 static bool ota_http_open(HTTPClient &http, WiFiClient &client, const String &url, String &err, const char *resource,
                           bool background = false) {
@@ -1948,6 +1954,7 @@ static bool ota_http_open(HTTPClient &http, WiFiClient &client, const String &ur
     http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
     if (!http.begin(client, url)) { err = "地址无法解析"; return false; }
     for (int redirects = 0; redirects <= 4; ++redirects) {
+        if (WiFi.status() != WL_CONNECTED) { err = OTA_WIFI_REQUIRED; return false; }
         if (!background && !BMCU_can_maintain()) { err = "请先停止所有电机运动"; return false; }
         ota_manifest_progress(background, redirects ? "redirect" : "connect",
                      String(redirects ? "正在连接跳转后的服务器，获取" : "正在连接更新服务器，获取") + resource);
@@ -2086,16 +2093,21 @@ static bool ota_fetch_manifest_from(const String &base, const int source, String
 
 /**
  * 按用户设置获取第一个有效的 OTA 清单
- * @param err 全部失败时的最后渠道及错误原因
+ * @param err 检查失败原因，渠道均失败时包含最后尝试的渠道
  * @param background 是否在后台使用启动时保存的更新源快照
  * @return true 表示已取得有效清单
- * 回传当前渠道和失败原因；自动模式顺序回退，固定或自定义源只尝试一次，失败不保留旧下载信息
+ * WiFi 断开时停止尝试，自动模式顺序回退，固定或自定义源只尝试一次
+ * 回传当前渠道和失败原因，失败时清空下载信息
  */
 static bool ota_fetch_manifest(String &err, const bool background = false) {
     const String base = background ? ota_check.base : ota_base();
     const int selected = ota_source_index(base);
     const int count = selected == 0 ? OTA_SOURCE_COUNT : 1;
     for (int i = 0; i < count; ++i) {
+        if (WiFi.status() != WL_CONNECTED) {
+            err = OTA_WIFI_REQUIRED;
+            break;
+        }
         const int source = selected == 0 ? i : selected;
         const String name = source >= 0 ? OTA_SOURCE_NAMES[source] : "自定义";
         const String candidate = selected == 0 ? ota_source_base(source) : base;
@@ -2106,6 +2118,10 @@ static bool ota_fetch_manifest(String &err, const bool background = false) {
             LOG_MAIN("[ota] 已选渠道: %s", name.c_str());
             return true;
         }
+        if (WiFi.status() != WL_CONNECTED) {
+            err = OTA_WIFI_REQUIRED;
+            break;
+        }
         LOG_MAIN("[ota] 渠道 %s 检查失败: %s", name.c_str(), err.c_str());
         err = name + "：" + err;
         ota_manifest_progress(background, "retry", "渠道检查失败：" + err + (i + 1 < count ? "，准备切换渠道" : ""));
@@ -2114,7 +2130,7 @@ static bool ota_fetch_manifest(String &err, const bool background = false) {
     g_ota_url = g_ota_md5 = g_ota_ver = g_ota_notes = g_ota_file = "";
     g_ota_size = 0;
     g_ota_source = -1;
-    if (selected == 0) err = "自动渠道检查失败，最后尝试 " + err;
+    if (selected == 0 && err != OTA_WIFI_REQUIRED) err = "自动渠道检查失败，最后尝试 " + err;
     return false;
 }
 
@@ -2204,7 +2220,8 @@ static void ota_check_send_status() {
 
 /**
  * 启动或查询后台版本检查，无需进入维护状态
- * POST 创建任务或加入正在执行的检查，GET 按 id 轮询；关闭自动提示时仅 force=1 启动检查
+ * POST 在 WiFi 已连接时创建任务或加入正在执行的检查，GET 按 id 轮询
+ * 关闭自动提示时仅 force=1 启动检查
  */
 static void handle_ota_check() {
     server.sendHeader("Cache-Control", "no-store");
@@ -2214,6 +2231,10 @@ static void handle_ota_check() {
     }
     if (OTA_NOTIFY == 0 && server.arg("force") != "1") {
         server.send(200, "application/json", "{\"ok\":true,\"skipped\":true}");
+        return;
+    }
+    if (WiFi.status() != WL_CONNECTED) {
+        server.send(503, "application/json", ota_json_err(OTA_WIFI_REQUIRED));
         return;
     }
     if (!ota_check_mutex) ota_check_mutex = xSemaphoreCreateMutex();
@@ -2395,10 +2416,15 @@ static bool ota_flash_from_url(String &err) {
 
 /**
  * 处理在线升级请求
- * 检查清单和版本，仅当服务器版本更新时下载写入；progress=1 时回传阶段、字节进度和最终结果，成功后重启
+ * 确认 WiFi 已连接后检查清单和版本，仅当服务器版本更新时下载写入
+ * progress=1 时回传阶段、字节进度和最终结果，成功后重启
  */
 static void handle_ota_pull() {
     if (!ota_require_stopped()) return;
+    if (WiFi.status() != WL_CONNECTED) {
+        server.send(503, "application/json", ota_json_err(OTA_WIFI_REQUIRED));
+        return;
+    }
     ota_progress_begin();
     ota_progress("check", "正在重新检查版本与下载信息");
     String err;
@@ -2527,6 +2553,7 @@ static String sensor_json_value(const bool valid,const float value,const int dig
  * 生成运行状态快照，供 HTTP 与 WebSocket 共用
  * @return 完整状态 JSON；预留内存失败时为空
  * 汇总 WiFi、项目、总线、局域网换料、HA 阶段、有效当前通道、电机、耗材和传感器；五通压下状态、时长及暂停进度只读取主循环缓存
+ * wifi_connected 表示设备实际的 WiFi STA 连接状态
  * mdns 保留配置名称，mdns_active 返回重名避让后的实际名称，离线或尚未读取时为空
  * filament_colors 按启用的全局通道顺序返回记录中的 #RRGGBB，供网页以不透明圆点显示
  * filament_alpha 按相同顺序返回 0-255 的 A 分量，0 为完全透明，255 为不透明
@@ -2537,6 +2564,7 @@ static String status_json() {
     String j;
     if (!j.reserve(3200)) return String();
     j  = R"({"mode":")" + String(ap_mode ? "AP" : "STA") + "\"";
+    j += WiFi.status() == WL_CONNECTED ? ",\"wifi_connected\":true" : ",\"wifi_connected\":false";
     j += R"(,"ip":")" + ip.toString() + "\"";
     j += R"(,"ssid":")" + Json::escape(ap_mode ? "" : sta_ssid) + "\"";
     j += R"(,"mdns":")" + Json::escape(mdns_name) + "\"";
