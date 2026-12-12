@@ -372,6 +372,7 @@ static void store_using_channel(const int channel) {
  * 同步状态与转换历史；离开进料时清除等待计时，进入 idle 时清除反馈和准备历史
  * 打印机请求的 idle 通知 BMCU 取消尚未启动的打印机任务，内部停车由调用方清理队列
  * 进入使用时确保全局唯一并保存编号；打印机明确结束使用才清除记录，通信故障的本地停车保留待确认记录
+ * 日志记录协议状态转换，电机输出阶段由 BMCU 主循环记录
  */
 static void set_motion_internal(const uint8_t ams_num, const uint8_t ch,
                                 const filament_motion_internal new_motion, const bool printer_request = true) {
@@ -390,9 +391,8 @@ static void set_motion_internal(const uint8_t ams_num, const uint8_t ch,
     auto &ext = filament_ext[ams_num][ch];
     const auto previous = ext.motion;
     if (previous != new_motion) {
-        LOG_MAIN("[printer] 通道 %d %s（%s -> %s）", ams_num * 4 + ch + 1,
-                 motion_internal_name(new_motion), motion_internal_name(previous),
-                 motion_internal_name(new_motion));
+        LOG_MAIN("[printer] 通道 %d 协议状态（%s -> %s）", channel + 1,
+                 motion_internal_name(previous), motion_internal_name(new_motion));
     }
     if (new_motion != filament_motion_internal::send_out) ext.is_sendout_onuse_timing = false;
     if (new_motion != filament_motion_internal::before_on_use || previous != new_motion)

@@ -10,10 +10,12 @@ static PCF8575 pcf8575[PCF8575_DEVICE_COUNT] = {
     PCF8575(PCF8575_ADDR), PCF8575(PCF8575_ADDR + 1),
     PCF8575(PCF8575_ADDR + 2), PCF8575(PCF8575_ADDR + 3)
 };
+
 static uint16_t pcf8575_pin_states[PCF8575_DEVICE_COUNT] = {};
 static uint16_t pcf8575_pin_modes[PCF8575_DEVICE_COUNT] = {}; // 1=输出，0=输入
 static uint16_t pcf8575_idle_states[PCF8575_DEVICE_COUNT] = {};
 static uint16_t pcf8575_idle_known[PCF8575_DEVICE_COUNT] = {};
+
 static bool pcf8575_initialized[PCF8575_DEVICE_COUNT] = {};
 static uint32_t pcf8575_last_attempt_ms[PCF8575_DEVICE_COUNT] = {};
 static constexpr uint32_t PCF8575_PROBE_INTERVAL_MS = 1000;
@@ -46,7 +48,7 @@ static uint16_t pcf8575_safe_states(const uint8_t device) {
 void PCF8575_set_idle_level(const uint8_t pin, const uint8_t value) {
     if (!IS_PCF8575_VIRTUAL_PIN(pin)) return;
     const uint8_t device = VIRTUAL_TO_PCF8575_DEVICE(pin);
-    const uint16_t mask = uint16_t(1U << VIRTUAL_TO_PCF8575_BIT(pin));
+    const auto mask = static_cast<uint16_t>(1U << VIRTUAL_TO_PCF8575_BIT(pin));
     pcf8575_idle_known[device] |= mask;
     if (value == HIGH) pcf8575_idle_states[device] |= mask;
     else pcf8575_idle_states[device] &= ~mask;

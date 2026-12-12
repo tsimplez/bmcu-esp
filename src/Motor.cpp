@@ -1,6 +1,7 @@
 #include "Motor.h"
 #include "PCF8575_PinMap.h"
 #include "platform.h"
+#include "log_bus.h"
 
 #define DEFAULT_PWM_DUTY_CYCLE 255 // 默认 PWM 占空比（0-255）
 
@@ -56,10 +57,12 @@ void Motor::setPins(const int newPin1, const int newPin2) {
     pin2 = newPin2;
     PCF8575_set_idle_level(pin1, LOW);
     PCF8575_set_idle_level(pin2, LOW);
+    // 前面写能给已登记为 GPIO 的引脚预置低电平
     digitalWrite_PCF8575(pin1, LOW);
     digitalWrite_PCF8575(pin2, LOW);
     pinMode_PCF8575(pin1, OUTPUT);
     pinMode_PCF8575(pin2, OUTPUT);
+    // Arduino-ESP32 3.3.12 会跳过尚未登记为 GPIO 的前写，所以设为 OUTPUT 后仍要写一次 LOW
     digitalWrite_PCF8575(pin1, LOW);
     digitalWrite_PCF8575(pin2, LOW);
     isStop = true;
@@ -89,6 +92,7 @@ uint8_t Motor::getDutyCycle() const {
  * 将 pin2 拉低后检查扩展芯片，再把 pin1 拉高并复查；写入故障时关闭输出并保持停止，成功后状态更新为“前进”
  */
 void Motor::forward() {
+    LOG_MAIN("[motor] 引脚 %d %d 电机进料", pin1, pin2);
     digitalWrite_PCF8575(pin2, LOW);
     if (!motor_pins_ready(pin1, pin2)) {
         stop();
@@ -108,6 +112,7 @@ void Motor::forward() {
  * 将 pin1 拉低后检查扩展芯片，再把 pin2 拉高并复查；写入故障时关闭输出并保持停止，成功后状态更新为“后退”
  */
 void Motor::backward() {
+    LOG_MAIN("[motor] 引脚 %d %d 电机退料", pin1, pin2);
     digitalWrite_PCF8575(pin1, LOW);
     if (!motor_pins_ready(pin1, pin2)) {
         stop();
@@ -127,8 +132,11 @@ void Motor::backward() {
  * 将两个方向引脚都拉低，并更新停止标志和状态文本
  */
 void Motor::stop() {
-    digitalWrite_PCF8575(pin1, LOW);
-    digitalWrite_PCF8575(pin2, LOW);
+    if (pin1 != PIN_NONE && pin2 != PIN_NONE) {
+        LOG_MAIN("[motor] 引脚 %d %d 电机停止", pin1, pin2);
+        digitalWrite_PCF8575(pin1, LOW);
+        digitalWrite_PCF8575(pin2, LOW);
+    }
     isStop = true;
     state = "停止";
 }

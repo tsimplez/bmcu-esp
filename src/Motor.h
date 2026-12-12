@@ -17,7 +17,7 @@ public:
 
     void setDutyCycle(uint8_t dutyCycle);
 
-    uint8_t getDutyCycle() const;
+    [[nodiscard]] uint8_t getDutyCycle() const;
 
     void forward();
 
@@ -25,7 +25,7 @@ public:
 
     void stop();
 
-    bool getStopState() const;
+    [[nodiscard]] bool getStopState() const;
 
     String getState();
 };

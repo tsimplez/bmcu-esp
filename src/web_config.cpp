@@ -1992,7 +1992,7 @@ namespace {
  * 连接及读取各等待至多 2 秒，失败保留 TLS 诊断
  */
 static bool ota_http_open(HTTPClient &http, WiFiClient &client, const String &url, String &err, const char *resource,
-                          bool background = false) {
+                          const bool background = false) {
     http.setConnectTimeout(2000);
     http.setTimeout(2000);
     http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
@@ -2007,8 +2007,7 @@ static bool ota_http_open(HTTPClient &http, WiFiClient &client, const String &ur
         if (!background) hal_watchdog_feed();
         if (code == HTTP_CODE_OK) return true;
         if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-            const String location = http.getLocation();
-            if (redirects < 4 && location.length() && http.setURL(location)) continue;
+            if (const String location = http.getLocation(); redirects < 4 && location.length() && http.setURL(location)) continue;
             err = "重定向过多或跳转地址不受支持";
         } else if (code < 0) {
             err = "连接失败（HTTP " + String(code) + ": " + HTTPClient::errorToString(code) + "）";
@@ -2333,7 +2332,7 @@ static bool ota_flash_attempt(const String &url, String &err, bool &retryable) {
         return false;
     }
 
-    int len = http.getSize();
+    const int len = http.getSize();
     if (len <= 0) {
         retryable = true;
         err = "服务器必须提供 Content-Length，不支持分块传输";
@@ -4052,9 +4051,10 @@ static void handle_ota_options_save() {
  * @param duration_ms 固件确定的运行时长，单位毫秒
  * @return 已排队时返回 true；失败时回复错误并返回 false
  * 驱动未就绪时按当前模式区分共享电机、通道离合接线缺失和所属扩展芯片离线
- * 实际启停由主循环执行
+ * 网页记录请求被拒绝的原因；已排队的任务及实际启停由电机调度记录
  */
 static bool queue_web_motor_pulse(const int motor, const int dir, const int duration_ms) {
+    const char *direction_name = dir > 0 ? "进料" : "退料";
     if (!BMCU_channel_motor_ready(motor)) {
         const bool clutch = IO_CONFIG.clutch_enabled != 0;
         const int32_t *pins = clutch ? IO_CONFIG.shared_motor : IO_CONFIG.motor[motor];
@@ -4073,14 +4073,16 @@ static bool queue_web_motor_pulse(const int motor, const int dir, const int dura
                 error = "通道 " + String(channel + 1) + " 离合的 " + io_config_pin_label(IO_CONFIG.clutch[channel]) +
                         " 所属 PCF8575 已离线，无法确认离合释放，请检查扩展模块接线和供电";
         if (!error.length()) error = "该通道暂不可用，请重新读取设置和设备状态后重试";
+        LOG_MAIN("[web] 通道 %d 手动%s未受理，原因=%s", motor + 1, direction_name, error.c_str());
         server.send(409, "application/json", Json::message(false, error.c_str()));
         return false;
     }
     if (!BMCU_manual_pulse(motor, dir, duration_ms)) {
+        const char *reason = lan_ams_busy() ? "局域网换料中" : "通道已占用或有停止请求";
+        LOG_MAIN("[web] 通道 %d 手动%s未受理，原因=%s", motor + 1, direction_name, reason);
         server.send(409, "application/json", "{\"ok\":false,\"msg\":\"通道正在运行、停止或已排队\"}");
         return false;
     }
-    LOG_MAIN("[web] 通道 %d 排队%s，%dms", motor + 1, dir > 0 ? "进料" : "退料", duration_ms);
     return true;
 }
 

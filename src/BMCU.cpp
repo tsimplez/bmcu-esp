@@ -96,6 +96,7 @@ struct ChannelState {
     uint32_t msw_raw_time = 0;             // 原始状态最近变化时间
     // 单字节字段集中放在末尾，减少结构体对齐填充
     PrinterFeedState printer_feed_state = PrinterFeedState::allowed;
+    int8_t unavailable_printer_direction = 0; // 上次因接线不可用记录的打印机方向
     bool stop_requested = false;          // 网页提交停止请求，由主循环处理
     int8_t msw_previous = -1;              // 防抖后的微动状态：-1 未知，0 无料，1 有料
     int8_t msw_raw = -1;                   // 防抖前的微动状态
@@ -133,34 +134,6 @@ static int queue_position(const int ch) {
 }
 
 /**
- * 从电机队列删除指定任务
- * @param index 队列下标
- * 把后续任务前移并减少队列长度
- */
-static void remove_job(const int index) {
-    for (int i = index; i + 1 < motor_queued; i++) motor_queue[i] = motor_queue[i + 1];
-    --motor_queued;
-}
-
-/**
- * 新增或更新一个排队动作
- * @param channel 通道编号
- * @param direction 目标方向
- * @param source 动作来源
- * @param duration 动作时长，0 表示持续运行
- * @return true 表示请求已排队；队列已满时返回 false
- * 同一通道的新目标覆盖旧目标并保留排队位置，重复报文不会增加任务
- */
-static bool queue_motor_job(const int channel, const int direction, const MotorSource source,
-                            const uint32_t duration) {
-    const int pos = queue_position(channel);
-    if (!pos && motor_queued >= active_channel_count()) return false;
-    const int index = pos ? pos - 1 : motor_queued++;
-    motor_queue[index] = {channel, direction, source, duration};
-    return true;
-}
-
-/**
  * 获取电机动作来源名称
  * @param source 电机动作来源
  * @return 供主板日志显示的中文名称
@@ -186,6 +159,64 @@ static const char *motor_source_name(const MotorSource source) {
  */
 static const char *motor_direction_name(const int cmd) {
     return cmd > 0 ? "进料" : cmd < 0 ? "退料" : "停止";
+}
+
+/**
+ * 记录电机当前的驱动阶段
+ * @param channel 通道编号
+ * @param motor 当前动作的方向、来源和计时信息
+ * @param stage 等待离合、下发输出或接管已有输出等阶段
+ */
+static void log_motor_stage(const int channel, const MotorRun &motor, const char *stage) {
+    const char *direction = motor_direction_name(motor.direction);
+    const char *source = motor_source_name(motor.source);
+    if (motor.timed) {
+        LOG_MAIN("[motor] 通道 %d %s%s，来源=%s，定时 %lu ms", channel + 1, direction, stage, source,
+                 static_cast<unsigned long>(motor.duration));
+    } else {
+        LOG_MAIN("[motor] 通道 %d %s%s，来源=%s，按状态运行", channel + 1, direction, stage, source);
+    }
+}
+
+/**
+ * 从电机队列删除指定任务
+ * @param index 队列下标
+ * @param cancel_reason 取消原因，正常出队启动时为空
+ * 取消时记录原任务的方向和来源，再把后续任务前移
+ */
+static void remove_job(const int index, const char *cancel_reason = nullptr) {
+    if (cancel_reason) {
+        const auto &job = motor_queue[index];
+        LOG_MAIN("[motor] 通道 %d 取消排队%s，来源=%s，原因=%s", job.channel + 1,
+                 motor_direction_name(job.direction), motor_source_name(job.source), cancel_reason);
+    }
+    for (int i = index; i + 1 < motor_queued; i++) motor_queue[i] = motor_queue[i + 1];
+    --motor_queued;
+}
+
+/**
+ * 新增或更新一个排队动作
+ * @param channel 通道编号
+ * @param direction 目标方向
+ * @param source 动作来源
+ * @param duration 动作时长，0 表示持续运行
+ * @return true 表示请求已排队；队列已满时返回 false
+ * 同一通道保留排队位置，记录新建或变更的任务，避免重复报文刷日志
+ */
+static bool queue_motor_job(const int channel, const int direction, const MotorSource source,
+                            const uint32_t duration) {
+    const int pos = queue_position(channel);
+    if (!pos && motor_queued >= active_channel_count()) return false;
+    const int index = pos ? pos - 1 : motor_queued++;
+    auto &job = motor_queue[index];
+    const bool changed = !pos || job.direction != direction || job.source != source || job.duration != duration;
+    job = {channel, direction, source, duration};
+    if (changed) {
+        LOG_MAIN("[motor] 通道 %d %s排队，来源=%s，位置=%d，电机占用=%d/%d", channel + 1,
+                 motor_direction_name(direction), motor_source_name(source), index + 1,
+                 BMCU_running_count(), BMCU_motor_limit());
+    }
+    return true;
 }
 
 /**
@@ -226,60 +257,72 @@ static bool channel_switch_ready(const int motorNum) {
 }
 
 /**
- * 检查通道电机引脚是否配置完整
+ * 查询通道电机接线不可用的原因
  * @param motorNum 通道编号
- * @return true 表示当前驱动模式所需的引脚完整且所属扩展芯片在线
+ * @return 可直接写入日志的原因，接线可用时为空
  * 普通模式检查两个方向引脚；离合模式检查共享电机、本通道离合及所有启用离合的扩展芯片，避免旧离合无法释放时启动其他通道
  */
-bool BMCU_channel_motor_ready(const int motorNum) {
-    if (!valid_channel(motorNum)) return false;
+static const char *motor_unavailable_reason(const int motorNum) {
+    if (!valid_channel(motorNum)) return "通道编号无效";
     const bool clutch_enabled = IO_CONFIG.clutch_enabled != 0;
     const int forward_pin = clutch_enabled ? IO_CONFIG.shared_motor[0] : IO_CONFIG.motor[motorNum][0];
     const int backward_pin = clutch_enabled ? IO_CONFIG.shared_motor[1] : IO_CONFIG.motor[motorNum][1];
-    if (forward_pin == PIN_NONE || backward_pin == PIN_NONE) return false;
+    if (forward_pin == PIN_NONE || backward_pin == PIN_NONE) return "进料或退料 IO 未配置";
     // 扩展引脚依赖 PCF8575；芯片未检测到时不能假装电机已就绪
     if ((IS_PCF8575_VIRTUAL_PIN(forward_pin) && !PCF8575_pin_is_online(forward_pin)) ||
         (IS_PCF8575_VIRTUAL_PIN(backward_pin) && !PCF8575_pin_is_online(backward_pin))) {
-        return false;
+        return "电机 IO 所属 PCF8575 离线";
     }
     if (clutch_enabled) {
-        if (IO_CONFIG.clutch[motorNum] == PIN_NONE) return false;
+        if (IO_CONFIG.clutch[motorNum] == PIN_NONE) return "通道离合 IO 未配置";
         for (int ch = 0; ch < active_channel_count(); ++ch) {
             const int pin = IO_CONFIG.clutch[ch];
-            if (IS_PCF8575_VIRTUAL_PIN(pin) && !PCF8575_pin_is_online(pin)) return false;
+            if (IS_PCF8575_VIRTUAL_PIN(pin) && !PCF8575_pin_is_online(pin)) return "离合 IO 所属 PCF8575 离线";
         }
     }
-    return true;
+    return nullptr;
+}
+
+/**
+ * 检查通道电机是否具备安全启动所需的接线
+ * @param motorNum 通道编号
+ * @return 当前驱动模式所需的引脚完整且所属扩展芯片在线时返回 true
+ */
+bool BMCU_channel_motor_ready(const int motorNum) {
+    return motor_unavailable_reason(motorNum) == nullptr;
+}
+
+/**
+ * 校验队首动作是否仍可执行
+ * @param job 等待启动的电机任务
+ * @return 取消原因，任务仍有效时为空
+ * 打印机进料额外检查网页停止互锁和通道在线状态，局域网动作检查换料步骤
+ */
+static const char *queued_job_cancel_reason(const MotorJob &job) {
+    if (!is_active_channel(job.channel)) return "通道未启用";
+    if (const char *reason = motor_unavailable_reason(job.channel)) return reason;
+    if (job.source == MOTOR_LAN && !lan_ams_motor_allowed(job.channel)) return "局域网换料步骤已改变";
+    if (job.source != MOTOR_PRINTER) return nullptr;
+    if (printer_bus_fault) return "打印机总线超时";
+    if (job.channel != get_now_filament_num()) return "打印机已切换通道";
+    if (get_filament_motion(job.channel) == waiting) return "打印机通道已待机";
+    if (job.direction > 0) {
+        if (channel_state[job.channel].printer_feed_state != PrinterFeedState::allowed) return "网页停止后等待新的进料";
+        if (!is_filament_online(job.channel)) return "通道无料或离线";
+    }
+    return nullptr;
 }
 
 /**
  * 启动排队中的电机动作
  * 在并发上限内依次启动队首，必要时让缓冲补料释放通道或并发名额
- * 丢弃无效接线及已结束、换通道、缺料或被网页停止的打印机进料任务，局域网任务另按当前会话校验
+ * 丢弃已失效的任务并记录原因；保留仍在等并发名额的队首
  */
 static void run_motor_queue() {
     while (motor_queued) {
         const auto job = motor_queue[0];
-        if (!is_active_channel(job.channel)) {
-            remove_job(0);
-            continue;
-        }
-        // 该通道没有电机引脚：丢掉这次请求，别让它卡住后面的排队动作
-        if (!BMCU_channel_motor_ready(job.channel)) {
-            remove_job(0);
-            continue;
-        }
-        if (job.source == MOTOR_LAN && !lan_ams_motor_allowed(job.channel)) {
-            remove_job(0);
-            continue;
-        }
-        if (job.source == MOTOR_PRINTER &&
-            (printer_bus_fault || job.channel != get_now_filament_num() ||
-             get_filament_motion(job.channel) == waiting ||
-             (job.direction > 0 &&
-              (channel_state[job.channel].printer_feed_state != PrinterFeedState::allowed ||
-               !is_filament_online(job.channel))))) {
-            remove_job(0);
+        if (const char *reason = queued_job_cancel_reason(job)) {
+            remove_job(0, reason);
             continue;
         }
         if (lan_ams_busy() && job.source != MOTOR_LAN) break;
@@ -368,15 +411,18 @@ static void request_clutch_drive(const int channel, const int direction) {
 /**
  * 在主循环推进离合释放、吸合和共享电机启动
  * 每个阶段都重新检查扩展芯片；稳定期内保持电机关闭，实际启动后再开始限时动作的计时
+ * 记录离合切换和电机输出失效的位置，共享电机下发输出后才记录启动阶段
  */
 static void run_clutch_drive() {
     if (!applied_io.clutch_enabled || clutch_drive.phase == ClutchPhase::idle) return;
     const uint32_t now = millis();
     const int channel = clutch_drive.channel;
-    if (channel >= 0 && !BMCU_channel_motor_ready(channel)) {
-        LOG_MAIN("[motor] 通道 %d 离合接线不可用，关闭共享电机", channel + 1);
+    const int direction = clutch_drive.direction;
+    if (const char *reason = channel >= 0 ? motor_unavailable_reason(channel) : nullptr; reason) {
         if (lan_ams_busy()) lan_ams_cancel();
         BMCU_stop_motor(channel);
+        LOG_MAIN("[motor] 通道 %d 共享电机已停止，方向=%s，原因=%s", channel + 1,
+                 motor_direction_name(direction), reason);
         return;
     }
     if (clutch_drive.phase == ClutchPhase::running ||
@@ -390,26 +436,29 @@ static void run_clutch_drive() {
         clutch_drive.phase = ClutchPhase::engaging;
         clutch_drive.deadline = now + static_cast<uint32_t>(applied_io.clutch_engage_ms);
     }
-    if (!BMCU_channel_motor_ready(channel)) {
+    if (const char *reason = motor_unavailable_reason(channel)) {
         if (lan_ams_busy()) lan_ams_cancel();
         BMCU_stop_motor(channel);
+        LOG_MAIN("[motor] 通道 %d 离合吸合输出失败，方向=%s，原因=%s", channel + 1,
+                 motor_direction_name(direction), reason);
         return;
     }
     if (clutch_drive.phase != ClutchPhase::engaging ||
         static_cast<int32_t>(now - clutch_drive.deadline) < 0) return;
-    if (clutch_drive.direction > 0) shared_motor.forward();
+    if (direction > 0) shared_motor.forward();
     else shared_motor.backward();
-    if (!BMCU_channel_motor_ready(channel)) {
+    if (const char *reason = motor_unavailable_reason(channel)) {
         if (lan_ams_busy()) lan_ams_cancel();
         BMCU_stop_motor(channel);
+        LOG_MAIN("[motor] 通道 %d 共享电机输出失败，方向=%s，原因=%s", channel + 1,
+                 motor_direction_name(direction), reason);
         return;
     }
     auto &motor = channel_state[channel].motor;
     motor.pending_start = false;
     motor.end = millis() + motor.duration;
     clutch_drive.phase = ClutchPhase::running;
-    LOG_MAIN("[motor] 通道 %d 离合已吸合，共享电机开始%s", channel + 1,
-             motor_direction_name(clutch_drive.direction));
+    log_motor_stage(channel, motor, shared_motor.getStopState() ? "共享电机输出未启动" : "共享电机输出已下发");
 }
 
 /**
@@ -661,16 +710,19 @@ MotorStatus BMCU_motor_status(const int motorNum) {
  * 处理打印机通道空闲通知
  * @param motorNum 通道编号
  * 收到打印机 idle 后取消尚未启动的打印机任务，并把上一次动作恢复为 waiting
+ * 已占用电机的定时退料保留，只有在转为空闲时记录继续运行或等待离合
  */
 void BMCU_printer_idle(const int motorNum) {
     if (!is_active_channel(motorNum)) return;
     auto &ch = channel_state[motorNum];
-    if (ch.motor.source == MOTOR_PRINTER && ch.motor.timed && ch.motor.direction < 0) {
+    if (get_filament_motion(motorNum) != waiting &&
+        ch.motor.source == MOTOR_PRINTER && ch.motor.timed && ch.motor.direction < 0) {
         // 退料由 Web 超时独立控制，打印机提前空闲也必须跑满设定时间
-        LOG_MAIN("[motor] 通道 %d 打印机已空闲，但退料定时未到，继续运行", motorNum + 1);
+        LOG_MAIN("[motor] 通道 %d 打印机已空闲，定时退料%s", motorNum + 1,
+                 ch.motor.pending_start ? "继续等待离合稳定" : "继续至设定时长");
     }
-    const int pos = queue_position(motorNum);
-    if (pos && motor_queue[pos - 1].source == MOTOR_PRINTER) remove_job(pos - 1);
+    if (const int pos = queue_position(motorNum); pos && motor_queue[pos - 1].source == MOTOR_PRINTER) remove_job(pos - 1, "打印机通道已空闲");
+    ch.unavailable_printer_direction = 0;
     ch.previous_motion = waiting;
 }
 
@@ -749,15 +801,17 @@ static void service_feed_stop_delay(const int ch) {
 /**
  * 停止指定通道的本地运动并清理排队
  * @param motorNum 通道编号
+ * @param reason 排队任务被取消的原因
  * 移除排队任务、清除停止请求、电机计时、延迟停车和本地动作历史；保留协议动作、回复字段及进料恢复条件
  */
-static void stop_local_motor(const int motorNum) {
+static void stop_local_motor(const int motorNum, const char *reason) {
     if (!valid_channel(motorNum)) return;
     auto &ch = channel_state[motorNum];
     ch.stop_requested = false;
     const int pos = queue_position(motorNum);
-    if (pos) remove_job(pos - 1);
+    if (pos) remove_job(pos - 1, reason);
     motorCmd(motorNum, 0);
+    ch.unavailable_printer_direction = 0;
     ch.previous_motion = waiting;
     ch.pullback_start_meters = 0.0f;
 }
@@ -769,7 +823,7 @@ static void stop_local_motor(const int motorNum) {
  */
 void BMCU_stop_motor(const int motorNum) {
     if (!valid_channel(motorNum)) return;
-    stop_local_motor(motorNum);
+    stop_local_motor(motorNum, "本地停车");
     set_filament_motion(motorNum, waiting);
 }
 
@@ -816,6 +870,7 @@ bool BMCU_manual_pulse(const int motorNum, const int cmd, const uint32_t duratio
  * 网页停止后的打印机进料在恢复条件满足前拒绝启动或排队，手动进退料不受此限制；离合稳定期独占共享电机，限时动作从实际转动后计时
  * 正常打印机进料恢复时取消延迟并退出停顿；停车或接管同样清除旧的延迟
  * 五通间歇补料从本轮电机实际停止后开始计间隔
+ * 记录接线拒绝、离合等待和方向输出，同一方向的打印机接线拒绝只记一次直至恢复或结束
  */
 bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const uint32_t duration_ms) {
     if (!valid_channel(motorNum) || cmd < -1 || cmd > 1) return false;
@@ -825,6 +880,7 @@ bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const
         ch.feed_stop = {};
         const int old_direction = m.direction;
         const MotorSource old_source = m.source;
+        const bool was_pending = m.pending_start;
         const bool was_active = old_direction != 0 || !motors[motorNum].getStopState();
         if (applied_io.clutch_enabled) stop_clutch_drive(motorNum);
         else motors[motorNum].stop();
@@ -834,13 +890,21 @@ bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const
         }
         m = {};
         if (was_active) {
-            LOG_MAIN("[motor] 通道 %d 停止，原来源=%s，原方向=%s", motorNum + 1,
+            LOG_MAIN("[motor] 通道 %d %s，原来源=%s，原方向=%s", motorNum + 1,
+                     was_pending ? "取消等待离合的动作" : "停止",
                      motor_source_name(old_source), motor_direction_name(old_direction));
         }
         return true;
     }
     if (!is_active_channel(motorNum)) return false;
-    if (!BMCU_channel_motor_ready(motorNum)) return false;
+    if (const char *reason = motor_unavailable_reason(motorNum)) {
+        if (source == MOTOR_PRINTER && ch.unavailable_printer_direction != cmd) {
+            ch.unavailable_printer_direction = static_cast<int8_t>(cmd);
+            LOG_MAIN("[motor] 通道 %d 打印机%s未启动，原因=%s", motorNum + 1, motor_direction_name(cmd), reason);
+        }
+        return false;
+    }
+    if (source == MOTOR_PRINTER) ch.unavailable_printer_direction = 0;
     if (source == MOTOR_LAN && (!lan_ams_enabled() || !lan_ams_motor_allowed(motorNum) ||
                                CHANNEL_MODE[motorNum] == CHANNEL_MODE_OFFLINE)) return false;
     if (lan_ams_enabled() && source == MOTOR_PRINTER) return false;
@@ -855,7 +919,10 @@ bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const
         if (source == MOTOR_AUTOLOAD || source == MOTOR_TOTAL_SWITCH || source == MOTOR_BUFFER_SWITCH) return false;
         return queue_motor_job(motorNum, cmd, source, duration_ms);
     }
-    if (pos) remove_job(pos - 1);
+    if (pos) {
+        const auto &job = motor_queue[pos - 1];
+        remove_job(pos - 1, job.source == source && job.direction == cmd ? nullptr : "被新动作接管");
+    }
     if (m.direction == cmd && m.source == source) {
         if (ch.feed_stop.duration_ms) {
             motorCmd(motorNum, FeedStopPhase::feeding);
@@ -881,13 +948,14 @@ bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const
             else motors[motorNum].backward();
         }
     }
-    if (duration_ms > 0) {
-        LOG_MAIN("[motor] 通道 %d %s启动，来源=%s，定时 %lu ms", motorNum + 1,
-                 motor_direction_name(cmd), motor_source_name(source),
-                 static_cast<unsigned long>(duration_ms));
+    if (m.pending_start) {
+        log_motor_stage(motorNum, m, "等待离合稳定");
+    } else if (const auto &drive = applied_io.clutch_enabled ? shared_motor : motors[motorNum]; drive.getStopState()) {
+        const char *reason = motor_unavailable_reason(motorNum);
+        LOG_MAIN("[motor] 通道 %d %s输出未启动，来源=%s，原因=%s", motorNum + 1,
+                 motor_direction_name(cmd), motor_source_name(source), reason ? reason : "驱动保持停止");
     } else {
-        LOG_MAIN("[motor] 通道 %d %s启动，来源=%s，持续运行", motorNum + 1,
-                 motor_direction_name(cmd), motor_source_name(source));
+        log_motor_stage(motorNum, m, same_direction ? "接管已有驱动输出" : "输出已下发");
     }
     return true;
 }
@@ -947,13 +1015,14 @@ static void motor_tick() {
                 ch.printer_feed_state = PrinterFeedState::wait_other_request;
                 LOG_MAIN("[motor] 通道 %d 网页停止打印机进料，等待非进料动作及新的进料请求", i + 1);
             }
-            stop_local_motor(i);
+            stop_local_motor(i, "网页停止");
+            LOG_MAIN("[motor] 通道 %d 已处理网页停止请求", i + 1);
             continue;
         }
-        if ((m.direction || queue_position(i)) && !BMCU_channel_motor_ready(i)) {
-            LOG_MAIN("[motor] 通道 %d 电机接线不可用，停止并清理排队", i + 1);
+        if (const char *reason = (m.direction || queue_position(i)) ? motor_unavailable_reason(i) : nullptr; reason) {
             if (lan_ams_busy()) lan_ams_cancel();
             BMCU_stop_motor(i);
+            LOG_MAIN("[motor] 通道 %d 电机已停止并清理排队，原因=%s", i + 1, reason);
             continue;
         }
         if (!m.direction || !m.timed || m.pending_start) continue;
@@ -1448,7 +1517,8 @@ void BMCU_run() {
                 set_filament_motion(i, waiting);
                 channel_state[i].previous_motion = waiting;
             }
-            if (const int pos = queue_position(i); pos && motor_queue[pos - 1].source == MOTOR_PRINTER) remove_job(pos - 1);
+            if (const int pos = queue_position(i); pos && motor_queue[pos - 1].source == MOTOR_PRINTER)
+                remove_job(pos - 1, "打印机总线超时");
         }
     } else if (bus_stu == 1 && printer_bus_fault) {
         printer_bus_fault = false;
@@ -1507,6 +1577,7 @@ void BMCU_run() {
  * 网页停止后的重复进料跳过整个进料分支，保持停止且不接管或中断手动点动
  * 普通待机可接续延迟进料；明确的 07/00 停止供料立即取消延迟，定时退料仅可被在线通道的新进料请求切换
  * 待机时保留手动和各类微动正在执行的动作，并允许尝试下一轮五通补料
+ * 打印机通道待机时清除接线拒绝日志的去重标记，并撤销仍在排队的打印机任务
  */
 void BMCU_motion() {
     if (printer_bus_fault) {
@@ -1528,7 +1599,10 @@ void BMCU_motion() {
     auto &m = ch.motor;
     const auto act = get_filament_motion(cur);
     const int pos = queue_position(cur);
-    if (act == waiting && pos && motor_queue[pos - 1].source == MOTOR_PRINTER) remove_job(pos - 1);
+    if (act == waiting) {
+        ch.unavailable_printer_direction = 0;
+        if (pos && motor_queue[pos - 1].source == MOTOR_PRINTER) remove_job(pos - 1, "打印机通道已待机");
+    }
     if ((act == need_send_out || act == act_send_mm) && ch.printer_feed_state != PrinterFeedState::allowed) {
         if (ch.feed_stop.duration_ms) motorCmd(cur, 0);
         return;
