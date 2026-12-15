@@ -19,6 +19,7 @@
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <esp_heap_caps.h>
+#include <esp_netif.h>
 #include <cJSON.h>
 #include "json_utils.h"
 #include <freertos/queue.h>
@@ -2593,23 +2594,56 @@ static String sensor_json_value(const bool valid,const float value,const int dig
 }
 
 /**
+ * 向状态或配网响应追加 STA 的首选 IPv6 地址，未取得的地址返回空串
+ * @param json 尚未闭合的 JSON 对象
+ * @param connected 是否已连接目标 WiFi，热点状态和断线期间不返回旧地址
+ * 优先显示全局地址，其次为唯一本地地址（ULA），链路本地地址单独提供且不带设备端网卡编号
+ */
+static void append_sta_ipv6(String &json, const bool connected) {
+#if CONFIG_LWIP_IPV6
+    char ipv6[INET6_ADDRSTRLEN] = {};
+    char link_local[INET6_ADDRSTRLEN] = {};
+    if (connected && WiFi.STA.netif()) {
+        esp_ip6_addr_t addresses[CONFIG_LWIP_IPV6_NUM_ADDRESSES];
+        const int count = esp_netif_get_all_preferred_ip6(WiFi.STA.netif(), addresses);
+        for (int i = 0; i < count; ++i) {
+            const auto type = esp_netif_ip6_get_addr_type(&addresses[i]);
+            if (type == ESP_IP6_ADDR_IS_LINK_LOCAL)
+                inet_ntop(AF_INET6, addresses[i].addr, link_local, sizeof(link_local));
+            else if (type == ESP_IP6_ADDR_IS_GLOBAL || (type == ESP_IP6_ADDR_IS_UNIQUE_LOCAL && !ipv6[0]))
+                inet_ntop(AF_INET6, addresses[i].addr, ipv6, sizeof(ipv6));
+        }
+    }
+    json += R"(,"ipv6":")";
+    json += ipv6;
+    json += R"(","ipv6_link_local":")";
+    json += link_local;
+    json += '"';
+#else
+    json += R"(,"ipv6":"","ipv6_link_local":"")";
+#endif
+}
+
+/**
  * 生成运行状态快照，供 HTTP 与 WebSocket 共用
  * @return 完整状态 JSON；预留内存失败时为空
  * 汇总 WiFi、项目、总线、局域网换料、HA 阶段、有效当前通道、电机、耗材和传感器；五通压下状态、时长及暂停进度只读取主循环缓存
- * wifi_connected 表示设备实际的 WiFi STA 连接状态
+ * wifi_connected 表示设备实际的 WiFi STA 连接状态，ip 保持 IPv4，ipv6 和 ipv6_link_local 随地址分配更新
  * mdns 保留配置名称，mdns_active 返回重名避让后的实际名称，离线或尚未读取时为空
  * bus 返回当前生效的 RX/TX/DE 引脚和 485 模块测试状态
  * filament_colors 按启用的全局通道顺序返回记录中的 #RRGGBB，供网页以不透明圆点显示
  * filament_alpha 按相同顺序返回 0-255 的 A 分量，0 为完全透明，255 为不透明
  */
 static String status_json() {
+    const bool wifi_connected = WiFi.status() == WL_CONNECTED;
     IPAddress ip = ap_mode ? WiFi.softAPIP() : WiFi.localIP();
 
     String j;
     if (!j.reserve(3200)) return String();
     j  = R"({"mode":")" + String(ap_mode ? "AP" : "STA") + "\"";
-    j += WiFi.status() == WL_CONNECTED ? ",\"wifi_connected\":true" : ",\"wifi_connected\":false";
+    j += wifi_connected ? ",\"wifi_connected\":true" : ",\"wifi_connected\":false";
     j += R"(,"ip":")" + ip.toString() + "\"";
+    append_sta_ipv6(j, wifi_connected && !ap_mode);
     j += R"(,"ssid":")" + Json::escape(ap_mode ? "" : sta_ssid) + "\"";
     j += R"(,"mdns":")" + Json::escape(mdns_name) + "\"";
     j += R"(,"mdns_active":")" + Json::escape(mdns_active_name) + "\"";
@@ -4187,6 +4221,7 @@ static void handle_ha_timeout() {
 /**
  * 处理 WiFi 配网请求
  * 保留 AP 的同时尝试连接目标路由，按指示灯开关显示连接快闪或成功常亮，成功后保存凭据并重启，失败则恢复原网络或提示重试
+ * 返回 IPv4 和此时已就绪的 IPv6 地址供网页跳转，不等待 IPv6 分配
  */
 static void handle_wifi_save() {
     if (!maintenance_required()) return;
@@ -4236,9 +4271,10 @@ static void handle_wifi_save() {
         save_wifi_creds(ssid.c_str(), pass.c_str());
         String ip = WiFi.localIP().toString();
         LOG_MAIN("[web] WiFi 连接成功，IP = %s，重启切换为 STA 模式", ip.c_str());
-        // 页面拿到 ip 后会去轮询这个地址，能连上才跳转，所以这里必须把 ip 回给前端
-        server.send(200, "application/json",
-                    R"({"ok":true,"ip":")" + ip + "\",\"msg\":\"配网成功，设备即将重启\"}");
+        String body = R"({"ok":true,"ip":")" + ip + "\"";
+        append_sta_ipv6(body, true);
+        body += R"(,"msg":"配网成功，设备即将重启"})";
+        server.send(200, "application/json", body);
         delay(1000);
         ESP.restart();
         return;
@@ -4610,7 +4646,7 @@ static void setup_routes() {
 
 /**
  * 初始化 Web 管理服务
- * 初始化 WiFi 状态灯，读取 WiFi、HA 配置与网页项目名并异步联网，未配置 WiFi 时启动热点，按开关刷新灯效后启动 Web 与 HA 服务
+ * 初始化 WiFi 状态灯，读取 WiFi、HA 配置与网页项目名，启用 STA 双栈并异步联网，未配置 WiFi 时启动热点，按开关刷新灯效后启动 Web 与 HA 服务
  */
 void web_config_init() {
     fans_revision = esp_random() & INT32_MAX;
@@ -4619,6 +4655,10 @@ void web_config_init() {
     ha_load_config();
     WiFi.persistent(false);
     WiFi.setAutoReconnect(false);
+#if CONFIG_LWIP_IPV6
+    // 在首次连接前设置 STA 标志，配网和重连时由 Arduino 自动创建链路本地地址
+    WiFi.enableIPv6(true);
+#endif
 
     if (sta_ssid[0]) {
         start_sta_connect();

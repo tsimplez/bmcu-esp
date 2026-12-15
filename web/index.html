@@ -108,6 +108,7 @@
       .kv{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px dashed var(--rule)}
       .kv:last-child{border-bottom:0}
       .kv span{color:var(--dim)}
+      .kv.ipv6 span{white-space:nowrap}
       .kv b{font-weight:600;text-align:right;word-break:break-all}
       .kv a[href]{color:var(--acc)}
       input,select{background:var(--field);border:1px solid var(--field-line);color:var(--fg);border-radius:8px;padding:9px 11px;font-size:14px;font-family:inherit;width:100%}
@@ -346,7 +347,9 @@
             <div class="card">
                 <h2>运行状态</h2>
                 <div class="kv"><span>WiFi 模式</span><b id="s-mode">-</b></div>
-                <div class="kv"><span>IP 地址</span><b><a id="s-ip" target="_blank" rel="noopener">-</a></b></div>
+                <div class="kv"><span>IPv4 地址</span><b><a id="s-ip" target="_blank" rel="noopener">-</a></b></div>
+                <div class="kv ipv6 hide" id="ipv6-row"><span>IPv6 地址</span><b><a id="s-ipv6" target="_blank" rel="noopener">-</a></b></div>
+                <div class="kv ipv6 hide" id="ipv6-local-row"><span>IPv6 链路本地</span><b id="s-ipv6-local">-</b></div>
                 <div class="kv"><span>mDNS 地址</span><b><a id="s-mdns" target="_blank" rel="noopener">-</a></b></div>
                 <div class="kv"><span>当前网络</span><b id="s-ssid">-</b></div>
                 <div class="kv"><span>信号强度</span><b id="s-rssi">-</b></div>
@@ -1507,6 +1510,15 @@
     el.style.color = 'var(--fg)'
   }
   /**
+   * 将设备 IP 转为控制台地址，IPv6 字面量需要方括号，链路本地地址需要客户端指定网卡
+   * @param {string} ip 设备返回的 IPv4 或 IPv6 地址
+   * @return {string} 控制台 URL，地址未就绪或缺少网卡范围时为空
+   */
+  const ipUrl = ip => {
+    if (!ip || ip === '0.0.0.0' || ip === '::' || /^fe[89ab]/i.test(ip)) return ''
+    return 'http://' + (ip.includes(':') ? '[' + ip + ']' : ip) + '/'
+  }
+  /**
    * 更新运行状态中的地址链接，无访问地址时仅显示文字
    * @param {string} id 链接元素的 ID
    * @param {string} text 显示地址或状态提示
@@ -1523,7 +1535,7 @@
    * 应用状态快照并刷新页面
    * @param {Object} d 设备的完整状态
    * @param {number} requestedAt 本帧采样对应的浏览器时间下界，用于隔离操作前状态和估算退料截止
-   * 同步电机、局域网配对、485 接线及测试进度、HA、传感器、项目、设备访问地址和 WiFi 指示灯开关
+   * 同步电机、局域网配对、485 接线及测试进度、HA、传感器、项目、设备双栈地址和 WiFi 指示灯开关
    * 首次收到 WiFi 已连接的状态时按设置自动检查更新
    */
   const applyStatusPacket = (d, requestedAt) => {
@@ -1537,8 +1549,11 @@
     UI.setText($('printer'), ['等待打印机连接', '打印机在线', '打印机离线'][d.printer] || '打印机状态未知')
     $('printer').style.color = d.printer === 1 ? 'var(--ok)' : d.printer === 2 ? 'var(--err)' : 'var(--dim)'
     UI.setText($('s-mode'), d.mode === 'AP' ? 'AP 配网热点' : 'STA 已联网')
-    const ipUrl = d.ip && d.ip !== '0.0.0.0' ? 'http://' + d.ip + '/' : ''
-    setStatusAddress('s-ip', d.ip || '-', ipUrl)
+    setStatusAddress('s-ip', d.ip || '-', ipUrl(d.ip))
+    setStatusAddress('s-ipv6', d.ipv6 || '-', ipUrl(d.ipv6))
+    $('ipv6-row').classList.toggle('hide', !d.ipv6)
+    $('s-ipv6-local').textContent = d.ipv6_link_local || '-'
+    $('ipv6-local-row').classList.toggle('hide', !d.ipv6_link_local)
     if (d.ssid) $('s-ssid').textContent = d.ssid
     else UI.setText($('s-ssid'), '(未连接)')
     if (requestedAt >= wifiLedStatusAfter && typeof d.wifi_led_enabled === 'boolean') {
@@ -3120,7 +3135,7 @@
   }
   /**
    * 保存 WiFi 凭据并触发配网
-   * 校验 SSID 和 mDNS 名称并提交 /api/wifi，成功后开始跳转倒计时
+   * 校验 SSID 和 mDNS 名称并提交 /api/wifi，成功后使用已就绪的设备地址开始跳转倒计时
    * 捕获异常时在控制台输出上下文与完整异常
    */
   const saveWifi = () => {
@@ -3136,7 +3151,8 @@
             '&mdns=' + encodeURIComponent(mdns);
     apiJson('/api/wifi', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: body})
             .then(({data: d}) => {
-              if (d.ok && d.ip) startHandoff(d.ip)
+              const addresses = [d.ip, d.ipv6].filter(ipUrl)
+              if (d.ok && addresses.length) startHandoff(addresses)
               else {
                 toast(d.msg || '连接失败', 6000);
               }
@@ -3150,17 +3166,17 @@
   let handoffRun = 0
   /**
    * 配网成功后倒计时 3 秒，并在设备恢复访问后打开新控制台
-   * @param {string} ip 设备连接路由器后获得的新 IP
-   * 倒计时结束才探测新地址，避免在设备重启或客户端切换网络期间跳到错误页
+   * @param {string[]} addresses 设备已取得的可访问地址，优先 IPv4
+   * 倒计时结束才探测新地址，失败后轮换地址，避免在设备重启或客户端切换网络期间跳到错误页
    */
-  const startHandoff = (ip) => {
-    const base = 'http://' + ip + '/'
+  const startHandoff = (addresses) => {
+    let index = 0
     const started = performance.now(), run = ++handoffRun
     const state = $('wd-state'), link = $('wd-link')
     toastOff()
     $('wifi-done').classList.remove('hide')
-    UI.setText($('wd-ip'), ip)
-    link.href = base
+    UI.setText($('wd-ip'), addresses[0])
+    link.href = ipUrl(addresses[0])
     link.onclick = () => {
       handoffRun++
       UI.setText(state, '若新控制台无法访问，请切回设备连接的 WiFi 后重试')
@@ -3177,6 +3193,10 @@
         return
       }
       UI.setText(state, '等待设备恢复访问，已等待 ' + Math.floor(elapsed / 1000) + ' 秒')
+      const ip = addresses[index]
+      const base = ipUrl(ip)
+      UI.setText($('wd-ip'), ip)
+      link.href = base
       const ac = new AbortController()
       const to = setTimeout(() => ac.abort(), 2500)
       apiFetch(base + 'api/status', {mode: 'no-cors', cache: 'no-store', signal: ac.signal})
@@ -3194,6 +3214,7 @@
               }, (e) => {
                 if (run !== handoffRun) return
                 console.error('探测设备新地址失败', e)
+                index = (index + 1) % addresses.length
                 setTimeout(ping, 1500)
               })
     }

@@ -922,6 +922,8 @@ bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const
             motorCmd(motorNum, FeedStopPhase::feeding);
             ch.feed_stop = {};
             LOG_MAIN("[motor] 通道 %d 打印机恢复进料，取消延迟停止", motorNum + 1);
+        } else {
+            LOG_MAIN("[motor] 通道 %d 打印机重复进料", motorNum + 1);
         }
         return true; // 重复命令不续期
     }
