@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black">
     <link rel="manifest" href="./manifest.webmanifest">
     <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
-    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-192.png">
     <title data-ui-raw>团子 BMCU</title>
     <script src="./ui.js"></script>
     <style>
@@ -344,21 +344,6 @@
         </div>
         <div class="card-stack">
             <div class="card">
-                <h2>I2C 设备与温湿度</h2>
-                <div class="kv"><span>I2C 总线</span><b id="s-i2c">-</b></div>
-                <div class="kv"><span>PCF8575（0x20）</span><b id="s-pcf">-</b></div>
-                <div class="kv"><span>PCF8575（0x21）</span><b id="s-pcf-1">-</b></div>
-                <div class="kv"><span>PCF8575（0x22）</span><b id="s-pcf-2">-</b></div>
-                <div class="kv"><span>PCF8575（0x23）</span><b id="s-pcf-3">-</b></div>
-                <div class="kv"><span>AHT20（0x38）</span><b id="s-aht">-</b></div>
-                <div class="kv"><span>BMP280（0x76/0x77）</span><b id="s-bmp">-</b></div>
-                <div class="kv"><span>AHT20 温度</span><b id="s-aht-temp">-</b></div>
-                <div class="kv"><span>AHT20 湿度</span><b id="s-aht-hum">-</b></div>
-                <div class="kv"><span>BMP280 温度</span><b id="s-bmp-temp">-</b></div>
-                <div class="kv"><span>大气压</span><b id="s-bmp-press">-</b></div>
-                <div class="hint">未检测到的传感器会自动停用并定期重试；网页显示“未检测到”时不会使用旧读数</div>
-            </div>
-            <div class="card">
                 <h2>运行状态</h2>
                 <div class="kv"><span>WiFi 模式</span><b id="s-mode">-</b></div>
                 <div class="kv"><span>IP 地址</span><b><a id="s-ip" target="_blank" rel="noopener">-</a></b></div>
@@ -372,6 +357,20 @@
                 <div class="kv"><span>RS485 模式</span><b id="s-rs485">-</b></div>
                 <div class="kv"><span>固件版本</span><b id="s-fw">-</b></div>
                 <div class="kv"><span>编译时间</span><b id="s-build">-</b></div>
+            </div>
+            <div class="card">
+                <h2>扩展设备</h2>
+                <div class="kv"><span>I2C 总线</span><b id="s-i2c">-</b></div>
+                <div class="kv"><span>AHT20（0x38）</span><b id="s-aht">-</b></div>
+                <div class="kv"><span>BMP280（0x76/0x77）</span><b id="s-bmp">-</b></div>
+                <div class="kv"><span>AHT20 温度</span><b id="s-aht-temp">-</b></div>
+                <div class="kv"><span>AHT20 湿度</span><b id="s-aht-hum">-</b></div>
+                <div class="kv"><span>BMP280 温度</span><b id="s-bmp-temp">-</b></div>
+                <div class="kv"><span>大气压</span><b id="s-bmp-press">-</b></div>
+                <div class="kv"><span>PCF8575（0x20）</span><b id="s-pcf">-</b></div>
+                <div class="kv"><span>PCF8575（0x21）</span><b id="s-pcf-1">-</b></div>
+                <div class="kv"><span>PCF8575（0x22）</span><b id="s-pcf-2">-</b></div>
+                <div class="kv"><span>PCF8575（0x23）</span><b id="s-pcf-3">-</b></div>
             </div>
         </div>
     </div>

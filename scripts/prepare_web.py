@@ -33,7 +33,6 @@ def prepare_web(env):
         ("offline.html", "PWA_OFFLINE_GZ", "text/html; charset=utf-8", True),
         ("icons/icon-192.png", "PWA_ICON_192", "image/png", False),
         ("icons/icon-512.png", "PWA_ICON_512", "image/png", False),
-        ("icons/apple-touch-icon.png", "PWA_APPLE_ICON", "image/png", False),
     ]
     sources = {path: (root / path).read_bytes()
                for path in ["index.html"] + [asset[0] for asset in assets]}

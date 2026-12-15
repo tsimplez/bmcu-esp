@@ -83,6 +83,14 @@ static constexpr ProjectPreset PROJECT_PRESETS[] = {
         }
     },
     {
+        .id = "esp32c3-lite", .name = "esp32c3(lite pcb 6色)", .target = "esp32c3", .ams = 2,
+        .bus = {.rx = 6, .tx = 7, .de = 2, .mode = RS485_MODE_RXTX, .sda = 19, .scl = 18},
+        .pins = {
+            {8, 9, PIN_NONE}, {5, 10, PIN_NONE}, {12, 13, PIN_NONE}, {20, 21, PIN_NONE},
+            {0, 1, PIN_NONE}, {3, 4, PIN_NONE}
+        }
+    },
+    {
         .id = "top-ams", .name = "top-ams(pcb 8色 mqtt局域网方案)", .target = "esp32c3", .ams = 2,
         .bus = {
             .rx = PIN_NONE, .tx = PIN_NONE, .de = PIN_NONE, .mode = RS485_MODE_RXTX, .sda = PIN_NONE, .scl = PIN_NONE

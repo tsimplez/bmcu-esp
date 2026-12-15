@@ -785,8 +785,7 @@ static bool arm_feed_stop_delay(const int ch) {
  */
 static void service_feed_stop_delay(const int ch) {
     const auto &delay = channel_state[ch].feed_stop;
-    const uint32_t elapsed = millis() - delay.started_ms;
-    if (elapsed >= delay.duration_ms) {
+    if (const uint32_t elapsed = millis() - delay.started_ms; elapsed >= delay.duration_ms) {
         LOG_MAIN("[motor] 通道 %d 进料停止延迟到期，停止电机", ch + 1);
         motorCmd(ch, 0);
     } else if (delay.interval_ms) {
@@ -866,11 +865,6 @@ bool BMCU_manual_pulse(const int motorNum, const int cmd, const uint32_t duratio
  * @param duration_ms 限时动作时长，0 表示不按时长停止
  * @return true 表示命令已执行或已排队
  * 打印机可接管本通道；同方向不重复驱动，同来源重复命令不续期；普通电机直接换向，离合模式先停车、释放并重新吸合后换向
- * 并发名额不足时所有微动辅助均不排队，其他来源按通道合并排队并在启动后计时；故障总线不能启动打印机任务，局域网任务仅允许当前会话通道
- * 网页停止后的打印机进料在恢复条件满足前拒绝启动或排队，手动进退料不受此限制；离合稳定期独占共享电机，限时动作从实际转动后计时
- * 正常打印机进料恢复时取消延迟并退出停顿；停车或接管同样清除旧的延迟
- * 五通间歇补料从本轮电机实际停止后开始计间隔
- * 记录接线拒绝、离合等待和方向输出，同一方向的打印机接线拒绝只记一次直至恢复或结束
  */
 bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const uint32_t duration_ms) {
     if (!valid_channel(motorNum) || cmd < -1 || cmd > 1) return false;
@@ -1573,11 +1567,6 @@ void BMCU_run() {
 
 /**
  * 电机运动逻辑
- * 按打印机目标方向接管或切换电机；重复请求保持运行，达到当前驱动模式的有效并发上限时排队；离合稳定中的预约动作同样参与停止和接管
- * 网页停止后的重复进料跳过整个进料分支，保持停止且不接管或中断手动点动
- * 普通待机可接续延迟进料；明确的 07/00 停止供料立即取消延迟，定时退料仅可被在线通道的新进料请求切换
- * 待机时保留手动和各类微动正在执行的动作，并允许尝试下一轮五通补料
- * 打印机通道待机时清除接线拒绝日志的去重标记，并撤销仍在排队的打印机任务
  */
 void BMCU_motion() {
     if (printer_bus_fault) {
@@ -1596,7 +1585,7 @@ void BMCU_motion() {
         return;
     }
     auto &ch = channel_state[cur];
-    auto &m = ch.motor;
+    const auto &m = ch.motor;
     const auto act = get_filament_motion(cur);
     const int pos = queue_position(cur);
     if (act == waiting) {
@@ -1638,7 +1627,7 @@ void BMCU_motion() {
             if (!m.timed) {
                 if (ch.feed_stop.duration_ms || arm_feed_stop_delay(cur)) {
                     service_feed_stop_delay(cur);
-                } else {
+                } else if (m.direction || !motors[cur].getStopState()) {
                     motorCmd(cur, 0);
                 }
             }
