@@ -10,8 +10,8 @@
 #include <new>
 #include <utility>
 
-// 各通道退料动作超时时间，单位秒；打印机请求退料时用作电机限时停止保护
-int PULLBACK_TIMEOUT[16] = {7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7};
+// 各通道退料超时（秒），启动时先加载平台项目默认值，再应用存储中的有效值
+int PULLBACK_TIMEOUT[IO_CONFIG_MAX_CHANNELS] = {};
 // 各通道工作模式：0=离线，1=在线，2=自动（按微动开关触发辅助进料）
 int CHANNEL_MODE[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 // 启用的 AMS 数量（1-4），每个 AMS 固定对应 4 个耗材通道
@@ -444,13 +444,14 @@ bool settings_lan_config_valid(const LanAmsConfig &config, const bool require_cr
  * 校验并应用设置到运行期变量
  * @param data 从存储或快照得到的设置
  * 逐项检查范围后更新全局配置；各 AMS 身份、霍尔检测、五通总微动和局域网配置独立校验，保留未启用通道的配置
- * 通道模式不在有效范围时恢复为自动模式
+ * 通道模式越界时恢复为自动模式，退料超时越界时只恢复对应通道的项目默认值
  * I2C 仅由 SDA/SCL 决定；升级后不可用接线只清理相关字段，保留已有有效参数及原始存储记录
  */
 static void apply_settings_values(const SettingsData& data) {
-    for (int i = 0; i < 16; i++) {
-        PULLBACK_TIMEOUT[i] = data.pullback_timeout[i] >= 3 && data.pullback_timeout[i] <= 30
-                                  ? data.pullback_timeout[i] : DEFAULT_PULLBACK_TIMEOUT;
+    const auto &preset = hal_default_project_preset();
+    for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; i++) {
+        PULLBACK_TIMEOUT[i] = settings_pullback_timeout_valid(data.pullback_timeout[i])
+                                  ? data.pullback_timeout[i] : preset.pins[i].pullback_timeout_s;
         CHANNEL_MODE[i] = data.channel_mode[i] >= 0 && data.channel_mode[i] <= 2
                               ? data.channel_mode[i] : static_cast<int32_t>(CHANNEL_MODE_AUTO);
         HALL_DETECTION[i] = settings_hall_detection_valid(data.hall_detection[i])
@@ -458,7 +459,7 @@ static void apply_settings_values(const SettingsData& data) {
     }
 
     AMS_COUNT = data.ams_count >= 1 && data.ams_count <= IO_CONFIG_MAX_CHANNELS / 4
-                    ? data.ams_count : hal_default_project_preset().ams;
+                    ? data.ams_count : preset.ams;
     MANUAL_PULSE_MS = data.manual_pulse_ms > 0 && data.manual_pulse_ms < MAX_PULSE_MS
                           ? data.manual_pulse_ms : DEFAULT_MANUAL_PULSE_MS;
     AUTO_LOAD_MS = data.auto_load_ms >= 0 && data.auto_load_ms < MAX_PULSE_MS
@@ -746,11 +747,13 @@ bool settings_save_to_flash() {
  * @param wiring_error 可选的接线错误说明
  * @param fans_override 可选的候选风扇列表，空指针使用当前配置
  * @return true 表示写入成功且回读完全一致
- * 校验进料停止延迟和间隔、全部霍尔检测、五通总微动、局域网参数和风扇接线并重算魔数和 CRC，不修改运行期设置
+ * 校验逐通道退料超时、进料停止延迟和间隔、全部霍尔检测、五通总微动、局域网参数和风扇接线并重算魔数和 CRC，不修改运行期设置
  */
 bool settings_save_snapshot(const SettingsData &candidate, String *wiring_error, const FanConfigs *fans_override) {
     if (!io_config_clutch_valid(candidate.io_config)) return false;
     if (candidate.ams_count < 1 || candidate.ams_count > IO_CONFIG_MAX_CHANNELS / 4) return false;
+    for (const int seconds : candidate.pullback_timeout)
+        if (!settings_pullback_timeout_valid(seconds)) return false;
     const IoBusConfig bus{
         .rx = candidate.bus_rx, .tx = candidate.bus_tx, .de = candidate.bus_de, .mode = candidate.rs485_mode,
         .sda = candidate.pcf_sda, .scl = candidate.pcf_scl
@@ -817,18 +820,19 @@ bool settings_write_validated_snapshot(const SettingsData &candidate) {
 
 /**
  * 恢复所有设置默认值
- * 接线和 AMS 数量复用平台默认项目；两类通道微动恢复低电平触发，缓冲微动引脚不配置
+ * 接线、AMS 数量及逐通道退料超时复用平台默认项目，两类通道微动恢复低电平触发，缓冲微动引脚不配置
  * 霍尔检测使用默认值，全部 AMS 使用自动序列号和默认版本，OTA 恢复默认发布目录
  * 清空局域网配对凭据并恢复默认换料参数；五通总微动恢复 LOW 压下、单次补料及默认进料时长、间隔和暂停超时
  * 本函数不直接写存储
  */
 void settings_reset_to_defaults() {
-    for (int i = 0; i < 16; i++) {
-        PULLBACK_TIMEOUT[i] = DEFAULT_PULLBACK_TIMEOUT;
+    const auto &preset = hal_default_project_preset();
+    for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; i++) {
+        PULLBACK_TIMEOUT[i] = preset.pins[i].pullback_timeout_s;
         CHANNEL_MODE[i] = CHANNEL_MODE_AUTO;
         HALL_DETECTION[i] = DEFAULT_HALL_DETECTION;
     }
-    AMS_COUNT = hal_default_project_preset().ams;
+    AMS_COUNT = preset.ams;
     MANUAL_PULSE_MS = DEFAULT_MANUAL_PULSE_MS;
     AUTO_LOAD_MS = DEFAULT_AUTO_LOAD_MS;
     FEED_STOP_DELAY_MS = DEFAULT_FEED_STOP_DELAY_MS;
@@ -839,7 +843,7 @@ void settings_reset_to_defaults() {
     TOTAL_SWITCH_REPEAT = false;
     TOTAL_SWITCH_INTERVAL_MS = DEFAULT_TOTAL_SWITCH_INTERVAL_MS;
     MOTOR_LIMIT = 1;
-    RS485_MODE = hal_default_project_preset().bus.mode;
+    RS485_MODE = preset.bus.mode;
     BUS_LOG_ENABLE = DEFAULT_BUS_LOG;
     LAN_AMS_CONFIG = DEFAULT_LAN_AMS_CONFIG;
     memset(CUSTOM_SERIAL, 0, sizeof(CUSTOM_SERIAL));

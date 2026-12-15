@@ -1,33 +1,40 @@
 #include "project_presets.h"
 #include <cstring>
-#include <cstddef>
 
 /**
  * 展开项目的完整通道接线
  * @param preset 项目预设
  * @param config 输出的通道配置
- * 按 pins 条目数展开，清空未列出的通道，替换五通总微动和霍尔输入，恢复独立电机模式及空的离合接线
- * 现有预设不接缓冲微动，两类通道微动默认低电平触发
+ * 按项目选择独立电机或共享电机与离合，清空另一模式及未列出的通道，恢复默认离合延时
+ * 替换五通总微动和霍尔输入，清空缓冲微动，两类通道微动默认低电平触发
  */
 void project_preset_io(const ProjectPreset &preset, IoConfig &config) {
     io_config_set_clutch_defaults(config);
+    if (preset.clutch_enabled) {
+        config.clutch_enabled = 1;
+        config.shared_motor[0] = preset.shared_motor[0];
+        config.shared_motor[1] = preset.shared_motor[1];
+        config.clutch_active_level = preset.clutch_active_level;
+    }
     config.switch_pin = preset.switch_pin;
     config.microswitch_active_level = config.buffer_switch_active_level = LOW;
     for (size_t ch = 0; ch < IO_CONFIG_MAX_CHANNELS; ++ch) {
-        config.motor[ch][0] = ch < preset.pins.size() ? preset.pins[ch][0] : PIN_NONE;
-        config.motor[ch][1] = ch < preset.pins.size() ? preset.pins[ch][1] : PIN_NONE;
-        config.microswitch[ch] = ch < preset.pins.size() ? preset.pins[ch][2] : PIN_NONE;
+        const auto pins = ch < preset.pins.size() ? preset.pins[ch] : ProjectPresetPins::Channel{};
+        config.motor[ch][0] = preset.clutch_enabled ? PIN_NONE : pins.forward;
+        config.motor[ch][1] = preset.clutch_enabled ? PIN_NONE : pins.backward;
+        if (preset.clutch_enabled) config.clutch[ch] = pins.clutch;
+        config.microswitch[ch] = pins.microswitch;
         config.buffer_switch[ch] = PIN_NONE;
         config.hall[ch] = ch < preset.pins.size() ? preset.hall[ch] : PIN_NONE;
     }
 }
 
 /**
- * 校验项目与当前平台及整套接线是否兼容
+ * 校验项目的适用平台、逐通道退料超时和整套接线
  * @param preset 待检查的预设
  * @param error 可选的错误说明
  * @return true 表示可以应用
- * pins 条目数不得超过 AMS 通道数；使用候选总线检查全部冲突，不修改当前生效配置
+ * pins 条目数不得超过 AMS 通道数，离合项目必须配齐共享电机两脚，使用候选总线检查冲突，不修改当前配置
  */
 bool project_preset_validate(const ProjectPreset &preset, String *error) {
     if (strcmp(preset.target, hal_project_target()) != 0) {
@@ -37,6 +44,14 @@ bool project_preset_validate(const ProjectPreset &preset, String *error) {
     if (preset.ams < 1 || preset.ams > IO_CONFIG_MAX_CHANNELS / 4 ||
         preset.pins.size() > static_cast<size_t>(preset.ams * 4)) {
         if (error) *error = "项目的 AMS 数量或通道配置无效";
+        return false;
+    }
+    if (!preset.pins.pullback_timeouts_valid()) {
+        if (error) *error = "项目各通道的退料超时必须为 3～30 秒";
+        return false;
+    }
+    if (preset.clutch_enabled && (preset.shared_motor[0] == PIN_NONE || preset.shared_motor[1] == PIN_NONE)) {
+        if (error) *error = "离合项目必须配置共享电机的进料和退料引脚";
         return false;
     }
     const auto &bus = preset.bus;
@@ -67,7 +82,9 @@ const ProjectPreset *project_preset_find(const char *id) {
  * 把预设接线写入候选设置
  * @param preset 已通过校验的项目
  * @param settings 由当前快照创建的候选设置
- * 替换总线及通道接线，恢复独立电机模式与离合默认参数，清除缓冲接线并重置通道微动电平，保留其他时长参数并约束并发上限；CRC 由存储接口重新计算
+ * 替换总线、电机模式和通道接线，重置离合延时及微动电平，清空缓冲接线
+ * 保留有效的逐通道退料超时，越界值才用项目默认值补齐，其他时长不变
+ * 约束独立电机并发上限，离合模式运行时固定单路，CRC 由存储接口重新计算
  */
 void project_preset_apply(const ProjectPreset &preset, SettingsData &settings) {
     settings.ams_count = preset.ams;
@@ -78,6 +95,10 @@ void project_preset_apply(const ProjectPreset &preset, SettingsData &settings) {
     settings.pcf_sda = preset.bus.sda;
     settings.pcf_scl = preset.bus.scl;
     settings.motor_limit = min(static_cast<int>(settings.motor_limit), preset.ams * 4);
+    for (size_t ch = 0; ch < IO_CONFIG_MAX_CHANNELS; ++ch) {
+        if (!settings_pullback_timeout_valid(settings.pullback_timeout[ch]))
+            settings.pullback_timeout[ch] = preset.pins[ch].pullback_timeout_s;
+    }
     project_preset_io(preset, settings.io_config);
 }
 
@@ -85,22 +106,29 @@ void project_preset_apply(const ProjectPreset &preset, SettingsData &settings) {
  * 根据实际接线识别当前项目
  * @param settings 当前设置快照
  * @return 匹配的项目 ID，空字符串表示自定义
- * 比较独立电机模式的总微动及所有通道接线，含停用通道及微动触发电平；忽略未启用的离合配置和模式 1 下的 DE 引脚
+ * 比较当前模式的全部接线、微动和离合电平，包含停用通道，忽略另一模式的接线、退料超时、离合延时及模式 1 的 DE
  */
 const char *project_preset_match(const SettingsData &settings) {
-    if (settings.io_config.clutch_enabled) return "";
+    const auto &current = settings.io_config;
     for (const auto &preset : PROJECT_PRESETS) {
-        if (strcmp(preset.target, hal_project_target()) != 0 || settings.ams_count != preset.ams ||
+        if (current.clutch_enabled != preset.clutch_enabled || strcmp(preset.target, hal_project_target()) != 0 ||
+            settings.ams_count != preset.ams ||
             settings.rs485_mode != preset.bus.mode || settings.bus_rx != preset.bus.rx ||
             settings.bus_tx != preset.bus.tx || settings.pcf_sda != preset.bus.sda ||
             settings.pcf_scl != preset.bus.scl ||
             (preset.bus.mode == RS485_MODE_DE && settings.bus_de != preset.bus.de)) continue;
         IoConfig io{};
         project_preset_io(preset, io);
-        if (memcmp(&io, &settings.io_config, offsetof(IoConfig, clutch_enabled)) == 0 &&
-            memcmp(io.buffer_switch, settings.io_config.buffer_switch, sizeof(io.buffer_switch)) == 0 &&
-            io.microswitch_active_level == settings.io_config.microswitch_active_level &&
-            io.buffer_switch_active_level == settings.io_config.buffer_switch_active_level) return preset.id;
+        if (io.clutch_enabled) {
+            if (io.clutch_active_level != current.clutch_active_level ||
+                memcmp(io.shared_motor, current.shared_motor, sizeof(io.shared_motor)) != 0 ||
+                memcmp(io.clutch, current.clutch, sizeof(io.clutch)) != 0) continue;
+        } else if (memcmp(io.motor, current.motor, sizeof(io.motor)) != 0) continue;
+        if (io.switch_pin == current.switch_pin && io.microswitch_active_level == current.microswitch_active_level &&
+            io.buffer_switch_active_level == current.buffer_switch_active_level &&
+            memcmp(io.microswitch, current.microswitch, sizeof(io.microswitch)) == 0 &&
+            memcmp(io.hall, current.hall, sizeof(io.hall)) == 0 &&
+            memcmp(io.buffer_switch, current.buffer_switch, sizeof(io.buffer_switch)) == 0) return preset.id;
     }
     return "";
 }

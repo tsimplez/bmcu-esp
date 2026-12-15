@@ -19,7 +19,7 @@ typedef enum {
 } ChannelMode;
 
 // 运行期设置变量
-extern int PULLBACK_TIMEOUT[16];   // 16个电机的退料时间（秒）
+extern int PULLBACK_TIMEOUT[IO_CONFIG_MAX_CHANNELS]; // 各通道退料超时（秒），共享电机也按通道计时
 extern int CHANNEL_MODE[16];       // 16个通道的状态模式
 extern int AMS_COUNT;              // 唯一的数量设置（1-4），每个 AMS 对应 4 个通道
 extern int MANUAL_PULSE_MS;        // 手动进退料点动时长（毫秒）
@@ -69,7 +69,7 @@ bool settings_lan_config_valid(const LanAmsConfig &config, bool require_credenti
 
 // 设置数据结构
 struct SettingsData {
-    int32_t pullback_timeout[16];    // 16个电机的退料时间（秒）
+    int32_t pullback_timeout[16];    // 各通道退料超时（秒），保留固定的 16 路存储布局
     int32_t channel_mode[16];       // 16个通道的状态模式（0=离线, 1=在线, 2=自动）
     int32_t ams_count;             // AMS数量（1-4）
     int32_t manual_pulse_ms;        // 手动进退料点动时长（毫秒）
@@ -112,7 +112,19 @@ struct SettingsData {
 inline int active_channel_count() { return AMS_COUNT * 4; }
 
 // 默认值定义
-#define DEFAULT_PULLBACK_TIMEOUT    7    // 退料超时默认值（秒）
+constexpr int MIN_PULLBACK_TIMEOUT_S = 3;
+constexpr int MAX_PULLBACK_TIMEOUT_S = 30;
+constexpr int DEFAULT_PULLBACK_TIMEOUT = 7; // 项目未指定时的退料超时（秒）
+
+/**
+ * 校验单个通道的退料超时
+ * @param seconds 退料超时秒数
+ * @return true 表示在允许范围内，包含上下限
+ */
+constexpr bool settings_pullback_timeout_valid(const int seconds) {
+    return seconds >= MIN_PULLBACK_TIMEOUT_S && seconds <= MAX_PULLBACK_TIMEOUT_S;
+}
+
 constexpr int DEFAULT_AMS_COUNT = 1; // 首次启动、恢复默认和无效设置的回退值
 #define DEFAULT_MANUAL_PULSE_MS     10000  // 手动点动默认时长（毫秒）
 #define DEFAULT_AUTO_LOAD_MS        8000 // 微动辅助进料默认时长（毫秒）

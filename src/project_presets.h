@@ -4,21 +4,39 @@
 #include "settings_storage.h"
 #include <initializer_list>
 
+/**
+ * 按通道顺序保存项目的接线和默认退料超时
+ * 第一项对应通道 1，中间跳过的通道用 {} 占位，末尾未列出的通道使用空接线和通用超时
+ */
 class ProjectPresetPins {
 public:
-    using Channel = int[3];
+    /**
+     * 定义单个通道的引脚和退料限时，未接引脚使用 PIN_NONE
+     * 独立电机模式使用 forward 和 backward，离合模式使用 clutch，电机方向由项目的 shared_motor 指定
+     */
+    struct Channel {
+        int forward = PIN_NONE;   ///< 独立电机进料输出
+        int backward = PIN_NONE;  ///< 独立电机退料输出
+        int microswitch = PIN_NONE; ///< 进料微动输入，两种模式共用
+        int clutch = PIN_NONE;    ///< 本通道的电磁离合控制输出
+        int pullback_timeout_s = DEFAULT_PULLBACK_TIMEOUT; ///< 退料超时默认值（3～30 秒），已保存的有效值优先
+    };
 
     /**
-     * 保存逐通道接线，并按列表条目数记录通道数量
-     * @param channels 按进料、退料、微动排列的通道列表，空列表表示未接线
+     * 创建空接线表，单独提供默认构造以兼容 Pico 工具链的列表初始化
+     */
+    constexpr ProjectPresetPins() = default;
+
+    /**
+     * 保存逐通道接线和退料超时，并按列表条目数记录通道数量
+     * @param channels 按通道编号排列的配置，空列表表示未接线
      * 使用固定存储复制列表；超出容量时保留原始数量，交由预设校验拒绝
      */
-    constexpr ProjectPresetPins(std::initializer_list<Channel> channels = {}) : count_(channels.size()) {
+    constexpr ProjectPresetPins(std::initializer_list<Channel> channels) : count_(channels.size()) {
         size_t ch = 0;
         for (const auto &channel: channels) {
             if (ch == IO_CONFIG_MAX_CHANNELS) break;
-            for (int pin = 0; pin < 3; ++pin) values_[ch][pin] = channel[pin];
-            ++ch;
+            values_[ch++] = channel;
         }
     }
 
@@ -31,9 +49,7 @@ public:
     constexpr ProjectPresetPins(const int (&motors)[N][2], const int (&switches)[N]) : count_(N) {
         static_assert(N <= IO_CONFIG_MAX_CHANNELS, "项目通道数量超过存储容量");
         for (size_t ch = 0; ch < N; ++ch) {
-            values_[ch][0] = motors[ch][0];
-            values_[ch][1] = motors[ch][1];
-            values_[ch][2] = switches[ch];
+            values_[ch] = {motors[ch][0], motors[ch][1], switches[ch]};
         }
     }
 
@@ -44,34 +60,69 @@ public:
     [[nodiscard]] constexpr size_t size() const { return count_; }
 
     /**
-     * 获取指定通道的接线
-     * @param ch 存储容量内的通道下标，调用方应先检查是否已列出
-     * @return 按进料、退料、微动排列的三个引脚
+     * 获取指定通道的预设值
+     * @param ch 存储容量内从 0 起的通道下标
+     * @return 该通道的接线及退料超时，未列出的通道返回默认构造的配置
      */
-    constexpr const int *operator[](const size_t ch) const { return values_[ch]; }
+    constexpr const Channel &operator[](const size_t ch) const { return values_[ch]; }
+
+    /**
+     * 检查各通道的退料超时，供编译期和应用预设前校验
+     * @return true 表示所有通道的退料超时均有效
+     */
+    constexpr bool pullback_timeouts_valid() const {
+        for (const auto &channel : values_)
+            if (!settings_pullback_timeout_valid(channel.pullback_timeout_s)) return false;
+        return true;
+    }
 
 private:
-    size_t count_;
+    size_t count_ = 0;
     Channel values_[IO_CONFIG_MAX_CHANNELS] = {};
 };
 
+/**
+ * 描述项目适用的芯片、总线、驱动模式和逐通道默认配置
+ * 预设只用于生成设置，Flash 仍按 SettingsData 的固定布局保存
+ */
 struct ProjectPreset {
     const char *id{};
     const char *name{};
     const char *target{};
     int ams{};
     IoBusConfig bus{};
-    ProjectPresetPins pins; // 进料、退料、微动；通道数由条目数推导，未列出的通道统一清空
+    ProjectPresetPins pins; // 通道数由条目数推导，未列出的通道统一清空
     int switch_pin = PIN_SWITCH; // 五通总微动默认引脚，未指定时采用平台默认值
     int hall[IO_CONFIG_MAX_CHANNELS] = {
         // 各通道霍尔默认不接；项目可按实际 ADC 接线单独指定
         PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE,
         PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE, PIN_NONE
     };
+    bool clutch_enabled = false;
+    int shared_motor[2] = {PIN_NONE, PIN_NONE}; // 共享电机的进料、退料引脚
+    int clutch_active_level = HIGH;
 };
 
+// 大板电磁离合八色 PCB2，按电磁接口 1～8 排列，W1 单独接 GP26
+static constexpr ProjectPreset PICO_CLUTCH_8 = {
+    .id = "pico-clutch-8", .name = "RP2040(大板电磁离合8色)", .target = "pico", .ams = 2,
+    .bus = {.rx = 1, .tx = 0, .de = 2, .mode = RS485_MODE_DE, .sda = 6, .scl = 7},
+    .pins = {
+        {.microswitch = 26, .clutch = 8,  .pullback_timeout_s = 7}, // 通道 1
+        {.microswitch = 22, .clutch = 9,  .pullback_timeout_s = 7}, // 通道 2
+        {.microswitch = 21, .clutch = 10, .pullback_timeout_s = 7}, // 通道 3
+        {.microswitch = 20, .clutch = 11, .pullback_timeout_s = 7}, // 通道 4
+        {.microswitch = 19, .clutch = 12, .pullback_timeout_s = 7}, // 通道 5
+        {.microswitch = 18, .clutch = 13, .pullback_timeout_s = 7}, // 通道 6
+        {.microswitch = 17, .clutch = 14, .pullback_timeout_s = 7}, // 通道 7
+        {.microswitch = 16, .clutch = 15, .pullback_timeout_s = 7}  // 通道 8
+    },
+    .switch_pin = PIN_NONE, .clutch_enabled = true, .shared_motor = {4, 5}, .clutch_active_level = HIGH
+};
+static_assert(PICO_CLUTCH_8.pins.pullback_timeouts_valid(), "八色离合大板各通道的退料超时必须为 3～30 秒");
+
 // 项目接线的唯一数据源：新增项目只需追加记录，ID 保持唯一且稳定
-// pins 每项对应一个通道，最多 ams * 4 项；跳过中间通道时填 {PIN_NONE, PIN_NONE, PIN_NONE}
+// pins 每项对应一个通道，最多 ams * 4 项；跳过中间通道时填 {}
 // 第一项是 C3 默认项目；PCF8575 每片使用 0～7、10～17 偏移，起始编号为 50、70、90、110
 static constexpr ProjectPreset PROJECT_PRESETS[] = {
     {
@@ -100,6 +151,7 @@ static constexpr ProjectPreset PROJECT_PRESETS[] = {
             {0, 1, PIN_NONE}, {20, 21, PIN_NONE}, {12, 13, PIN_NONE}, {18, 19, PIN_NONE}
         }
     },
+    PICO_CLUTCH_8,
 };
 
 void project_preset_io(const ProjectPreset &preset, IoConfig &config);

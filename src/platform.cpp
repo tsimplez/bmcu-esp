@@ -5,6 +5,9 @@
 
 #if defined(ARDUINO_ARCH_RP2040) && defined(ARDUINO_ARCH_MBED)
 #include <new>
+#if defined(BMCU_PICO_CLUTCH_8) && defined(SERIAL_CDC)
+#include <USB/PluggableUSBSerial.h>
+#endif
 #endif
 
 #if defined(ARDUINO_ARCH_ESP32)
@@ -255,7 +258,8 @@ void hal_console_begin() {
  * 向当前可用的控制台写入日志
  * @param data 日志字节
  * @param len 字节数
- * C3 跳过被接线占用的控制台；合宙 USB 未连接或缓冲已满时丢弃回显，不等待主机，网页日志不受影响
+ * C3 跳过被接线占用的控制台，八色离合大板仅走 USB，避免 Mbed 的 stdout 占用 BambuBus UART0
+ * 合宙和八色离合大板的 USB 未连接或缓冲已满时丢弃回显，不等待主机，环形日志不受影响
  */
 void hal_console_write(const char *data, size_t len) {
 #if defined(CONFIG_IDF_TARGET_ESP32C3) && !ARDUINO_USB_CDC_ON_BOOT
@@ -268,6 +272,12 @@ void hal_console_write(const char *data, size_t len) {
     xSemaphoreGive(console_mutex);
 #elif defined(ARDUINO_ARCH_ESP32)
     if (console_enabled) Serial.write(reinterpret_cast<const uint8_t *>(data), len);
+#elif defined(ARDUINO_ARCH_RP2040) && defined(BMCU_PICO_CLUTCH_8)
+#if defined(ARDUINO_ARCH_MBED) && defined(SERIAL_CDC)
+    // Mbed 的 send_nb 只复制当前可容纳的字节，接口未将源缓冲区声明为 const
+    uint32_t sent = 0;
+    _SerialUSB.send_nb(reinterpret_cast<uint8_t *>(const_cast<char *>(data)), len, &sent);
+#endif
 #else
     fwrite(data, 1, len, stdout);
 #endif
@@ -336,6 +346,23 @@ void hal_wifi_led_run(const HalWifiLedState state) {
 #endif
 #else
     (void)state;
+#endif
+}
+
+/**
+ * 判断两根可用 GPIO 能否分别用作同一 I2C 控制器的 SDA 和 SCL
+ * @param sda 已检查可用性的 SDA 引脚
+ * @param scl 已检查可用性的 SCL 引脚
+ * @return true 表示当前平台的 Wire 支持该复用组合
+ * RP2040 的 MbedI2C 按引脚选择 I2C0 或 I2C1，其他 RP2040 内核沿用 Wire 的 I2C0
+ */
+bool hal_i2c_pins_compatible(const int sda, const int scl) {
+#if defined(ARDUINO_ARCH_RP2040) && defined(ARDUINO_ARCH_MBED)
+    return sda % 2 == 0 && scl % 4 == sda % 4 + 1;
+#elif defined(ARDUINO_ARCH_RP2040)
+    return sda % 4 == 0 && scl % 4 == 1;
+#else
+    return sda != scl;
 #endif
 }
 
@@ -446,11 +473,13 @@ const char *hal_project_target() {
 /**
  * 获取平台默认项目接线
  * @return 生命周期覆盖整个固件运行期的默认预设
- * C3 直接复用项目表接线，其他平台由默认电机和微动数组生成接线及通道数
+ * C3 和八色离合大板直接复用预设，普通 Pico 和 S3 由默认电机和微动数组生成接线及通道数
  */
 const ProjectPreset &hal_default_project_preset() {
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
     return PROJECT_PRESETS[0];
+#elif defined(ARDUINO_ARCH_RP2040) && defined(BMCU_PICO_CLUTCH_8)
+    return PICO_CLUTCH_8;
 #else
     static constexpr int motors[IO_CONFIG_MAX_CHANNELS][2] = {
         MOTOR_PINS_1_4, MOTOR_PINS_5_8, MOTOR_PINS_9_12, MOTOR_PINS_13_16};

@@ -1364,7 +1364,7 @@ static uint8_t set_motion_response(unsigned char *set_buf, const uint8_t ams_num
  * @param out 完整的 44 字节响应
  * @param ams_num AMS 编号
  * @param ch 当前通道，0xFF 表示空闲
- * 每个通道独立推进 45 行数据；保留 BMCU-U 实际写入的 [29..36] 字节位置
+ * 按表长为每个通道独立推进 45 行数据，保留 BMCU-U 实际写入的 [29..36] 字节位置
  */
 static void set_prepare_response(unsigned char *out, const uint8_t ams_num, const uint8_t ch) {
     if (ch >= 4) {
@@ -1375,7 +1375,8 @@ static void set_prepare_response(unsigned char *out, const uint8_t ams_num, cons
     auto &ext = filament_ext[ams_num][ch];
     if (ext.motion != filament_motion_internal::before_on_use || ext.last_prepare_flag != 0x7F)
         return;
-    if (constexpr size_t count = std::size(BAMBU_PREPARE_7F_ROWS); ext.prepare_reply_index < count) {
+    constexpr size_t count = sizeof(BAMBU_PREPARE_7F_ROWS) / sizeof(BAMBU_PREPARE_7F_ROWS[0]);
+    if (ext.prepare_reply_index < count) {
         const auto &[pressure, unknow2, unknow3, last1, last2] = BAMBU_PREPARE_7F_ROWS[ext.prepare_reply_index++];
         out[13] = static_cast<uint8_t>(pressure);
         out[14] = static_cast<uint8_t>(pressure >> 8);

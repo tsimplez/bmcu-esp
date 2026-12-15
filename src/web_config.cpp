@@ -3813,7 +3813,7 @@ static bool parse_settings_numbers(std::initializer_list<SettingsNumber> fields,
 /**
  * 保存单个启用通道的状态或退料超时
  * @param timeout true 只接受 toN，false 只接受 cmN；N 为启用通道编号
- * 退料超时保存成功后只调整该通道的计时，状态保存成功后只刷新该通道在线标记
+ * 退料超时与项目预设共用秒数范围，保存成功后只调整该通道的计时，状态保存成功后只刷新该通道在线标记
  */
 static void save_channel_setting(const bool timeout) {
     if (server.args() == 1) {
@@ -3821,8 +3821,8 @@ static void save_channel_setting(const bool timeout) {
         for (int ch = 0; ch < active_channel_count(); ++ch) {
             if (key != String(timeout ? "to" : "cm") + ch) continue;
             int32_t value;
-            if (!parse_setting_number(server.arg(0), timeout ? 3 : CHANNEL_MODE_OFFLINE,
-                                      timeout ? 30 : CHANNEL_MODE_AUTO, value)) break;
+            if (!parse_setting_number(server.arg(0), timeout ? MIN_PULLBACK_TIMEOUT_S : CHANNEL_MODE_OFFLINE,
+                                      timeout ? MAX_PULLBACK_TIMEOUT_S : CHANNEL_MODE_AUTO, value)) break;
             auto &current = timeout ? PULLBACK_TIMEOUT[ch] : CHANNEL_MODE[ch];
             if (value != current) {
                 SettingsData candidate = settings_snapshot();

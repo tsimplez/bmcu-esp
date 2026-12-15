@@ -229,6 +229,7 @@ extern int PCF_SDA;
 // I2C 总线 SCL 引脚号（PCF8575/温湿度模块共用）
 extern int PCF_SCL;
 
+bool hal_i2c_pins_compatible(int sda, int scl);
 bool hal_i2c_begin(int sda, int scl);
 
 // ---------- 控制台串口 ----------

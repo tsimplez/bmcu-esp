@@ -41,7 +41,7 @@ static bool is_real_gpio(const int pin) {
 #elif defined(ARDUINO_ARCH_ESP32)
     return digitalPinIsValid(pin);
 #elif defined(NUM_DIGITAL_PINS)
-    return pin < NUM_DIGITAL_PINS;
+    return pin < static_cast<int>(NUM_DIGITAL_PINS);
 #else
     // RP2040 Arduino core 没有统一导出 NUM_DIGITAL_PINS 时，板上 GPIO 为 0-29
     return pin < 30;
@@ -292,22 +292,6 @@ int io_config_sanitize_pins(IoConfig &config, const int active_channels, const I
 }
 
 /**
- * 判断引脚能否作为 I2C 引脚
- * @param pin 引脚号
- * @param sda true 表示按 SDA 校验，false 表示按 SCL 校验
- * @return true 表示可用
- * RP2040 额外校验 I2C0 的固定 SDA/SCL 复用位置
- */
-static bool i2c_pin_available(const int pin, bool sda) {
-#if defined(ARDUINO_ARCH_RP2040)
-    // Wire 使用 I2C0，RP2040 的 SDA/SCL 复用位置固定
-    return is_real_gpio(pin) && pin % 4 == (sda ? 0 : 1);
-#else
-    return is_real_gpio(pin);
-#endif
-}
-
-/**
  * 校验 I2C 接线配置
  * @param sda SDA 引脚
  * @param scl SCL 引脚
@@ -316,7 +300,7 @@ static bool i2c_pin_available(const int pin, bool sda) {
  * @param error 可选的错误文本输出
  * @param bus 可选候选总线接线，空指针使用当前配置
  * @return true 表示配置合法
- * 检查通道数、与总线/通道/霍尔/总微动引脚的冲突、SDA/SCL 是否不同以及平台复用限制
+ * 检查通道数、总线和通道输入输出冲突，并由平台层确认两根引脚能否配对
  */
 bool io_config_i2c_validate(const int sda, const int scl, const IoConfig &config, const int active_channels,
                             String *error,
@@ -329,8 +313,8 @@ bool io_config_i2c_validate(const int sda, const int scl, const IoConfig &config
         if (error) *error = "所选 GPIO 已被 BambuBus 占用，请先修改并保存总线接线";
         return false;
     }
-    if (!i2c_pin_available(sda, true) || !i2c_pin_available(scl, false) || sda == scl) {
-        if (error) *error = "SDA、SCL 必须使用不同的可用主控 GPIO，不能使用系统保留引脚或 PCF 扩展引脚";
+    if (!is_real_gpio(sda) || !is_real_gpio(scl) || !hal_i2c_pins_compatible(sda, scl)) {
+        if (error) *error = "SDA、SCL 必须使用同一 I2C 控制器支持的两个不同主控 GPIO，不能使用系统保留引脚或 PCF 扩展引脚";
         return false;
     }
     if (config.switch_pin != PIN_NONE && (config.switch_pin == sda || config.switch_pin == scl)) {
