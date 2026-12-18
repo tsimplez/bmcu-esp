@@ -10,7 +10,7 @@ stages:
   - step: build@python
     name: build_firmware
     displayName: 编译并发布 ESP32 固件
-    pythonVersion: "3.9"
+    pythonVersion: "3.13"
     commands:
     - set -e
     - "echo \"分支/Tag: ${GITEE_BRANCH:-unknown} 提交: ${GITEE_COMMIT:-unknown}\""
