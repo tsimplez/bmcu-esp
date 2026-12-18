@@ -451,9 +451,7 @@
                     <button id="save-bus" class="primary" onclick="saveBus()" disabled>保存总线配置并重启</button>
                     <span id="bus-state" class="hint" role="status">正在读取总线配置…</span>
                 </div>
-                <div class="hint" id="bus-wiring-hint">主控 RX 接模块的数据输出，TX 接模块的数据输入；模式与接线一起保存，重启生效，修改后请断电换线；RX/TX
-                    同时选“无”可使用局域网通信
-                </div>
+                <div class="hint" id="bus-wiring-hint">同时选“无”可使用局域网通信</div>
             </div>
             <div class="card io-config" id="card-pcf">
                 <h2>I2C 总线配置（PCF8575 / 温湿度模块）</h2>
@@ -463,12 +461,6 @@
                     <label for="pcf-scl">SCL（时钟）</label><select id="pcf-scl" style="max-width:260px"
                                                                   onchange="updatePcfLabels()" disabled></select>
                     <button id="save-pcf" class="primary" onclick="savePcf()" disabled>保存并重启</button>
-                </div>
-                <div class="hint">PCF8575、AHT20 和 BMP280 共用这一条 I2C 总线，只需要 SDA、SCL 两根线
-                    SDA 和 SCL 必须同时选择或同时选“无”；只配置其中一个不能保存。最多支持 4 个 PCF8575，地址分别设为
-                    0x20、0x21、0x22、0x23，共 64 个扩展脚；编号分别为 50～57 / 60～67、70～77 / 80～87、90～97 / 100～107、110～117 /
-                    120～127，尾数 8、9 留空；下拉选项显示编号、扩展器序号和 Px，
-                    扫描不到的设备会自动停用并在状态页提示保存后重启，请先断电换线
                 </div>
                 <div class="hint" id="pcf-state" role="status">正在读取接线配置…</div>
             </div>

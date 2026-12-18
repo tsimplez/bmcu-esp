@@ -1481,12 +1481,36 @@ void BMCU_init() {
  * 双空接线时由局域网会话提供换料目标，跳过有线状态机；两种模式都轮询缓冲微动，让补料避让打印机、手动和换料，最后推进非阻塞离合切换
  */
 void BMCU_run() {
+#if defined(BMCU_DIAG_STAGES)
+    static uint32_t diag_last_ms = 0;
+    const uint32_t diag_now = millis();
+    const bool diag_due = !diag_last_ms || diag_now - diag_last_ms >= 1000u;
+    if (diag_due) {
+        diag_last_ms = diag_now;
+        LOG_MAIN("[diag] BMCU 开始");
+    }
+#endif
     if (io_apply_pending) apply_io_config();
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 阶段：PCF8575_poll");
+#endif
     PCF8575_poll();
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 阶段：总微动采样");
+#endif
     sample_total_switch();
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 阶段：motor_tick");
+#endif
     motor_tick();
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 阶段：缓冲微动采样");
+#endif
     sample_buffer_switch();
     if (lan_ams_enabled()) {
+#if defined(BMCU_DIAG_STAGES)
+        if (diag_due) LOG_MAIN("[diag] BMCU 阶段：局域网换料");
+#endif
         for (int i = 0; i < active_channel_count(); ++i) {
             if (channel_state[i].feed_stop.duration_ms) motorCmd(i, 0);
         }
@@ -1500,7 +1524,13 @@ void BMCU_run() {
         run_clutch_drive();
         return;
     }
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 阶段：BambuBus_run");
+#endif
     const int bus_stu = BambuBus_run();
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 阶段：总线超时与暂停处理");
+#endif
     update_total_switch_pause(millis());
     if (bus_stu < 0) {
         if (!printer_bus_fault)
@@ -1520,6 +1550,9 @@ void BMCU_run() {
         printer_bus_fault = false;
         LOG_MAIN("[bus] 收到合法打印机帧，总线恢复，允许新的打印机动作");
     }
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 阶段：耗材状态同步");
+#endif
     float d = AS5600_get_distance_E();
     // 上一轮看到的当前耗材通道号；255 表示尚未初始化
     static int now_f = 255;
@@ -1562,9 +1595,21 @@ void BMCU_run() {
     }
 
     BMCU_motion(); // 处理电机运动
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 阶段：电机队列");
+#endif
     run_motor_queue();
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 阶段：缓冲补料");
+#endif
     service_buffer_feed();
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 阶段：离合推进");
+#endif
     run_clutch_drive();
+#if defined(BMCU_DIAG_STAGES)
+    if (diag_due) LOG_MAIN("[diag] BMCU 完成");
+#endif
 }
 
 /**

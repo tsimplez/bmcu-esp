@@ -15,10 +15,10 @@ public:
      * 独立电机模式使用 forward 和 backward，离合模式使用 clutch，电机方向由项目的 shared_motor 指定
      */
     struct Channel {
-        int forward = PIN_NONE;   ///< 独立电机进料输出
-        int backward = PIN_NONE;  ///< 独立电机退料输出
+        int forward = PIN_NONE; ///< 独立电机进料输出
+        int backward = PIN_NONE; ///< 独立电机退料输出
         int microswitch = PIN_NONE; ///< 进料微动输入，两种模式共用
-        int clutch = PIN_NONE;    ///< 本通道的电磁离合控制输出
+        int clutch = PIN_NONE; ///< 本通道的电磁离合控制输出
         int pullback_timeout_s = DEFAULT_PULLBACK_TIMEOUT; ///< 退料超时默认值（3～30 秒），已保存的有效值优先
     };
 
@@ -70,8 +70,8 @@ public:
      * 检查各通道的退料超时，供编译期和应用预设前校验
      * @return true 表示所有通道的退料超时均有效
      */
-    constexpr bool pullback_timeouts_valid() const {
-        for (const auto &channel : values_)
+    [[nodiscard]] constexpr bool pullback_timeouts_valid() const {
+        for (const auto &channel: values_)
             if (!settings_pullback_timeout_valid(channel.pullback_timeout_s)) return false;
         return true;
     }
@@ -108,14 +108,14 @@ static constexpr ProjectPreset PICO_CLUTCH_8 = {
     .id = "pico-clutch-8", .name = "RP2040(大板电磁离合8色)", .target = "pico", .ams = 2,
     .bus = {.rx = 1, .tx = 0, .de = 2, .mode = RS485_MODE_DE, .sda = 6, .scl = 7},
     .pins = {
-        {.microswitch = 26, .clutch = 8,  .pullback_timeout_s = 7}, // 通道 1
-        {.microswitch = 22, .clutch = 9,  .pullback_timeout_s = 7}, // 通道 2
+        {.microswitch = 26, .clutch = 8, .pullback_timeout_s = 7}, // 通道 1
+        {.microswitch = 22, .clutch = 9, .pullback_timeout_s = 7}, // 通道 2
         {.microswitch = 21, .clutch = 10, .pullback_timeout_s = 7}, // 通道 3
         {.microswitch = 20, .clutch = 11, .pullback_timeout_s = 7}, // 通道 4
         {.microswitch = 19, .clutch = 12, .pullback_timeout_s = 7}, // 通道 5
         {.microswitch = 18, .clutch = 13, .pullback_timeout_s = 7}, // 通道 6
         {.microswitch = 17, .clutch = 14, .pullback_timeout_s = 7}, // 通道 7
-        {.microswitch = 16, .clutch = 15, .pullback_timeout_s = 7}  // 通道 8
+        {.microswitch = 16, .clutch = 15, .pullback_timeout_s = 7} // 通道 8
     },
     .switch_pin = PIN_NONE, .clutch_enabled = true, .shared_motor = {4, 5}, .clutch_active_level = HIGH
 };
@@ -123,22 +123,25 @@ static_assert(PICO_CLUTCH_8.pins.pullback_timeouts_valid(), "八色离合大板�
 
 // 项目接线的唯一数据源：新增项目只需追加记录，ID 保持唯一且稳定
 // pins 每项对应一个通道，最多 ams * 4 项；跳过中间通道时填 {}
-// 第一项是 C3 默认项目；PCF8575 每片使用 0～7、10～17 偏移，起始编号为 50、70、90、110
+// PCF8575 每片使用 0～7、10～17 偏移，起始编号为 50、70、90、110
 static constexpr ProjectPreset PROJECT_PRESETS[] = {
     {
         .id = "esp32c3-tuanzi", .name = "esp32c3(团子 pcb 8色)", .target = "esp32c3", .ams = 2,
         .bus = {.rx = 10, .tx = 7, .de = 6, .mode = RS485_MODE_RXTX, .sda = 4, .scl = 5},
         .pins = {
-            {55, 54, 50}, {56, 57, 52}, {60, 61, 67}, {63, 62, 65},
-            {75, 74, 70}, {76, 77, 72}, {80, 81, 87}, {83, 82, 85}
+            {.forward = 55, .backward = 54, .microswitch = 50}, {.forward = 56, .backward = 57, .microswitch = 52},
+            {.forward = 60, .backward = 61, .microswitch = 67}, {.forward = 63, .backward = 62, .microswitch = 65},
+            {.forward = 75, .backward = 74, .microswitch = 70}, {.forward = 76, .backward = 77, .microswitch = 72},
+            {.forward = 80, .backward = 81, .microswitch = 87}, {.forward = 83, .backward = 82, .microswitch = 85}
         }
     },
     {
         .id = "esp32c3-lite", .name = "esp32c3(lite pcb 6色)", .target = "esp32c3", .ams = 2,
         .bus = {.rx = 6, .tx = 7, .de = 2, .mode = RS485_MODE_RXTX, .sda = 19, .scl = 18},
         .pins = {
-            {8, 9, PIN_NONE}, {5, 10, PIN_NONE}, {12, 13, PIN_NONE}, {20, 21, PIN_NONE},
-            {0, 1, PIN_NONE}, {3, 4, PIN_NONE}
+            {.forward = 8, .backward = 9, .microswitch = PIN_NONE}, {.forward = 5, .backward = 10, .microswitch = PIN_NONE},
+            {.forward = 12, .backward = 13, .microswitch = PIN_NONE}, {.forward = 20, .backward = 21, .microswitch = PIN_NONE},
+            {.forward = 0, .backward = 1, .microswitch = PIN_NONE}, {.forward = 3, .backward = 4, .microswitch = PIN_NONE}
         }
     },
     {
@@ -147,11 +150,23 @@ static constexpr ProjectPreset PROJECT_PRESETS[] = {
             .rx = PIN_NONE, .tx = PIN_NONE, .de = PIN_NONE, .mode = RS485_MODE_RXTX, .sda = PIN_NONE, .scl = PIN_NONE
         },
         .pins = {
-            {2, 3, PIN_NONE}, {10, 6, PIN_NONE}, {5, 4, PIN_NONE}, {8, 9, PIN_NONE},
-            {0, 1, PIN_NONE}, {20, 21, PIN_NONE}, {12, 13, PIN_NONE}, {18, 19, PIN_NONE}
+            {.forward = 2, .backward = 3, .microswitch = PIN_NONE}, {.forward = 10, .backward = 6, .microswitch = PIN_NONE},
+            {.forward = 5, .backward = 4, .microswitch = PIN_NONE}, {.forward = 8, .backward = 9, .microswitch = PIN_NONE},
+            {.forward = 0, .backward = 1, .microswitch = PIN_NONE}, {.forward = 20, .backward = 21, .microswitch = PIN_NONE},
+            {.forward = 12, .backward = 13, .microswitch = PIN_NONE}, {.forward = 18, .backward = 19, .microswitch = PIN_NONE}
         }
     },
     PICO_CLUTCH_8,
+    {
+        .id = "esp32s3-tuanzi", .name = "esp32s3(团子 pcb 8色)", .target = "esp32s3", .ams = 2,
+        .bus = {.rx = 40, .tx = 39, .de = PIN_NONE, .mode = RS485_MODE_RXTX, .sda = 47, .scl = 38},
+        .pins = {
+            {.forward = 55, .backward = 54, .microswitch = 50}, {.forward = 56, .backward = 57, .microswitch = 52},
+            {.forward = 60, .backward = 61, .microswitch = 67}, {.forward = 63, .backward = 62, .microswitch = 65},
+            {.forward = 75, .backward = 74, .microswitch = 70}, {.forward = 76, .backward = 77, .microswitch = 72},
+            {.forward = 80, .backward = 81, .microswitch = 87}, {.forward = 83, .backward = 82, .microswitch = 85}
+        }
+    },
 };
 
 void project_preset_io(const ProjectPreset &preset, IoConfig &config);

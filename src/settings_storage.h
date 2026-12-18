@@ -114,7 +114,8 @@ inline int active_channel_count() { return AMS_COUNT * 4; }
 // 默认值定义
 constexpr int MIN_PULLBACK_TIMEOUT_S = 3;
 constexpr int MAX_PULLBACK_TIMEOUT_S = 30;
-constexpr int DEFAULT_PULLBACK_TIMEOUT = 7; // 项目未指定时的退料超时（秒）
+// 默认退料超时（秒）
+constexpr int DEFAULT_PULLBACK_TIMEOUT = 7;
 
 /**
  * 校验单个通道的退料超时

@@ -31,8 +31,14 @@ void setup() {
     env_sensor_init(); // 扫描 AHT20/BMP280，未检测到则忽略
     BMCU_init();
     hall_sensor_init();
+#if defined(BMCU_DIAG_STAGES)
+    LOG_MAIN("[diag] 霍尔初始化完成");
+#endif
 
     web_config_init(); // ESP32: 配网 + Web 管理页面；其它平台为空实现
+#if defined(BMCU_DIAG_STAGES)
+    LOG_MAIN("[diag] setup 完成");
+#endif
 }
 
 /**
@@ -41,16 +47,50 @@ void setup() {
  */
 void loop() {
     while (true) {
+#if defined(BMCU_DIAG_STAGES)
+        static uint32_t diag_last_ms = 0;
+#if defined(ARDUINO_ARCH_RP2040)
+        static const bool diag_watchdog_reboot = watchdog_caused_reboot();
+#endif
+        const uint32_t diag_now = millis();
+        const bool diag_due = !diag_last_ms || diag_now - diag_last_ms >= 1000u;
+        if (diag_due) {
+            diag_last_ms = diag_now;
+#if defined(ARDUINO_ARCH_RP2040)
+            LOG_MAIN("[diag] loop 开始，看门狗复位=%d", diag_watchdog_reboot ? 1 : 0);
+#else
+            LOG_MAIN("[diag] loop 开始");
+#endif
+        }
+#endif
         hal_watchdog_feed(); // 看门狗
         BMCU_run();
+#if defined(BMCU_DIAG_STAGES)
+        if (diag_due) LOG_MAIN("[diag] BMCU_run 返回");
+#endif
         BambuBus_save_run(); // 总线空闲时限频保存离线设置和耗材记录
+#if defined(BMCU_DIAG_STAGES)
+        if (diag_due) LOG_MAIN("[diag] BambuBus_save_run 返回");
+#endif
         hall_sensor_run(); // 每轮最多一个 ADC 转换，持续保留最近一分钟的统计
+#if defined(BMCU_DIAG_STAGES)
+        if (diag_due) LOG_MAIN("[diag] hall_sensor_run 返回");
+#endif
         env_sensor_run(); // 非阻塞刷新 AHT20/BMP280 读数
+#if defined(BMCU_DIAG_STAGES)
+        if (diag_due) LOG_MAIN("[diag] env_sensor_run 返回");
+#endif
 #if defined(ARDUINO_ARCH_ESP32)
         fan_control_run();
 #endif
         check_microswitch_status(); // 检查微动开关状态并更新自动模式下的通道状态
+#if defined(BMCU_DIAG_STAGES)
+        if (diag_due) LOG_MAIN("[diag] check_microswitch_status 返回");
+#endif
         web_config_run(); // 处理 Web 请求（非 ESP32 平台为空实现）
         yield(); // ESP32: 让出 CPU，避免饿死 IDLE 与串口事件任务
+#if defined(BMCU_DIAG_STAGES)
+        if (diag_due) LOG_MAIN("[diag] loop 尾部");
+#endif
     }
 }

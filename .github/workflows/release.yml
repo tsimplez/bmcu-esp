@@ -20,23 +20,6 @@ jobs:
         with:
           python-version: "3.x"
 
-      - name: Validate release version
-        shell: python
-        run: |
-          import datetime
-          import os
-          import re
-          from pathlib import Path
-
-          version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
-          header = Path("src/version.h").read_text(encoding="utf-8")
-          match = re.search(r'^\s*#define\s+FW_VERSION\s+"([^"]+)"', header, re.MULTILINE)
-          if not match or match[1] != version:
-              raise SystemExit("标签版本必须与 src/version.h 的 FW_VERSION 一致")
-          if not re.fullmatch(r"[0-9]{2}\.[0-9]{2}\.[0-9]{2}(?:\.[0-9]{1,3})?", version):
-              raise SystemExit("版本格式必须为 YY.MM.DD 或 YY.MM.DD.修订号")
-          datetime.date(2000 + int(version[:2]), int(version[3:5]), int(version[6:8]))
-
       - uses: actions/cache@v4
         with:
           path: ~/.platformio
@@ -47,67 +30,12 @@ jobs:
       - run: python -m pip install platformio
 
       - name: Build and package ESP32 firmware
-        shell: python
-        run: |
-          import hashlib
-          import json
-          import os
-          import subprocess
-          import sys
-          from pathlib import Path
-
-          pio = [sys.executable, "-m", "platformio"]
-          config = json.loads(subprocess.check_output([*pio, "project", "config", "--json-output"]))
-          targets = [section.removeprefix("env:") for section, options in config
-                     if section.startswith("env:")
-                     and dict(options).get("platform", "").split("@", 1)[0].strip() == "espressif32"]
-          if not targets:
-              raise SystemExit("未找到可发布的 ESP32 构建环境")
-          subprocess.run([*pio, "run", *(arg for target in targets for arg in ("-e", target))], check=True)
-
-          version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
-          notes = subprocess.check_output(["git", "log", "-1", "--pretty=%s"], encoding="utf-8").strip()
-
-          dist = Path("dist")
-          dist.mkdir(exist_ok=True)
-          manifest = {}
-          for target in targets:
-              build_dir = Path(".pio/build") / target
-              data = (build_dir / "firmware.bin").read_bytes()
-              if version.encode("ascii") not in data:
-                  raise SystemExit(f"{target} 固件不包含版本号 {version}，请重新编译")
-              name = f"{target}-{version}.bin"
-              (dist / name).write_bytes(data)
-              manifest[target] = {
-                  "version": version, "notes": notes, "url": name,
-                  "size": len(data), "md5": hashlib.md5(data).hexdigest(),
-              }
-              factory = build_dir / f"{target}-{version}.factory.bin"
-              if not factory.is_file():
-                  raise SystemExit(f"缺少首次烧录完整镜像：{factory}")
-              (dist / factory.name).write_bytes(factory.read_bytes())
-          (dist / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        run: python scripts/build_release.py --tag "${{ github.ref_name }}"
 
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          body: |
-            ## 固件选择
-
-            按板型选文件名前缀，例如 ESP32-S3（16 MB Flash、OPI PSRAM）用 `esp32s3`，合宙 ESP32-C3 经典款 / 简约款用 `esp32c3_air`
-
-            - ESPHome Web 首次烧录：选择 `板型-版本.factory.bin`
-            - BMCU 网页 OTA 更新：选择 `板型-版本.bin`
-
-            ESPHome Web 手动选文件时会擦除 Flash 并从 `0x0` 写入，不能选仅包含应用的 OTA 固件
-
-            ## 烧录步骤
-
-            1. 在下方 Assets 中下载对应的固件；首次烧录选择 `.factory.bin` 完整镜像，后续 OTA 更新选择普通 `.bin`
-            2. 使用 Type-C 数据线将 ESP32 连接到电脑
-            3. 打开 [在线烧录网站](https://web.esphome.io)
-            4. 点击连接 → 在左上角选择串行端口 → 点击安装（在“准备首次使用”旁边） → 选择下载好的固件并完成安装
-            5. 最后连接 ESP32 的 Wi-Fi（`BMCU_xxxxxx`），访问 [192.168.4.1](http://192.168.4.1) 或 [http://bmcu.local](http://bmcu.local)
+          body_path: scripts/release_body.md
           generate_release_notes: true
           files: dist/*
 

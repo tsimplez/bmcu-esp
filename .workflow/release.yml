@@ -1,0 +1,34 @@
+version: "1.0"
+name: bmcu-esp-release
+displayName: BMCU 固件构建与发版
+stages:
+- name: release
+  displayName: 构建与发版
+  strategy: fast
+  trigger: auto
+  steps:
+  - step: build@python
+    name: build_firmware
+    displayName: 编译并发布 ESP32 固件
+    pythonVersion: "3.9"
+    commands:
+    - set -e
+    - "echo \"分支/Tag: ${GITEE_BRANCH:-unknown} 提交: ${GITEE_COMMIT:-unknown}\""
+    - python3 -m pip install --disable-pip-version-check platformio -i https://pypi.tuna.tsinghua.edu.cn/simple || python3 -m pip install --disable-pip-version-check platformio
+    - PYTHONIOENCODING=utf-8 PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple python3 scripts/gitee_release.py
+triggers:
+  trigger: auto
+  push:
+    branches:
+      prefix: []
+      precise:
+      - main
+      include: []
+    tags:
+      prefix:
+      - v
+      precise: []
+      include: []
+notify: []
+ref_variable:
+- RELEASE_TOKEN

@@ -11,29 +11,20 @@
 - [BOM清单 https://b.242499.xyz/bmcu](https://b.242499.xyz/bmcu)
 - [pcb https://oshwhub.com/tz_simple/project_vsifmgrt](https://oshwhub.com/tz_simple/project_vsifmgrt)
 - [挤出机模型地址 https://makerworld.com.cn/zh/models/3120969](https://makerworld.com.cn/zh/models/3120969)
+- [github 仓库 https://github.com/tsimplez/bmcu-esp](https://github.com/tsimplez/bmcu-esp)
+- [gitee 仓库 https://gitee.com/tsimplez/bmcu-esp](https://gitee.com/tsimplez/bmcu-esp)
+- [Gitee Go 自动构建与发版说明](docs/gitee-go-release.md)
 
 团子 BMCU 是一套面向 3D 打印机的自动材料更换控制单元固件，实现了与 Bambu Lab 打印机的 BambuBus 通信协议
 
 > 本固件基于社区逆向工程实现，与 Bambu Lab 官方无关，仅供学习研究，非官方支持版本
 
 ## 烧录教程
-
-| 板型 | ESPHome Web 首次烧录 | BMCU 网页 OTA 更新 |
-| --- | --- | --- |
-| ESP32-S3（16 MB Flash、OPI PSRAM） | `esp32s3-*.factory.bin` | `esp32s3-*.bin` |
-| 合宙 ESP32-C3 经典款 / 简约款 | `esp32c3_air-*.factory.bin` | `esp32c3_air-*.bin` |
-
-ESPHome Web 手动选文件时会擦除 Flash 并从 `0x0` 写入；普通 `.bin` 只包含应用，不能用于这个烧录入口。已能正常启动且需要保留设置时，请使用 BMCU 网页 OTA
-
-1. 在 [Releases](https://github.com/tsimplez/bmcu-esp/releases) 下载对应板型的 `.factory.bin` 完整镜像
+1. 在 [GitHub Releases](https://github.com/tsimplez/bmcu-esp/releases) 或 [Gitee 发行版](https://gitee.com/tsimplez/bmcu-esp/releases) 下载对应板型的 `.factory.bin` 完整镜像
 2. 电脑使用typec连接好esp32
 3. 打开 [在线烧录网站](https://web.esphome.io)
 4. 点击连接 -> 左上角选择串行端口 -> 点击安装（在 准备首次使用 旁边） -> 选择下载好的固件安装就可以了
 5. 最后连接esp32 的 wifi（BMCU_xxxxxx）访问 [192.168.4.1](http://192.168.4.1) 或 [http://bmcu.local](http://bmcu.local)
-
-在 Web 管理页的「配网」中可切换「WiFi 指示灯」。关闭后，配网、连接和重连期间均保持熄灯。设置立即生效，重启或忘记网络后保留。旧配置默认开启，恢复出厂设置后重新开启
-
-ESP32 连接路由器时默认启用 IPv4 和 IPv6 双栈，配网热点仍使用 `192.168.4.1`。配网成功仍以获取 IPv4 地址为准，无需等待 IPv6。路由器提供 IPv6 自动配置时，可在「运行状态」点击 IPv6 地址打开管理页，也可在浏览器输入 `http://[2001:db8::1234]/`（替换为设备实际地址，保留方括号）。链路本地地址需要指定访问端网卡，页面仅显示该地址
 
 ## 和打印机连接
 BMCU先不和打印机连接, 先设置打印机
@@ -45,7 +36,7 @@ BMCU先不和打印机连接, 先设置打印机
 
 拓竹A1打印机端 4P接口线序
 
-<img src="png/ams2.png" alt="ams2.png" height="160"> <img src="png/ams1.png" alt="ams1.png" height="160">
+<img src="png/ams2.png" alt="ams2.png" height="160" style="height: 160px;"> <img src="png/ams1.png" alt="ams1.png" height="160" style="height: 160px;">
 
 ## 扩展说明
 缓冲 就是 挤出机那个弹簧(有两个的或者一个弹簧的) 目的 给管道增加压力  减少打印机拉耗材的阻力
@@ -100,27 +91,6 @@ BMCU先不和打印机连接, 先设置打印机
 - 弹簧外径5*长度10*线径0.4
 - M3*20沉头螺丝
 - M3*5沉头螺丝
-
-### 大板电磁离合八色（Ultimate Pico RP2040，PCB2）
-
-在仓库根目录执行 `pio run -e pico_clutch_8`，生成 `.pio/build/pico_clutch_8/firmware.uf2`
-
-- Pico 通过编译环境选择默认项目，`pico_clutch_8` 使用 `pico-clutch-8` 预设，原 `pico` 环境保留独立电机接线，Pico 没有网页配置入口
-- **复用旧模块时请先核对接线**，空白设置区首次启动会保存本预设，已有有效设置仍优先加载，刷入新固件不会自动把旧接线改为离合模式
-- 两个 AMS 共八路，按 PCB 的「电磁1」至「电磁8」编号，共用一台电机，每次只吸合一路，吸合和释放各等待 100 ms
-- 在 `src/project_presets.h` 的 `PICO_CLUTCH_8.pins` 中逐路设置 `pullback_timeout_s`，范围 3～30 秒，八路均默认 7 秒，从共享电机启动时计时，离合等待时间另算
-- 退料超时在首次初始化和恢复默认时采用预设值，某路超时越界时只回退该路，重新编译和烧录会保留 Flash 中已保存的有效值
-- RS485 使用模式 2，TX 接 GP0，RX 接 GP1，RE 和 DE 共接 GP2
-- 烧录后用 USB 数据线连接主控，打开对应的 USB 虚拟串口（115200）查看主板日志，串口未打开或发送缓冲区已满时可能丢失部分输出，启动日志不会补发
-- 共享电机进料接 GP4（M+ / AIN1），退料接 GP5（M- / AIN2），I2C1 扩展口使用 GP6（SDA）和 GP7（SCL）
-- 八路离合和进料微动均直连主控，不依赖 PCF8575，五通总微动、缓冲微动和霍尔默认留空
-
-| 电磁接口 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 离合控制（高电平吸合） | GP8 | GP9 | GP10 | GP11 | GP12 | GP13 | GP14 | GP15 |
-| 进料微动（低电平触发） | GP26 | GP22 | GP21 | GP20 | GP19 | GP18 | GP17 | GP16 |
-
-首次使用前请核对电机实际进退方向、离合吸合电平和微动触发电平，尤其注意第 1 路微动单独接 GP26
 
 ## 关于 BMCU
 ### 通信方式说明
@@ -288,88 +258,10 @@ n20电机声音比tt(130)电机小一点，所以力也小一点（不推荐）
 然后 天枢TTC 似乎是基于 BMCU-C-PJARCZAK 的 V9 PJarczak 2026/2/24 07:04 修改而来
 
 ### 其他
+ai aim wifi和屏幕使用的是esp32s3r8
+
 #### 最新版本支持（第一次打印有效）
 https://github.com/Le-Maxime/BMCU-U
 https://github.com/jarczakpawel/BMCU-Flasher
 
 欢迎补充内容
-
-### 目录结构
-
-```
-src/
-├── main.cpp/h          # 程序入口：初始化各层并跑主循环
-├── platform.cpp/h      # 平台适配层（HAL）：引脚映射、I2C、UART、看门狗、非易失存储
-├── BMCU.cpp/h          # 自动材料更换控制核心（电机、微动、编码器模拟、AS5600）
-├── BambuBus.cpp/h      # BambuBus 协议实现
-├── Motor.cpp/h         # 电机驱动封装
-├── io_config.cpp/h     # 电机/微动引脚配置：默认值、校验、可选引脚与标签
-├── settings_storage.cpp/h  # 设置存储（当前格式、CRC32、默认值与加载）
-├── project_presets.cpp/h   # 项目接线预设、校验、应用和当前配置匹配
-├── log_bus.cpp/h        # 日志总线：两路环形缓冲 + 增量读取
-├── web_config.cpp/h    # 网页管理（仅 ESP32，其它平台为空实现）
-├── PCF8575_PinMap.cpp/h# PCF8575 GPIO 扩展
-├── crc_bus.c/h         # BambuBus 收发 CRC8 / CRC16 查表校验（不依赖 lib/CRC）
-└── version.h           # 固件版本与 OTA 板型键名（FW_VERSION / FW_TARGET）
-
-web/index.html          # 管理页面，构建时内联脚本并 gzip 压缩后编入 ESP32 固件
-web/ui.js、i18n.js       # 浏览器外观、语言偏好和界面翻译
-web/manifest.webmanifest # 应用名称、图标和主屏幕启动方式
-web/icons/              # 用户提供的团子图片压缩为 192/512/180 像素主屏幕 PNG 图标
-web/sw.js、offline.html # 安全上下文的离线连接说明，不缓存设备控制台
-scripts/prepare_web.py  # 打包网页与 PWA 资源，检查完整固件镜像的分区容量
-```
-
-### 主循环
-
-```
-setup():  日志/看门狗 → 加载设置 → 释放 USB 焊盘 → 按接线配置控制台 → GPIO/I2C → BMCU_init → web_config_init
-loop():   喂狗 → BMCU_run（协议/总线） → 微动状态检查 → web_config_run（网页） → yield()
-```
-
-### 管理接口
-
-`/api/status`、WebSocket 状态和 `/api/wifi` 成功响应中的 `ip` 保留 IPv4 地址，`ipv6` 优先返回全局地址，无全局地址时返回唯一本地地址（ULA），`ipv6_link_local` 返回链路本地地址。IPv6 字段不含方括号和网卡编号，未就绪时为空字符串。配网后网页先探测 IPv4，失败时轮换尝试已返回的 IPv6 地址
-
-- **主要接口**：
-
-| 接口 | 方法 | 用途 |
-|---|---|---|
-| `/manifest.webmanifest`、`/sw.js`、`/offline.html`、`/icons/*` | GET | 构建时编入固件的应用清单、Service Worker、离线说明和图标 |
-| `/api/status` | GET | 运行状态、通道与电机状态、耗材颜色与透明度、并发上限等。`wifi_connected` 为设备实际的 WiFi 连接状态（布尔值）。`home_assistant.filament_selected` 表示是否选择耗材实体，`extruder_filament` 为 `true`（有料）、`false`（无料）或 `null`（未选、过期或未知）；`mdns` 为配置名称，`mdns_active` 为实际名称（离线或待更新时为空）；`total_switch` 中 `pressed_elapsed_s` 为持续压下秒数，`pause_elapsed_s` / `pause_timeout_s` 为暂停计时进度与对应超时，未压下或未开始对应计时的时长为 `-1` |
-| `/api/ws-token` | GET | 获取本次启动的 WebSocket 连接凭据，沿用 HTTP 同源与 localhost 跨域限制，禁止缓存 |
-| `/api/ws` | WebSocket，端口 81 | 订阅状态与霍尔增量历史，数据字段与对应 HTTP 接口一致 |
-| `/api/settings` | GET | 统一读取设置；不再接受通用 POST，按下列入口分别保存 |
-| `/api/channel/mode` | POST | 只提交一个 `cmN`（N 为从 0 起的启用通道，`0`=离线、`1`=在线、`2`=自动） |
-| `/api/channel/timeout` | POST | 只提交一个 `toN`（N 为从 0 起的启用通道，3～30 秒），与 HA 退料超时共用保存逻辑 |
-| `/api/channel/options` | POST | 原子保存通道运行参数，只提交有变化的 `motor_limit`、`manual_ms`、`auto_ms`、`feed_stop_delay_ms`、`feed_stop_interval_ms` |
-| `/api/channel/wiring` | POST | 提交 `ams`、`io_clutch_enabled`、`io_clutch_active_level`、`io_clutch_engage_ms`、`io_clutch_release_ms`、`io_microswitch_active_level`、`io_buffer_switch_active_level`；每个启用通道必填 `io_swN`、`io_bufferN`、`io_hN`，独立电机模式另填 `io_mfN`、`io_mbN`，离合模式另填 `io_clutchN`、`io_shared_mf`、`io_shared_mb`。N 从 0 起，`255`=无，电平 `0`=低、`1`=高；不提交 `io_switch` |
-| `/api/total-switch` | POST | 独立提交 `io_switch`、`total_switch_active_level`、`total_switch_feed_ms`、`total_switch_repeat`、`total_switch_pause_timeout_s`；间歇模式（`total_switch_repeat=1`）还须提交停机间隔 `total_switch_interval_ms`（1～29999 毫秒） |
-| `/api/ams/identity` | POST | 同时提交一台 AMS 的 `ams_index`（0～3）、`serial` 和 `ams_version` |
-| `/api/log/bus` | POST | 独立提交 BambuBus 原始报文日志开关 `buslog`（0 或 1） |
-| `/api/ota/options` | POST | 提交更新源地址 `otaurl` 和自动检查开关 `otanotify`（0 或 1）中的一个或两个，不触发升级 |
-| `/api/project-name` | GET / POST | 读取或保存网页项目名；POST 只接受表单字段 `project_name`（UTF-8，去掉首尾空白后最多 128 字节，空值恢复默认名）；成功响应返回当前 `project_name` |
-| `/api/home-assistant` | GET | 读取 HA 配置，包含连接代次 `generation`、是否已选两个打印状态实体 `selected` 及可选的 `filament_entity`；令牌只返回是否已配置 |
-| `/api/home-assistant` | POST | 第一步保存连接，只提交 `enabled`、`url`、`token`；空令牌保留原值 |
-| `/api/home-assistant/selection` | POST | 第二步保存 `stage_entity`、`status_entity` 和当前连接的 `generation`；`filament_entity` 可选，省略保留，空串清除 |
-| `/api/home-assistant/entities` | GET | 按 `offset`、`generation` 异步读取实体候选，`printer_id` 用于同机分组；首次刷新附 `refresh=1`，按 `ready` 和 `next_offset` 逐页获取 |
-| `/api/home-assistant/channels` | GET | HA 已启用且设备已联网时返回 `id`、有效通道列表（含 `timeout` / `ready`）及设备 IP、运行秒数、固件与编译信息、Wi-Fi 信号和已检测环境传感器读数 |
-| `/api/home-assistant/channels/{id}/motor` | POST | 提交单次点动，表单 `motor` 为从 0 起的通道，`dir` 为 1 或 -1；202 表示已排队 |
-| `/api/home-assistant/channels/{id}/timeout` | POST | 仅接受单个 `toN` 表单字段，N 为从 0 起的有效通道，值为 3–30 的整数秒 |
-| `/api/bus` | POST | 保存 BambuBus 接线与 RS485 模式，或双空 RX/TX 的局域网配对/换料参数，重启生效 |
-| `/api/bus/test` | POST | 提交一次 485 模块发送测试，返回 202 表示已受理；未配置有线接线、测试进行中或总线有活动时返回 409。状态接口 `bus` 返回生效的 `rx`、`tx`、`de`，`bus.test` 含 `state`（`idle`、`running`、`completed`、`interrupted`）、`sent` 和 `total` |
-| `/api/lan/channel` | POST | 已配对且空闲时确认当前装料通道，`channel` 为 0 基编号或 -1（未知），不启动电机 |
-| `/api/lan/cancel` | POST | 提交停止局域网换料请求，由主循环停车并清除当前通道确认 |
-| `/api/pcf` | POST | 保存 I2C 接线（SDA/SCL 同时有效才启用） |
-| `/api/motor` | POST | 手动进退料或停止，提交 `motor` 和 `dir`（`1` 进料、`-1` 退料、`0` 停止）；点动沿用设备已保存的手动时长，不接受 `duration`；旧停止请求附带的 `duration` 会忽略 |
-| `/api/motor/pullback-test` | POST | 启动退料时间检测，只提交 `motor`；固件确定退料限时，成功返回 `202` 和 `duration_ms`（毫秒）；停止仍用 `/api/motor` |
-| `/api/scan` | GET | 扫描 WiFi |
-| `/api/wifi` / `/api/mdns` / `/api/forget` | POST | 保存 WiFi / 保存 mDNS 名称 / 清除 WiFi |
-| `/api/wifi/led` | POST | 表单字段 `enabled` 为 `0`（关闭）或 `1`（开启），保存后立即生效。响应和 `/api/status` 提供布尔字段 `wifi_led_enabled` |
-| `/api/log` | GET | 增量拉取日志（`dl=1` 下载附件） |
-| `/api/hall` | GET | 霍尔当前值、短期均值与增量历史；通道的 `avg_1s` / `avg_5s` 为近 1 秒 / 5 秒有效样本平均 ADC 值，无有效样本返回 `null` |
-| `/api/hall/detection` | POST | 保存单通道霍尔 ADC 上下限与无转动超时，字段和状态见霍尔停转检测说明 |
-| `/api/ota/check` | POST / GET | POST 启动或加入后台版本检查，设备未连接 WiFi 时返回 503。关闭自动提示时普通 POST 返回跳过结果，可用 `force=1` 手动检查。GET 携带 `id` 查询进度和结果，两者均无需维护状态 |
-| `/api/ota/pull` / `upload` | POST | 在线更新 / 本地上传，要求满足维护条件且没有正在执行的版本检查。在线更新还要求设备已连接 WiFi |
-| `/api/reboot` | GET | 重启 |
-| `/api/factory` | POST | 恢复默认设置 |
