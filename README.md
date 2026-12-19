@@ -239,7 +239,7 @@ n20电机声音比tt(130)电机小一点，所以力也小一点（不推荐）
 - [教程 https://www.yuque.com/yuqueyonghu-yxa2f7/uv47x9](https://www.yuque.com/yuqueyonghu-yxa2f7/uv47x9)
 
 ### NeMCU
-- 功能: 【web页面】【esp32】【全霍尔】【370电机】
+- 功能: 【web页面】【esp32 主控还是ch32】【全霍尔】【370电机】
 - 群 851019565
 - [组装教程 https://www.bilibili.com/video/BV1mV4n6MELF](https://www.bilibili.com/video/BV1mV4n6MELF)
 - [模型地址 https://makerworld.com.cn/zh/models/3193216](https://makerworld.com.cn/zh/models/3193216)

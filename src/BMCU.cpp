@@ -293,10 +293,20 @@ bool BMCU_channel_motor_ready(const int motorNum) {
 }
 
 /**
+ * 判断通道是否允许打印机正向进料
+ * @param channel 全局通道编号
+ * @return 通道已启用且未设为离线模式时返回 true
+ * 进料微动只反映微动处当前是否有料，不作为桶内是否缺料的门控
+ */
+static bool printer_feed_channel_allowed(const int channel) {
+    return is_active_channel(channel) && CHANNEL_MODE[channel] != CHANNEL_MODE_OFFLINE;
+}
+
+/**
  * 校验队首动作是否仍可执行
  * @param job 等待启动的电机任务
  * @return 取消原因，任务仍有效时为空
- * 打印机进料额外检查网页停止互锁和通道在线状态，局域网动作检查换料步骤
+ * 打印机进料额外检查网页停止互锁和通道离线模式，局域网动作检查换料步骤
  */
 static const char *queued_job_cancel_reason(const MotorJob &job) {
     if (!is_active_channel(job.channel)) return "通道未启用";
@@ -308,7 +318,7 @@ static const char *queued_job_cancel_reason(const MotorJob &job) {
     if (get_filament_motion(job.channel) == waiting) return "打印机通道已待机";
     if (job.direction > 0) {
         if (channel_state[job.channel].printer_feed_state != PrinterFeedState::allowed) return "网页停止后等待新的进料";
-        if (!is_filament_online(job.channel)) return "通道无料或离线";
+        if (!printer_feed_channel_allowed(job.channel)) return "通道已离线";
     }
     return nullptr;
 }
@@ -864,7 +874,7 @@ bool BMCU_manual_pulse(const int motorNum, const int cmd, const uint32_t duratio
  * @param source 动作来源
  * @param duration_ms 限时动作时长，0 表示不按时长停止
  * @return true 表示命令已执行或已排队
- * 打印机可接管本通道；同方向不重复驱动，同来源重复命令不续期；普通电机直接换向，离合模式先停车、释放并重新吸合后换向
+ * 打印机可接管本通道；打印机正向进料还要求网页停止互锁已解除且通道未设为离线；同方向不重复驱动，同来源重复命令不续期；普通电机直接换向，离合模式先停车、释放并重新吸合后换向
  */
 bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const uint32_t duration_ms) {
     if (!valid_channel(motorNum) || cmd < -1 || cmd > 1) return false;
@@ -904,7 +914,9 @@ bool motorCmd(const int motorNum, const int cmd, const MotorSource source, const
     if (lan_ams_enabled() && source == MOTOR_PRINTER) return false;
     if (lan_ams_busy() && source != MOTOR_LAN) return false;
     if (source == MOTOR_PRINTER && printer_bus_fault) return false;
-    if (source == MOTOR_PRINTER && cmd > 0 && ch.printer_feed_state != PrinterFeedState::allowed)
+    if (source == MOTOR_PRINTER && cmd > 0 &&
+        (ch.printer_feed_state != PrinterFeedState::allowed ||
+         CHANNEL_MODE[motorNum] == CHANNEL_MODE_OFFLINE))
         return false;
     const int pos = queue_position(motorNum);
     if (source != MOTOR_PRINTER &&
@@ -985,6 +997,7 @@ void BMCU_apply_pullback_timeout(const int motorNum, const uint32_t previous_tim
 /**
  * 处理停止请求、失效电机接线和限时动作
  * 先处理网页停止请求和失效接线，局域网换料期间同时取消整个会话，再停止已到期的限时动作；队列等本轮打印机状态处理完成后再启动
+ * 打印机定时退料到期后停止电机并交由协议层收尾，期间已收到的新进料请求会在退料结束后继续执行
  * 网页停止保留协议动作及回复，打印机运行或排队进料先锁定恢复条件，避免同一轮及后续重复报文重启电机
  * 网页停止五通补料后，当前按压不能再次启动间歇补料
  * 扩展芯片离线时停止受影响的运行通道并清理排队，不保留等待重连的旧动作
@@ -1024,11 +1037,10 @@ static void motor_tick() {
         if (!m.direction || !m.timed || m.pending_start) continue;
         if (static_cast<int32_t>(now - m.end) < 0) continue;
         if (m.source == MOTOR_PRINTER) {
-            // 打印机动作已按 Web 设定的时长完整跑完，属于正常结束，不再等待打印机 idle
-            LOG_MAIN("[motor] 通道 %d 打印机定时动作到期，按设定时长停止", i + 1);
+            // 定时退料按 Web 设定时长结束，由协议层释放记录并保留期间的新请求
+            LOG_MAIN("[motor] 通道 %d 打印机定时退料到期，按设定时长停止并收尾协议状态", i + 1);
             motorCmd(i, 0);
-            set_filament_motion(i, waiting);
-            BMCU_printer_idle(i);
+            BambuBus_printer_retract_finished(i);
         } else {
             motorCmd(i, 0);
         }
@@ -1647,7 +1659,7 @@ void BMCU_motion() {
         motorCmd(cur, 0);
         return;
     }
-    // 待机和重复退料保持原截止时间，离线期间的进料重试不得打断已开始的退料。
+    // 待机和重复退料保持原截止时间，离线期间的进料重试不得打断已开始的退料，到期后由协议层保留新请求。
     if (m.source == MOTOR_PRINTER && m.timed && m.direction < 0 &&
         (act != need_send_out || !is_filament_online(cur))) {
         return;
@@ -1662,8 +1674,8 @@ void BMCU_motion() {
             motorCmd(cur, -1, MOTOR_PRINTER, PULLBACK_TIMEOUT[cur] * 1000u);
             break;
         case need_send_out:
-            // 待进料：执行进料
-            if (execute_motion && is_filament_online(cur)) {
+            // 待进料：信任打印机命令，进料微动只用于耗材到位检测
+            if (execute_motion && printer_feed_channel_allowed(cur)) {
                 motorCmd(cur, 1); // 进料
             } else {
                 motorCmd(cur, 0); // 停止

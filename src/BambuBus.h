@@ -123,6 +123,9 @@ extern unsigned char get_now_op_num();
 
 extern void set_filament_motion(int num, filament_motion_state_set motion);
 
+// 收尾到期的打印机定时退料，继续执行期间接管的新进料请求
+extern void BambuBus_printer_retract_finished(int num);
+
 extern void send_uart(const unsigned char *data, uint16_t length);
 
 filament_motion_state_set get_filament_motion(int num);

@@ -66,6 +66,8 @@ namespace {
 struct _filament_ext {
     // 当前内部运动状态机状态
     filament_motion_internal motion = filament_motion_internal::idle;
+    // 退料期间收到的新进料请求，退料到期后需要继续执行
+    bool feed_pending = false;
     // 虚拟累计耗材长度计数，用于平滑长度反馈
     uint32_t meters_virtual_count = 0;
     // 上一次长度计算使用的毫秒时间
@@ -462,19 +464,52 @@ void set_filament_motion(const int num, const filament_motion_state_set motion) 
     switch (motion) {
         case need_send_out:
             set_motion_internal(ams, ch, filament_motion_internal::send_out, false);
+            filament_ext[ams][ch].feed_pending = true;
             filament_ext[ams][ch].response_use_flag = 0x02;
             filament_ext[ams][ch].response_pressure = 0x4700;
             break;
         case need_pull_back:
             set_motion_internal(ams, ch, filament_motion_internal::pull_back, false);
+            filament_ext[ams][ch].feed_pending = false;
             filament_ext[ams][ch].response_use_flag = 0x02;
             filament_ext[ams][ch].response_pressure = 0x4700;
             break;
         default:
             set_motion_internal(ams, ch, filament_motion_internal::idle, false);
+            filament_ext[ams][ch].feed_pending = false;
             break;
     }
     data_save.filament[ams][ch].motion_set = motion;
+}
+
+/**
+ * 收尾到期的打印机定时退料
+ * @param num 全局通道编号
+ * 退料期间收到新的进料请求且通道仍允许进料时恢复请求进料，由下一轮运动逻辑继续送料；否则清理使用记录、反馈和当前通道
+ */
+void BambuBus_printer_retract_finished(const int num) {
+    if (num < 0 || num >= 16) return;
+    const uint8_t ams = num / 4;
+    const uint8_t ch = num % 4;
+    auto &ext = filament_ext[ams][ch];
+    const bool pending_feed = ext.feed_pending &&
+        data_save.BambuBus_now_filament_num == num &&
+        current_channel_enabled(num);
+    ext.feed_pending = false;
+    if (pending_feed) {
+        set_motion_internal(ams, ch, filament_motion_internal::send_out, true);
+        ext.is_sendout_onuse_timing = false;
+        ext.last_prepare_flag = 0;
+        ext.on_use_count = 0;
+        ext.response_use_flag = 0x02;
+        ext.response_pressure = 0x4700;
+        return;
+    }
+    set_motion_internal(ams, ch, filament_motion_internal::idle, true);
+    if (data_save.BambuBus_now_filament_num == num) {
+        data_save.BambuBus_now_filament_num = 0xFF;
+        BambuBus_set_need_to_save();
+    }
 }
 
 /**
@@ -566,6 +601,7 @@ static bool process_motion_state_machine(
                     ext.motion == filament_motion_internal::on_use ||
                     ext.motion == filament_motion_internal::before_on_use ||
                     ext.motion == filament_motion_internal::stop_on_use || remembered) {
+                    ext.feed_pending = false;
                     BMCU_printer_motion_requested(ams_num * 4 + loaded, false);
                     set_motion_internal(ams_num, loaded, filament_motion_internal::pull_back);
                     ext.response_use_flag = 0x02;
@@ -586,8 +622,10 @@ static bool process_motion_state_machine(
                     motion == filament_motion_internal::stop_on_use || remembered)
                     return true;
             }
-            for (uint8_t ch = 0; ch < 4; ++ch)
+            for (uint8_t ch = 0; ch < 4; ++ch) {
+                filament_ext[ams_num][ch].feed_pending = false;
                 set_motion_internal(ams_num, ch, filament_motion_internal::idle);
+            }
             // 打印机全局选中的通道只能由其所属 AMS 清除
             if (loaded < 4) data_save.BambuBus_now_filament_num = 0xFF;
         }
@@ -626,6 +664,7 @@ static bool process_motion_state_machine(
     }
 
     if (is_send_out) {
+        ext.feed_pending = true;
         ext.is_sendout_onuse_timing = false;
         ext.last_prepare_flag = 0;
         ext.on_use_count = 0;
@@ -674,8 +713,10 @@ static bool process_motion_state_machine(
         ext.is_sendout_onuse_timing = false;
         const auto previous = ext.motion;
         if (previous == filament_motion_internal::on_use || previous == filament_motion_internal::before_on_use ||
-            previous == filament_motion_internal::send_out || remembered)
+            previous == filament_motion_internal::send_out || remembered) {
             set_motion_internal(ams_num, filament_channel, filament_motion_internal::stop_on_use);
+            ext.feed_pending = false;
+        }
         ext.response_use_flag = 0x04;
         ext.response_pressure = previous == filament_motion_internal::before_on_use &&
             ext.last_prepare_flag == 0x7F ? 0x1E34 : 0x2B00;
@@ -683,8 +724,10 @@ static bool process_motion_state_machine(
         ext.is_sendout_onuse_timing = false;
         if (ext.motion == filament_motion_internal::on_use ||
             ext.motion == filament_motion_internal::before_on_use ||
-            ext.motion == filament_motion_internal::stop_on_use || remembered)
+            ext.motion == filament_motion_internal::stop_on_use || remembered) {
+            ext.feed_pending = false;
             set_motion_internal(ams_num, filament_channel, filament_motion_internal::before_pull_back);
+        }
         ext.response_use_flag = 0x04;
         ext.response_pressure = 0x2B00;
     } else if (statu_flags == 0x09) {
