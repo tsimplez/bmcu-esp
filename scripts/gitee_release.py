@@ -70,9 +70,11 @@ def detect_tag(project_dir: Path, explicit_tag: Optional[str] = None) -> Optiona
     for env_name in ("RELEASE_TAG", "GITEE_TAG"):
         value = os.environ.get(env_name, "").strip()
         if value:
-            return value
+            return value.removeprefix("refs/tags/")
     branch = os.environ.get("GITEE_BRANCH", "").strip()
-    if branch.startswith("v"):
+    if branch.startswith("refs/tags/"):
+        branch = branch[len("refs/tags/"):]
+    if VERSION_TAG_PATTERN.fullmatch(branch):
         return branch
     candidates = [tag for tag in tag_points_at_head(project_dir) if VERSION_TAG_PATTERN.fullmatch(tag)]
     if not candidates:
@@ -404,6 +406,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     """命令行入口：按分支构建，命中 v* 标签时发布 Gitee 发行版"""
     parser = argparse.ArgumentParser(description="编译并发布 BMCU-ESP Gitee 发行版")
     parser.add_argument("--tag", help="发布标签，例如 v26.12.18；默认自动检测当前提交的 v* 标签")
+    parser.add_argument("--require-tag", action="store_true", help="未检测到发布标签时以错误退出")
     parser.add_argument("--repo", help="Gitee 仓库 owner/repo，默认从 origin 解析")
     parser.add_argument("--skip-build", action="store_true", help="跳过编译，直接打包现有构建产物")
     parser.add_argument("--no-publish", action="store_true", help="只编译打包，不发版")
@@ -411,6 +414,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         tag = detect_tag(PROJECT_DIR, args.tag)
+        print(f"检测到发布标签：{tag}" if tag else "当前构建未检测到发布标签")
+        if args.require_tag and tag is None:
+            raise RuntimeError("标签发布流水线未检测到 v* 标签，请检查 Gitee Go 的 Tag Push 触发和代码引用")
         token = os.environ.get("RELEASE_TOKEN", "").strip()
         if tag is not None and not args.no_publish and not args.dry_run and not token:
             raise RuntimeError(

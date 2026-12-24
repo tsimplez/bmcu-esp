@@ -9,21 +9,16 @@ stages:
   steps:
   - step: build@python
     name: build_firmware
-    displayName: 编译并发布 ESP32 固件
+    displayName: 按标签编译并发布 ESP32 固件
     pythonVersion: "3.13"
     commands:
     - set -e
-    - "echo \"分支/Tag: ${GITEE_BRANCH:-unknown} 提交: ${GITEE_COMMIT:-unknown}\""
+    - "echo \"分支/Tag: ${GITEE_BRANCH:-unknown} GITEE_TAG: ${GITEE_TAG:-unknown} 提交: ${GITEE_COMMIT:-unknown}\""
     - python3 -m pip install --disable-pip-version-check platformio -i https://pypi.tuna.tsinghua.edu.cn/simple || python3 -m pip install --disable-pip-version-check platformio
-    - PYTHONIOENCODING=utf-8 PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple python3 scripts/gitee_release.py
+    - PYTHONIOENCODING=utf-8 PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple python3 scripts/gitee_release.py --require-tag
 triggers:
   trigger: auto
   push:
-    branches:
-      prefix: []
-      precise:
-      - main
-      include: []
     tags:
       prefix:
       - v
