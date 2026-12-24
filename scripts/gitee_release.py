@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import urllib.error
@@ -17,6 +18,10 @@ from build_release import PROJECT_DIR, build_release, commit_notes, git_output
 
 API_ROOT = "https://gitee.com/api/v5"
 VERSION_TAG_PATTERN = re.compile(r"v[0-9]{2}\.[0-9]{2}\.[0-9]{2}(?:\.[0-9]{1,3})?")
+FIRMWARE_PACKAGE_PATTERN = re.compile(
+    r"^(?P<target>.+)-(?P<version>[0-9]{2}\.[0-9]{2}\.[0-9]{2}(?:\.[0-9]{1,3})?)"
+    r"(?P<factory>\.factory)?\.bin$"
+)
 
 
 def version_sort_key(tag: str) -> Tuple[int, ...]:
@@ -325,6 +330,27 @@ def ordered_attachments(files: List[Path]) -> List[Path]:
     return ordered
 
 
+def prepare_gitee_plugin_artifacts(project_dir: Path, files: List[Path]) -> List[Path]:
+    """生成供 Gitee Release 插件上传的固定文件名附件"""
+    output_dir = project_dir / "gitee-release"
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+    output_dir.mkdir(parents=True)
+    prepared: List[Path] = []
+    for source in files:
+        if source.name == "manifest.json":
+            target = output_dir / source.name
+        else:
+            match = FIRMWARE_PACKAGE_PATTERN.fullmatch(source.name)
+            if match is None:
+                raise RuntimeError(f"无法为 Gitee Release 生成固定附件名：{source.name}")
+            suffix = ".factory.bin" if match.group("factory") else ".bin"
+            target = output_dir / f"{match.group('target')}{suffix}"
+        shutil.copyfile(source, target)
+        prepared.append(target)
+    return sorted(prepared, key=lambda path: path.name)
+
+
 def replace_attachments(
     api: str,
     token: str,
@@ -410,6 +436,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--repo", help="Gitee 仓库 owner/repo，默认从 origin 解析")
     parser.add_argument("--skip-build", action="store_true", help="跳过编译，直接打包现有构建产物")
     parser.add_argument("--no-publish", action="store_true", help="只编译打包，不发版")
+    parser.add_argument("--plugin-artifacts", action="store_true", help="生成 Gitee Release 插件使用的固定文件名附件")
     parser.add_argument("--dry-run", action="store_true", help="只打印发布计划，不请求 Gitee API")
     args = parser.parse_args(argv)
     try:
@@ -427,6 +454,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         print(f"已生成版本 {version} 的发布产物（{len(files)} 个文件）：")
         for path in ordered_attachments(files):
             print(f"  {path.name} ({path.stat().st_size} 字节)")
+        if args.plugin_artifacts:
+            plugin_files = prepare_gitee_plugin_artifacts(PROJECT_DIR, files)
+            print(f"已生成 Gitee Release 插件附件（{len(plugin_files)} 个文件）：")
+            for path in plugin_files:
+                print(f"  {path.relative_to(PROJECT_DIR)} ({path.stat().st_size} 字节)")
         if args.no_publish or tag is None:
             print("本次为普通构建，不发布 Gitee 发行版")
             return 0

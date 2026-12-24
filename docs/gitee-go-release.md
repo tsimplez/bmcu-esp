@@ -10,6 +10,8 @@
 
 流水线只监听 `v*` 标签。普通 `main` 分支提交不会触发固件发布构建，避免把普通构建误当成发版
 
+Gitee Release 使用 Gitee Go 内置发布插件，不需要配置个人访问令牌。构建产物会以固定文件名上传，版本号由 Release 标签表示
+
 标签必须与 `FW_VERSION` 完全一致，例如 `FW_VERSION` 为 `26.12.18` 时使用标签 `v26.12.18`
 
 发行版附件包含每个 ESP32 板型的应用固件 `.bin`、首次烧录完整镜像 `.factory.bin` 和 OTA 清单 `manifest.json`
@@ -19,17 +21,7 @@
 1. 打开 Gitee 仓库，进入「流水线」并开通 Gitee Go
 2. 在流水线列表确认已识别 `.workflow/release.yml`
    - 如果没有显示，选择「新建流水线 → 从 YAML 导入」并选择该文件
-3. 进入该流水线，打开「设置 → 参数」，添加保密参数：
-
-   | 名称 | 值 |
-   | --- | --- |
-   | `RELEASE_TOKEN` | Gitee 私人令牌，勾选 `projects` 权限 |
-
-   私人令牌在 [Gitee 个人访问令牌](https://gitee.com/profile/personal_access_tokens) 页面生成
-
-   参数名不能以 `GITEE_` 或 `GO_` 开头，这两个前缀由流水线系统保留
-   令牌只保存在 Gitee Go 流水线参数中，不要写入 `.workflow/release.yml` 或脚本
-
+3. 确认流水线配置使用 `.workflow/release.yml` 中的 `release@gitee` 步骤
 4. 推送一个 `v*` 标签，确认流水线收到 Tag Push 事件
 5. 在构建日志开头确认输出了检测到的标签，再检查 Gitee 发行版和附件
 
@@ -73,7 +65,6 @@ python scripts/gitee_release.py --require-tag --no-publish --skip-build
 | --- | --- |
 | 流水线未触发 | 确认 Gitee Go 已在仓库页面开通，并且 `.workflow/release.yml` 已导入 |
 | 日志显示未检测到发布标签 | 检查构建是否由 `v*` Tag Push 触发，以及 Gitee Go 是否使用了最新的 `.workflow/release.yml` |
-| 缺少 `RELEASE_TOKEN` | 在流水线的「设置 → 参数」添加保密参数 `RELEASE_TOKEN` |
-| Gitee API 返回 401 或 403 | 重新生成私人令牌，确认勾选 `projects` 权限并更新参数 |
+| Release 步骤失败 | 确认 Gitee Go 已识别 `release@gitee` 步骤，并检查附件路径与构建产物名称一致 |
 | 标签版本与 `FW_VERSION` 不一致 | 修改 `src/version.h` 或改用匹配的标签 |
 | PlatformIO 下载依赖失败 | 重跑流水线；检查 Gitee Go 构建日志中的网络错误 |
