@@ -528,7 +528,7 @@
             </div>
             <div class="hint">两个电平设置分别对全部通道生效。缓冲微动选「无」时不补料；触发时对应电机正转，电平恢复后停止。选择高电平触发时，请确认空闲输入可靠拉低</div>
             <div class="hint" id="ams-hint">每个 AMS 对应 4 个通道；新增通道请先在下方配置引脚，再保存</div>
-            <div class="hint">修改电机模式或接线前请停止电机动作；引脚不能重复，带警告的引脚可能影响芯片启动</div>
+            <div class="hint">修改电机模式或接线前请停止电机；括号内显示用途或限制，灰色选项不可分配，⚠ 表示启动或接口复用风险</div>
             <div class="row" style="margin-top:10px">
                 <label class="row" for="io-clutch-enabled"><input id="io-clutch-enabled" type="checkbox" style="width:auto" disabled onchange="previewClutchMode()">电磁离合</label>
             </div>
@@ -565,9 +565,7 @@
                 </thead>
                 <tbody id="iobody"></tbody>
             </table>
-            <div class="hint">49E 的 OUT 接主控 ADC 引脚；选“无”关闭该通道采样。霍尔选项只列出本平台可用 ADC，不能使用
-                PCF8575 扩展脚；同时可接的霍尔数量受空闲 ADC 引脚限制。
-            </div>
+            <div class="hint">49E 的 OUT 只能选择支持霍尔采样的主控 ADC 引脚，选“无”关闭该通道采样</div>
             <div class="row" style="margin-top:10px">
                 <button id="save-io" class="primary" onclick="saveIoConfig()">保存每个通道配置</button>
                 <span id="io-state" class="hint">引脚配置未加载</span>
@@ -1208,18 +1206,18 @@
   /**
    * 更新风扇选项和表单可用状态
    * @param {boolean} [updatePins] 为 true 时重新计算引脚选项
-   * 按卡片草稿扣除已选择的引脚和 PWM 通道，显示当前驱动模式及温度来源的相关参数
+   * 主控 GPIO 显示全部用途，开关模式仅列出可选扩展脚；按驱动模式和温度来源显示相关参数
    */
   const updateFanEditor = (updatePins = false) => {
     const list = $('fan-list'), cards = [...list.children], busy = fanLoading || fanSaving
     const pins = fanSettings?.pins || []
     const pwmCapacity = fanSettings?.pwm_capacity || 0
     const pwmCount = cards.filter(card => card.fanFields.drive.value === '1').length
-    const used = new Set()
-    for (const card of cards) {
+    const used = {}
+    for (const [i, card] of cards.entries()) {
       const f = card.fanFields
       if (f.drive.value === '1' && !pins.some(pin => String(pin.id) === f.pin.value && pin.pwm)) f.pin.value = ''
-      if (f.pin.value !== '') used.add(f.pin.value)
+      addPinUse(used, f.pin.value, '风扇 ' + (i + 1))
     }
     list.inert = busy
     $('fan-reload').disabled = busy
@@ -1228,23 +1226,19 @@
     const rewired = fanSettings && fanDirty && fansRewired(cards.map(readFanCard))
     UI.setText($('fan-save'), rewired ? '保存并重启' : '保存风扇配置')
 
+    const wiring = fanSettings?.wiring
+    const uses = {...wiring?.channels, ...wiring?.bus, ...wiring?.pcf, ...used}
     cards.forEach((card, index) => {
       const f = card.fanFields, pwm = f.drive.value === '1'
       const value = f.pin.value
       if (updatePins) {
-        const options = [UI.option('请选择引脚', '')]
-        for (const pin of pins) {
-          const id = String(pin.id)
-          if ((pwm && !pin.pwm) || (id !== value && used.has(id))) continue
-          const option = UI.option(pin.label + (pin.warning_text ? ' ⚠' : ''), id)
-          if (pin.warning_text) UI.setAttr(option, 'title', pin.warning_text)
-          options.push(option)
-        }
-        f.pin.replaceChildren(...options)
-        f.pin.value = options.some(option => option.value === value) ? value : ''
+        const blocked = {...uses, [value]: null}
+        fillPinOptions(f.pin, value, pwm ? 'pwm' : 'fan', wiring, blocked)
+        labelPinOptions(f.pin, uses, blocked)
+        if (f.pin.selectedIndex < 0 || f.pin.selectedOptions[0].disabled) f.pin.value = ''
       }
       f.drive.options[1].disabled = !pwm && (pwmCount >= pwmCapacity ||
-        !pins.some(pin => pin.pwm && (String(pin.id) === value || !used.has(String(pin.id)))))
+        !pins.some(pin => pin.pwm && (String(pin.id) === value || !used[pin.id])))
       UI.setText(card.querySelector('[data-fan-title]'), f.name.value || '风扇 ' + (index + 1))
       UI.setText(card.querySelector('[data-fan-polarity]'), pwm ? 'PWM 信号' : '有效电平')
       UI.setText(f.active_high.options[0], pwm ? '正常' : '高电平开启')
@@ -1293,7 +1287,7 @@
   }
 
   /**
-   * 读取已保存的风扇配置及当前引脚资源
+   * 读取风扇配置及已保存的接线快照，风扇接口的可用列表仍用于分配和 PWM 限制
    * @return {Promise<void>} 本次读取结束后完成
    */
   const loadFanSettings = async () => {
@@ -1302,9 +1296,14 @@
     updateFanEditor()
     UI.setText($('fan-feedback'), '正在读取风扇配置')
     try {
-      const {response, data} = await apiJson('/api/fans', {cache: 'no-store'})
-      if (!response.ok) throw new Error(data.msg)
-      fanSettings = data
+      const [{response, data}, settings] = await Promise.all([
+        apiJson('/api/fans', {cache: 'no-store'}), apiJson('/api/settings', {cache: 'no-store'})
+      ])
+      if (!response.ok || !settings.response.ok) throw new Error(data.msg || settings.data.msg)
+      const wiring = pinWiring(settings.data)
+      wiring.allowed.fan = new Set(data.pins.map(pin => pin.id))
+      wiring.allowed.pwm = new Set(data.pins.filter(pin => pin.pwm).map(pin => pin.id))
+      fanSettings = {...data, wiring}
       fanDirty = false
       $('fan-list').replaceChildren()
       for (const fan of data.fans) appendFanCard(fan)
@@ -3262,18 +3261,6 @@
     const preset = PROJECTS.find(p => p.id === $('project-select').value)
     if (preset) {
       UI.setText($('project-preview-title'), preset.name + ' · 接线预览')
-      /**
-       * 格式化项目预览引脚，显示虚拟编号、扩展器序号和面板名称
-       * @param {number} pin 配置中的引脚编号
-       * @return {string} 255 显示为“无”，其余显示主控 IO、扩展引脚名称或无效提示
-       */
-      const pinLabel = pin => {
-        if (pin === 255) return '无'
-        if (pin < 50) return 'IO' + pin
-        if (pin >= 130 || pin % 10 >= 8) return '无效引脚（' + pin + '）'
-        const offset = pin - 50
-        return pin + ' 扩展' + (1 + Math.floor(offset / 20)) + '(P' + (offset % 20) + ')'
-      }
       const summary = $('project-summary');
       summary.textContent = ''
       const details = [
@@ -3423,16 +3410,119 @@
     }
   }
 
+  // ---------- 引脚目录与接线占用 ----------
+  // 各卡片独立保存：本卡片按草稿显示，其他卡片以已保存的接线为准
+  let WIRING = {}
+  /**
+   * 格式化项目预览和下拉框引脚，显示虚拟编号、扩展器序号和面板名称
+   * @param {number} pin 配置中的引脚编号
+   * @return {string} 255 显示为“无”，其余显示主控 IO、扩展引脚名称或无效提示
+   */
+  const pinLabel = pin => {
+    if (pin === 255) return '无'
+    if (pin < 50) return 'IO' + pin
+    if (pin >= 130 || pin % 10 >= 8) return '无效引脚（' + pin + '）'
+    const offset = pin - 50
+    return pin + ' 扩展' + (1 + Math.floor(offset / 20)) + '(P' + (offset % 20) + ')'
+  }
+
+  /**
+   * 登记引脚用途，保留重复接线的全部用途，不修改已有的用途数组
+   * @param {Object} uses 引脚到用途列表的映射
+   * @param {number|string} pin 主控或扩展引脚编号
+   * @param {string} label 占用说明
+   */
+  const addPinUse = (uses, pin, label) => {
+    if (pin != null && pin !== '' && +pin !== 255) uses[pin] = [...(uses[pin] || []), label]
+  }
+  /**
+   * 从已生效的设置生成完整主控 GPIO 目录和各卡片的占用表，扩展脚沿用固件返回的列表
+   * @param {Object} d /api/settings 响应
+   * @return {Object} 主控和扩展引脚、总线、通道、五通及风扇用途；停用通道和未启用的 DE 不占用引脚
+   */
+  const pinWiring = d => {
+    const io = d.io, b = d.bus, p = d.pcf, bus = {}, pcf = {}, channels = {}, fans = {}
+    if (b.rx !== 255 && b.tx !== 255) {
+      addPinUse(bus, b.rx, 'BambuBus RX')
+      addPinUse(bus, b.tx, 'BambuBus TX')
+      if (d.rs485 === 2) addPinUse(bus, b.de, 'BambuBus DE')
+    }
+    if (p.configured) {
+      addPinUse(pcf, p.sda, 'I2C SDA')
+      addPinUse(pcf, p.scl, 'I2C SCL')
+    }
+    const clutch = Number(io.clutch_enabled) === 1
+    if (clutch) io.shared_motor?.forEach((pin, role) => addPinUse(channels, pin, '共享电机' + ['进料', '退料'][role]))
+    for (let ch = 0; ch < d.channels; ch++) {
+      const label = '通道 ' + (ch + 1) + ' · '
+      if (clutch) addPinUse(channels, io.clutch?.[ch], label + '离合')
+      else io.motor?.[ch]?.forEach((pin, role) => addPinUse(channels, pin, label + ['进料', '退料'][role]))
+      addPinUse(channels, io.microswitch?.[ch], label + '进料微动')
+      addPinUse(channels, io.buffer_switch?.[ch], label + '缓冲微动')
+      addPinUse(channels, io.hall?.[ch], label + '霍尔 ADC')
+    }
+    addPinUse(channels, io.switch_pin, '五通总微动')
+    io.fan_pins?.forEach((pin, i) => addPinUse(fans, pin, '风扇 ' + (i + 1)))
+    const pins = [...b.pins]
+    for (const [id, reason] of Object.entries(io.reserved_pins || {})) pins.push({id: +id, reason})
+    pins.sort((a, b) => a.id - b.id)
+    if (p.configured) pins.push(...io.pins.filter(pin => pin.id >= 50))
+    const allowed = {
+      gpio: new Set(b.pins.map(pin => pin.id)),
+      io: new Set(io.pins.map(pin => pin.id)),
+      hall: new Set(io.hall_pins.map(pin => pin.id))
+    }
+    return {pins, allowed, bus, pcf, channels, fans, switchPin: io.switch_pin}
+  }
+  /**
+   * 列出全部主控 GPIO 及警告，PCF8575 仅显示当前用途可选的扩展脚
+   * @param {HTMLSelectElement} sel 引脚控件
+   * @param {number|string} value 当前值
+   * @param {string} kind 接线用途，对应固件允许分配的引脚集合
+   * @param {Object} [wiring] 设置页或风扇页的接线快照
+   * @param {Object} [blocked] 其他功能占用的扩展脚，默认排除已分配给风扇的引脚
+   */
+  const fillPinOptions = (sel, value, kind, wiring = WIRING, blocked = wiring.fans) => {
+    const options = []
+    const limit = {hall: '不支持霍尔采样', pwm: '不支持 PWM'}[kind] || '不可分配'
+    if (kind === 'fan' || kind === 'pwm') options.push(UI.option('请选择引脚', ''))
+    else if (sel.id !== 'bus-de') options.push(UI.option('无', 255))
+    for (const pin of wiring.pins) {
+      const allowed = wiring.allowed[kind].has(pin.id)
+      if (pin.id >= 50 && (!allowed || blocked[pin.id])) continue
+      const label = (pin.label || pinLabel(pin.id)) + (pin.warning_text ? ' ⚠' : '')
+      const op = UI.option(label, pin.id)
+      if (pin.id < 50 || kind !== 'fan') op.dataset.label = label
+      if (pin.warning_text) UI.setAttr(op, 'title', pin.warning_text)
+      if (pin.reason || !allowed) op.dataset.reason = pin.reason || limit
+      options.push(op)
+    }
+    sel.replaceChildren(...options)
+    sel.value = String(value)
+  }
+  /**
+   * 在每个选项旁标明具体用途或限制，同步禁用状态和当前选择的风险提示
+   * @param {HTMLSelectElement} sel 引脚控件
+   * @param {Object} uses 当前所有用途，优先于通用限制显示
+   * @param {Object} blocked 需先从其他功能释放的引脚
+   */
+  const labelPinOptions = (sel, uses, blocked) => {
+    for (const op of sel.options) {
+      if (!op.dataset.label) continue
+      const note = uses[op.value]?.join('、') || op.dataset.reason
+      const disabled = !!(op.dataset.reason || blocked[op.value])
+      if (op.disabled !== disabled) op.disabled = disabled
+      UI.setText(op, op.dataset.label + (note ? '（' + note + '）' : ''))
+    }
+    UI.setAttr(sel, 'title', UI.attributeSource(sel.selectedOptions[0], 'title'))
+  }
+
   // 当前 RS485 模式：1=仅 RXD/TXD，2=使用 DE 方向控制
   let BUS_MODE = 1
-  // 总线引脚占用表：pin -> [使用该引脚的通道/功能标签]
-  let BUS_USES = {}
   // 是否已成功读取总线配置，未就绪时禁用保存
   let BUS_READY = false
   // 总线配置是否正在保存，保存期间禁止重复提交
   let BUS_SAVING = false
-  // 设备当前已生效的总线引脚映射，用于检测未保存修改
-  let BUS_APPLIED = {}
   // 当前通道确认不持久化，操作提交期间禁止重复请求
   let LAN_CHANNEL_DIRTY = false, LAN_ACTION_PENDING = false
   /**
@@ -3447,7 +3537,7 @@
   }
   /**
    * 刷新 BambuBus 引脚标签和校验状态
-   * 检查接线成对、GPIO 冲突及完整局域网凭据；双空时显示配对区，保存和换料期间禁止重复提交
+   * 按当前模式展示 RX、TX 和启用的 DE，检查成对接线、占用及局域网凭据；双空时显示配对区，保存和换料期间禁止重复提交
    */
   const updateBusLabels = () => {
     const rxNone = $('bus-rx').value === '255', txNone = $('bus-tx').value === '255', lan = rxNone && txNone
@@ -3460,20 +3550,18 @@
     $('bus-de-row').classList.toggle('hide', lan || BUS_MODE !== 2)
     $('bus-wiring-hint').classList.toggle('hide', lan);
     $('lan-pairing').classList.toggle('hide', !lan)
-    for (const key of keys) {
+    const blocked = {...WIRING.channels, ...WIRING.fans, ...WIRING.pcf}, uses = {...blocked}
+    for (const key of keys) addPinUse(uses, $('bus-' + key).value, 'BambuBus ' + key.toUpperCase())
+    for (const key of ['rx', 'tx', 'de']) {
       const sel = $('bus-' + key)
-      for (const op of sel.options) {
-        const uses = op.value === '255' ? [] : (BUS_USES[op.value] || []).slice()
-        for (const role of keys) if (op.value !== '255' && $('bus-' + role).value === op.value) uses.push('BambuBus ' + role.toUpperCase())
-        UI.setText(op, op.dataset.label + (op.title ? ' ⚠' : '') + (uses.length ? '（' + uses.join('、') + '）' : ''))
-      }
-      UI.setAttr(sel, 'title', UI.attributeSource(sel.selectedOptions[0], 'title') || '')
+      labelPinOptions(sel, uses, blocked)
+      if (!keys.includes(key)) continue
       if (sel.title) warnings.push(UI.attributeSource(sel, 'title'))
       if (sel.value === '') missing = true
       if (sel.value === '255') continue
       if (seen.has(sel.value)) duplicate = true
       seen.add(sel.value)
-      if (BUS_USES[sel.value]?.length) conflict = true
+      if (sel.selectedOptions[0]?.disabled) conflict = true
     }
     const ip = $('lan-ip').value.trim(), serial = $('lan-serial').value.trim(), code = $('lan-code').value.trim()
     const validIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && ip.split('.').every(p => Number(p) <= 255 && (p === '0' || p[0] !== '0'))
@@ -3489,84 +3577,22 @@
     for (const id of ['r1', 'r2', 'bus-rx', 'bus-tx', 'bus-de', 'lan-ip', 'lan-code', 'lan-serial', 'lan-feed-ms', 'lan-nozzle-temp'])
       $(id).disabled = !BUS_READY || BUS_SAVING || !!S?.lan_ams?.busy
     UI.setText($('bus-state'), !BUS_READY ? '正在读取总线配置…' : BUS_SAVING ? '正在保存通信配置…' : rxNone !== txNone ? 'RX/TX 必须同时配置或同时为无' : duplicate ? 'RX、TX、DE 不能重复' :
-            conflict ? '所选 GPIO 已被通道、总微动或 I2C 占用，请先修改并保存对应接线' : missing ? '请选择完整接线' :
+            conflict ? '所选 GPIO 不可用，请先修改并保存对应接线' : missing ? '请选择完整接线' :
                     lan && !timing ? '进料时间为 100～29999 毫秒，温度为 170～300 ℃' : lan && !empty && !credentials ? '请填写有效 IP、8 位访问码和打印机序列号' :
                             !ready ? '设备空闲并连接正常后可保存' : lan ? (empty ? '可先保存局域网模式，再填写三个字段配对' : '配置将在保存并重启后生效') :
                                     warnings.join(' ') || '模式与引脚将在保存并重启后生效')
     renderLanStatus()
   }
   /**
-   * 收集已生效模式的电机、离合、微动和霍尔接线用途
-   * @param {Object} d 包含通道数量和完整 IO 配置的设置响应
-   * @return {Object<number,string[]>} 引脚编号到用途名称的映射
-   * 普通模式使用通道双 IO，离合模式使用共享双 IO 和通道单 IO，忽略未配置的引脚
-   */
-  const appliedIoUsage = (d) => {
-    const uses = {}, io = d.io || {}, clutch = Number(io.clutch_enabled) === 1
-    /**
-     * 追加一个已配置引脚的用途
-     * @param {number|undefined} pin 引脚编号
-     * @param {string} label 用途名称
-     */
-    const add = (pin, label) => {
-      if (pin != null && Number(pin) !== 255) (uses[pin] ??= []).push(label)
-    }
-    if (clutch) (io.shared_motor || []).forEach((pin, role) => add(pin, '共享电机' + ['进料', '退料'][role]))
-    for (let ch = 0; ch < d.channels; ch++) {
-      if (clutch) add(io.clutch?.[ch], '通道' + (ch + 1) + '离合')
-      else (io.motor?.[ch] || []).forEach((pin, role) => add(pin, '通道' + (ch + 1) + ['进料', '退料'][role]))
-      add(io.microswitch?.[ch], '通道' + (ch + 1) + '进料微动')
-      add(io.buffer_switch?.[ch], '通道' + (ch + 1) + '缓冲微动')
-      add(io.hall?.[ch], '通道' + (ch + 1) + '霍尔')
-    }
-    add(io.switch_pin, '五通总微动')
-    for (const pin of io.fan_pins || []) add(pin, '风扇')
-    return uses
-  }
-  /**
-   * 渲染 BambuBus 接线配置
+   * 渲染 BambuBus 接线和局域网参数，明文显示访问码，保留所有主控 GPIO 供查阅
    * @param {Object} d /api/settings 返回的完整配置
-   * 建立电机、微动、霍尔、总微动和 I2C 占用表，填充接线与局域网配置并明文显示访问码；双空时不占用 DE
    */
   const renderBus = (d) => {
-    const b = d.bus || {};
-    BUS_READY = !!d.bus;
-    BUS_SAVING = false;
-    BUS_MODE = d.rs485 === 2 ? 2 : 1;
-    BUS_USES = appliedIoUsage(d);
-    BUS_APPLIED = {}
-    /**
-     * 记录一个引脚用途
-     * @param {Object} map 引脚用途映射
-     * @param {number|null} pin 引脚编号
-     * @param {string} label 用途文字
-     * 忽略未配置引脚，把用途追加到对应引脚的列表中
-     */
-    const add = (map, pin, label) => {
-      if (pin != null && pin !== 255) (map[pin] ??= []).push(label)
-    }
-    if (d.pcf?.configured) {
-      add(BUS_USES, d.pcf.sda, 'I2C SDA');
-      add(BUS_USES, d.pcf.scl, 'I2C SCL')
-    }
-    for (const key of ['rx', 'tx', 'de']) {
-      const sel = $('bus-' + key);
-      sel.textContent = '';
-      sel.disabled = !BUS_READY
-      if (key !== 'de') {
-        const none = UI.option('无', '255');
-        none.dataset.label = '无';
-        sel.add(none)
-      }
-      for (const pin of b.pins || []) {
-        const op = UI.option(pin.label, pin.id);
-        op.dataset.label = pin.label;
-        UI.setAttr(op, 'title', pin.warning_text || '');
-        sel.add(op)
-      }
-      sel.value = String(b[key])
-      if ((b.rx !== 255 || b.tx !== 255) && (key !== 'de' || BUS_MODE === 2)) add(BUS_APPLIED, b[key], 'BambuBus ' + key.toUpperCase())
-    }
+    const b = d.bus || {}
+    BUS_READY = !!d.bus
+    BUS_SAVING = false
+    BUS_MODE = d.rs485 === 2 ? 2 : 1
+    for (const key of ['rx', 'tx', 'de']) fillPinOptions($('bus-' + key), b[key], 'gpio')
     const lan = d.lan_ams || {}
     $('lan-ip').value = lan.printer_ip || '';
     $('lan-serial').value = lan.serial || '';
@@ -3675,9 +3701,6 @@
   }
 
   // ---------- I2C 总线配置 ----------
-  // I2C 引脚占用表：pin -> [使用该引脚的通道/功能标签]
-  let PCF_USES = {}
-  let PCF_HAS_FANS = false
   // 设备当前已生效的 I2C 总线是否已配置
   let PCF_DEV_ENABLED = false
   // I2C 配置是否正在保存
@@ -3691,7 +3714,7 @@
   const pcfPinIsNone = (sel) => sel.value === '' || sel.value === '255'
   /**
    * 刷新 I2C 引脚标签和保存状态
-   * 检查 SDA/SCL 是否成对配置、重复、BambuBus 冲突及通道、总微动和风扇占用
+   * 在两个下拉框中同时标记 SDA、SCL，检查配对、重复、BambuBus 冲突及通道、总微动和风扇占用
    */
   const updatePcfLabels = () => {
     const sda = $('pcf-sda'), scl = $('pcf-scl'), warnings = []
@@ -3701,19 +3724,17 @@
     const duplicate = configured && !sdaNone && !sclNone && sda.value === scl.value
     const changed = configured !== PCF_DEV_ENABLED
     // 输入输出占用不拦截保存：固件会清空与 SDA/SCL 冲突的通道和总微动引脚
-    let busConflict = false, channelConflict = false, fanConflict = !configured && PCF_HAS_FANS
+    const blocked = {...WIRING.bus, ...WIRING.fans}, uses = {...blocked, ...WIRING.channels}
+    addPinUse(uses, sda.value, 'I2C SDA')
+    addPinUse(uses, scl.value, 'I2C SCL')
+    let busConflict = false, channelConflict = false, fanConflict = !configured && Object.keys(WIRING.fans).some(pin => +pin >= 50)
     for (const sel of [sda, scl]) {
-      const isNone = pcfPinIsNone(sel)
-      for (const op of sel.options) {
-        const uses = (PCF_USES[op.value] || []).slice()
-        if (!isNone && op.value === sel.value) uses.push(sel === sda ? 'I2C SDA' : 'I2C SCL')
-        UI.setText(op, op.dataset.label + (op.title ? ' ⚠' : '') + (uses.length ? '（' + uses.join('、') + '）' : ''))
-      }
-      UI.setAttr(sel, 'title', UI.attributeSource(sel.selectedOptions[0], 'title') || '')
-      if (!isNone && sel.title) warnings.push(UI.attributeSource(sel, 'title'))
-      if (!isNone && (PCF_USES[sel.value] || []).some(u => u.indexOf('通道') === 0 || u === '五通总微动')) channelConflict = true
-      if (!isNone && (BUS_APPLIED[sel.value] || []).length) busConflict = true
-      if (!isNone && PCF_USES[sel.value]?.includes('风扇')) fanConflict = true
+      labelPinOptions(sel, uses, blocked)
+      if (pcfPinIsNone(sel)) continue
+      if (sel.title) warnings.push(UI.attributeSource(sel, 'title'))
+      if (WIRING.channels[sel.value]) channelConflict = true
+      if (WIRING.bus[sel.value]) busConflict = true
+      if (WIRING.fans[sel.value]) fanConflict = true
     }
     $('save-pcf').disabled = PCF_SAVING || half || duplicate || busConflict || fanConflict
     const hint = warnings.join(' ')
@@ -3721,35 +3742,22 @@
             duplicate ? 'SDA 和 SCL 不能相同' :
                     busConflict ? '所选 GPIO 已被 BambuBus 占用，请先修改并保存总线接线' :
                             fanConflict ? '请先调整占用引脚或依赖 I2C 的风扇接线' :
-                            hint ? hint :
-                                    channelConflict ? 'SDA/SCL 占用了通道或总微动引脚，保存时会清空对应接线' :
+                            channelConflict ? 'SDA/SCL 占用了通道或总微动引脚，保存时会清空对应接线' :
+                                    hint ? hint :
                                             changed ? (configured ? '保存后启用 I2C 总线，可用 PCF8575 扩展脚并重启' : '保存后关闭 I2C 总线，扩展脚会被清空并重启') :
                                                     configured ? 'I2C 总线已配置，保存后重启生效' : 'I2C 总线未配置；同时选择 SDA、SCL 后保存启用')
   }
   /**
    * 渲染 I2C 总线配置
    * @param {Object} d /api/settings 返回的完整配置
-   * 按 configured 读取 I2C 状态，载入 SDA/SCL 下拉框及电机、微动、霍尔、总微动和总线占用表
+   * 按 configured 读取 I2C 状态，显示全部主控 GPIO，但不允许选择系统保留脚和其他总线或风扇占用的引脚
    */
   const renderPcf = (d) => {
     const p = d.pcf || {}
     PCF_DEV_ENABLED = !!p.configured
-    PCF_USES = JSON.parse(JSON.stringify(BUS_APPLIED))
-    PCF_HAS_FANS = (d.io?.fan_pins || []).some(pin => pin >= 50)
-    for (const [pin, uses] of Object.entries(appliedIoUsage(d))) (PCF_USES[pin] ??= []).push(...uses)
     for (const key of ['sda', 'scl']) {
-      const sel = $('pcf-' + key);
-      sel.textContent = ''
-      const none = UI.option('无', '255');
-      none.dataset.label = '无';
-      sel.add(none)
-      for (const pin of p.pins || []) {
-        const op = UI.option(pin.label, pin.id);
-        op.dataset.label = pin.label;
-        UI.setAttr(op, 'title', pin.warning_text || '');
-        sel.add(op)
-      }
-      sel.value = String(p[key] ?? 255)
+      const sel = $('pcf-' + key)
+      fillPinOptions(sel, p[key] ?? 255, 'gpio')
       sel.disabled = !BUS_READY
     }
     updatePcfLabels()
@@ -3757,15 +3765,15 @@
   /**
    * 保存 I2C 总线配置
    * @return {Promise<void>} 请求处理完成的 Promise
-   * 提交 SDA/SCL 到 /api/pcf；只选一个引脚时按钮保持禁用
+   * 提交 SDA/SCL 到 /api/pcf；只选一个引脚时禁止提交，改线会清空现有通道接线时先确认
    * 捕获异常时在控制台输出上下文与完整异常
    */
   const savePcf = async () => {
     if ($('save-pcf').disabled) return
     const sdaNone = pcfPinIsNone($('pcf-sda'))
     const configured = !sdaNone
-    const changed = configured !== PCF_DEV_ENABLED
-    if (changed && !confirm(UI.text(configured ? '保存 I2C 总线配置：会清空与 SDA/SCL 冲突的通道引脚并重启，确定继续？' : '关闭 I2C 总线：会清空所有 PCF8575 扩展脚并重启，确定继续？'))) return
+    const needsConfirm = configured !== PCF_DEV_ENABLED || [$('pcf-sda'), $('pcf-scl')].some(sel => WIRING.channels[sel.value])
+    if (needsConfirm && !confirm(UI.text(configured ? '保存 I2C 总线配置：会清空与 SDA/SCL 冲突的通道引脚并重启，确定继续？' : '关闭 I2C 总线：会清空所有 PCF8575 扩展脚并重启，确定继续？'))) return
     PCF_SAVING = true;
     updatePcfLabels()
     $('pcf-sda').disabled = $('pcf-scl').disabled = true
@@ -3789,9 +3797,6 @@
     }
   }
   // ---------- 通道与设置 ----------
-  // 引脚下拉框可选项，元素格式为 {id, label, ...}
-  let IO_PIN_OPTIONS = []
-  let IO_HALL_PIN_OPTIONS = []
   // 当前启用通道数（AMS_COUNT × 4）
   let IO_CHANNELS = 0
   // 通道引脚配置的页面草稿，保存前不写回设备
@@ -3805,37 +3810,27 @@
   // 保存期间锁定接线草稿，避免响应重绘覆盖新修改
   let IO_SAVING = false
   /**
-   * 创建一个引脚选择下拉框
+   * 创建通道或总微动的引脚下拉框，修改时标记对应草稿，通道表展开选项时显示完整用途
    * @param {string} id 控件 ID
    * @param {number|string} value 当前选中的引脚
-   * @param {boolean} allowNone 是否允许选择“无”
-   * @param {Array<Object>} options 此用途允许的引脚选项，默认使用普通 GPIO 列表
+   * @param {boolean} [hall] 是否限制为霍尔 ADC
    * @return {HTMLSelectElement} 新建的下拉框
-   * 填充可用引脚、警告标记和已选值，并在用户修改时标记配置已变更
    */
-  const ioMakeSelect = (id, value, allowNone, options = IO_PIN_OPTIONS) => {
-    const sel = document.createElement('select');
+  const ioMakeSelect = (id, value, hall = false) => {
+    const sel = document.createElement('select')
     sel.id = id
-    if (allowNone) {
-      const none = UI.option('无', 255);
-      sel.appendChild(none)
-    }
-    for (let i = 0; i < options.length; i++) {
-      const p = options[i], op = UI.option(p.label, p.id);
-      op.dataset.baseLabel = p.label
-      op.dataset.warning = p.warning ? '1' : '0'
-      UI.setAttr(op, 'title', p.warning_text || '')
-      if (p.warning) UI.setText(op, UI.source(op) + ' ⚠')
-      sel.appendChild(op)
-    }
-    sel.value = String(value)
+    fillPinOptions(sel, value, hall ? 'hall' : 'io')
     if (sel.selectedIndex < 0) {
       const missing = UI.option('请选择引脚', '');
       missing.disabled = true;
       sel.insertBefore(missing, sel.firstChild);
       sel.value = ''
     }
-    sel.dataset.saved = sel.value
+    if (id !== 'io-switch') {
+      // 只覆盖收起时的显示标签，原始选项文本仍保留完整占用说明
+      sel.onpointerdown = sel.onkeydown = sel.onfocus = () => sel.selectedOptions[0]?.removeAttribute('label')
+      sel.onblur = () => compactPinLabel(sel)
+    }
     sel.onchange = () => {
       IO_DIRTY = true;
       if (id === 'io-switch') TOTAL_SWITCH_DIRTY = true
@@ -3845,58 +3840,25 @@
     return sel
   }
   /**
-   * 获取当前模式的通道引脚控件及用途名称
+   * 仅简写通道表选中的主控 GPIO，进退料互换后移除旧选项的简写
+   * @param {HTMLSelectElement} sel 通道引脚控件
+   */
+  const compactPinLabel = sel => {
+    sel.querySelector('option[label]')?.removeAttribute('label')
+    const op = sel.selectedOptions[0]
+    if (op?.dataset.label && +op.value < 50) op.label = op.dataset.label
+  }
+  /**
+   * 获取当前模式的引脚控件及带通道编号的用途名称
    * @param {number} channel 从 0 开始的通道编号
    * @param {boolean} clutch 是否使用离合通道表，默认按当前渲染模式
    * @return {Array<Array<string>>} 控件 ID 与用途名称列表
    */
   const ioChannelFields = (channel, clutch = IO_RENDERED_CLUTCH) => {
-    const label = (channel + 1)
+    const label = '通道 ' + (channel + 1) + ' · '
     return [...(clutch ? [['io-clutch' + channel, label + '离合']] :
             [['io-mf' + channel, label + '进料'], ['io-mb' + channel, label + '退料']]),
-      ['io-sw' + channel, label + '进料微动'], ['io-buffer' + channel, label + '缓冲微动'], ['io-h' + channel, label + '霍尔']]
-  }
-  /**
-   * 统计当前页面中每个引脚的通道和总微动用途
-   * @return {Object<number,string[]>} 引脚编号到用途名称的映射
-   * 按当前模式扫描共享电机、离合或独立电机，以及微动、霍尔和总微动，为重复引脚提示提供依据
-   */
-  const ioUsageMap = (includeTotalSwitch = true) => {
-    const uses = {};
-    const fields = includeTotalSwitch ? [['io-switch', '五通总微动']] : []
-    if (IO_RENDERED_CLUTCH) fields.push(['io-shared-mf', '共享电机进料'], ['io-shared-mb', '共享电机退料'])
-    for (let i = 0; i < IO_CHANNELS; i++) {
-      fields.push(...ioChannelFields(i))
-    }
-    for (const [id, label] of fields) {
-      const el = $(id)
-      if (!el || el.value === '' || el.value === '255') continue
-      (uses[Number(el.value)] ??= []).push(label)
-    }
-    return uses
-  }
-  /**
-   * 刷新通道与总微动引脚选项的占用文字
-   * 把同一引脚的当前用途追加到选项文本，并同步下拉框警告提示
-   */
-  const refreshIoOptionLabels = () => {
-    const uses = ioUsageMap(), selects = document.querySelectorAll('#iobody select, #io-switch, #io-shared-mf, #io-shared-mb');
-    for (let i = 0; i < selects.length; i++) {
-      const options = selects[i].options;
-      for (let k = 0; k < options.length; k++) {
-        const op = options[k], pin = +op.value;
-        if (pin === 255) {
-          UI.setText(op, '无');
-          continue
-        }
-        let label = op.dataset.baseLabel || op.textContent;
-        if (op.dataset.warning === '1') label += ' ⚠'
-        if (uses[pin] && uses[pin].length) label += ' (' + uses[pin].join('、') + ')'
-        UI.setText(op, label)
-      }
-      const selected = selects[i].selectedOptions[0];
-      UI.setAttr(selects[i], 'title', selected ? UI.attributeSource(selected, 'title') : '')
-    }
+      ['io-sw' + channel, label + '进料微动'], ['io-buffer' + channel, label + '缓冲微动'], ['io-h' + channel, label + '霍尔 ADC']]
   }
   /**
    * 在设置页显示已生效配置下的五通压下状态，断连或过期时清除旧状态
@@ -3914,13 +3876,14 @@
   }
   /**
    * 校验并显示通道引脚和五通参数问题
-   * @param {boolean} includeTotalSwitch 是否将五通总微动引脚纳入引脚冲突检查
+   * @param {boolean} includeTotalSwitch 使用五通总微动草稿检查并刷新显示，单独保存通道时使用已保存的总微动引脚
    * @param {boolean} includeTotalParameters 是否校验五通总微动的参数
-   * 检查生效模式的接线和时序；只在五通间歇模式下显示和校验间隔，提示无法驱动的通道
+   * 按草稿刷新引脚用途，检查接线、占用和时序；只在五通间歇模式下显示和校验间隔，提示无法驱动的通道
    */
   const updateIoWarnings = (includeTotalSwitch = true, includeTotalParameters = true) => {
     let duplicate = false, missing = false
-    const unset = [], fields = includeTotalSwitch ? [['io-switch', '五通总微动']] : [], uses = ioUsageMap(includeTotalSwitch)
+    const unset = [], fields = []
+    if (includeTotalSwitch) fields.push(['io-switch', '五通总微动'])
     if (IO_RENDERED_CLUTCH) fields.push(['io-shared-mf', '共享电机进料'], ['io-shared-mb', '共享电机退料'])
     const sharedUnset = IO_RENDERED_CLUTCH && ['io-shared-mf', 'io-shared-mb'].some(id => $(id)?.value === '255')
     for (let i = 0; i < IO_CHANNELS; i++) {
@@ -3928,15 +3891,23 @@
       if (IO_RENDERED_CLUTCH ? sharedUnset || $('io-clutch' + i)?.value === '255' :
           ['io-mf' + i, 'io-mb' + i].some(id => $(id)?.value === '255')) unset.push(i + 1)
     }
+    const blocked = {...WIRING.bus, ...WIRING.pcf, ...WIRING.fans}, uses = {...blocked}
+    if (!includeTotalSwitch) addPinUse(uses, WIRING.switchPin, '五通总微动')
+    for (const [id, label] of fields) addPinUse(uses, $(id).value, label)
+    if (includeTotalSwitch) {
+      for (const el of document.querySelectorAll('#iobody select, #io-switch, #io-shared-mf, #io-shared-mb')) {
+        labelPinOptions(el, uses, blocked)
+        if (el.id !== 'io-switch') compactPinLabel(el)
+      }
+    }
     for (const [id] of fields) {
       const el = $(id)
-      if (!el) continue
-      const empty = el.value === '', repeated = el.value !== '255' && (uses[Number(el.value)]?.length || 0) > 1
+      const empty = el.value === '' || el.selectedOptions[0]?.disabled
+      const repeated = (uses[el.value]?.length || 0) > 1
       el.classList.toggle('bad', empty || repeated)
       missing ||= empty
       duplicate ||= repeated
     }
-    refreshIoOptionLabels()
     const level = $('total-switch-level'), feed = $('total-switch-feed-ms')
     const invalidSwitch = includeTotalParameters && (!['0', '1'].includes(level.value) || !Number.isInteger(Number(feed.value)) ||
             feed.value === '' || Number(feed.value) < 1 || Number(feed.value) > 29999)
@@ -3981,13 +3952,10 @@
   /**
    * 渲染电机模式、两类通道微动触发电平、离合时序、五通参数和所有通道接线
    * @param {Object} d 包含通道数量和引脚配置的 API 数据
-   * 普通模式提供进退料交换按钮，离合模式合并为通道单 IO；重建控件后立即检查生效模式的引脚冲突
+   * 两种模式都显示全部主控 GPIO，霍尔仅允许可用 ADC；普通模式提供进退料交换，重建控件后检查生效模式的冲突
    */
   const renderIoConfig = (d) => {
     IO_CHANNELS = d.channels || 0
-    const fanPins = new Set(d.io?.fan_pins || [])
-    IO_PIN_OPTIONS = (d.io?.pins || []).filter(pin => !fanPins.has(pin.id))
-    IO_HALL_PIN_OPTIONS = (d.io?.hall_pins || []).filter(pin => !fanPins.has(pin.id))
     $('io-feed-switch-level').value = String(d.io?.microswitch_active_level ?? 0)
     $('io-buffer-switch-level').value = String(d.io?.buffer_switch_active_level ?? 0)
     $('io-feed-switch-level').disabled = $('io-buffer-switch-level').disabled = false
@@ -3995,13 +3963,13 @@
     $('io-clutch-enabled').checked = IO_RENDERED_CLUTCH
     $('io-clutch-enabled').disabled = false
     $('io-clutch-config').classList.toggle('hide', !IO_RENDERED_CLUTCH)
-    $('io-shared-mf-control').replaceChildren(ioMakeSelect('io-shared-mf', d.io?.shared_motor?.[0] ?? 255, true))
-    $('io-shared-mb-control').replaceChildren(ioMakeSelect('io-shared-mb', d.io?.shared_motor?.[1] ?? 255, true))
+    $('io-shared-mf-control').replaceChildren(ioMakeSelect('io-shared-mf', d.io?.shared_motor?.[0] ?? 255))
+    $('io-shared-mb-control').replaceChildren(ioMakeSelect('io-shared-mb', d.io?.shared_motor?.[1] ?? 255))
     $('io-clutch-level').value = String(d.io?.clutch_active_level ?? 1)
     $('io-clutch-engage-ms').value = String(d.io?.clutch_engage_ms ?? 100)
     $('io-clutch-release-ms').value = String(d.io?.clutch_release_ms ?? 100)
     for (const id of ['io-clutch-level', 'io-clutch-engage-ms', 'io-clutch-release-ms']) $(id).disabled = false
-    $('io-switch-control').replaceChildren(ioMakeSelect('io-switch', d.io?.switch_pin ?? 255, true))
+    $('io-switch-control').replaceChildren(ioMakeSelect('io-switch', d.io?.switch_pin ?? 255))
     $('total-switch-level').value = String(d.total_switch_active_level ?? 0)
     $('total-switch-feed-ms').value = String(d.total_switch_feed_ms ?? 200)
     $('total-switch-repeat').value = String(d.total_switch_repeat ?? 0)
@@ -4028,10 +3996,10 @@
       tr.appendChild(td)
       const values = d.io || {}, motors = values.motor || [], sw = values.microswitch || [];
       // 电机引脚允许选「无」：留空表示该通道暂时不接电机
-      const cells = [...(IO_RENDERED_CLUTCH ? [ioMakeSelect('io-clutch' + i, values.clutch?.[i] ?? 255, true)] :
-              [ioMakeSelect('io-mf' + i, motors[i]?.[0] ?? 255, true), ioMakeSelect('io-mb' + i, motors[i]?.[1] ?? 255, true)]),
-        ioMakeSelect('io-sw' + i, sw[i] ?? 255, true), ioMakeSelect('io-buffer' + i, values.buffer_switch?.[i] ?? 255, true),
-        ioMakeSelect('io-h' + i, values.hall?.[i] ?? 255, true, IO_HALL_PIN_OPTIONS)]
+      const cells = [...(IO_RENDERED_CLUTCH ? [ioMakeSelect('io-clutch' + i, values.clutch?.[i] ?? 255)] :
+              [ioMakeSelect('io-mf' + i, motors[i]?.[0] ?? 255), ioMakeSelect('io-mb' + i, motors[i]?.[1] ?? 255)]),
+        ioMakeSelect('io-sw' + i, sw[i] ?? 255), ioMakeSelect('io-buffer' + i, values.buffer_switch?.[i] ?? 255),
+        ioMakeSelect('io-h' + i, values.hall?.[i] ?? 255, true)]
       for (let k = 0; k < cells.length; k++) {
         if (!IO_RENDERED_CLUTCH && k === 1) {
           const swapCell = document.createElement('td'), swap = document.createElement('button')
@@ -4122,7 +4090,7 @@
   /**
    * 仅保存五通总微动引脚和运行参数
    * @return {Promise<void>} 保存流程完成的 Promise
-   * 只提交五通卡片的字段，不提交或覆盖未保存的通道草稿
+   * 只提交五通卡片的字段，成功后更新其他卡片的已保存占用，不覆盖未保存的通道草稿
    */
   const saveTotalSwitchConfig = async () => {
     const button = $('save-total-switch')
@@ -4151,6 +4119,11 @@
       if ($('total-switch-repeat').value === '1') body.set('total_switch_interval_ms', interval)
       if (await postSettings('/api/total-switch', body.toString(), false)) {
         IO_DRAFT.io.switch_pin = $('io-switch').value
+        delete WIRING.channels[WIRING.switchPin]
+        WIRING.switchPin = IO_DRAFT.io.switch_pin
+        addPinUse(WIRING.channels, WIRING.switchPin, '五通总微动')
+        updateBusLabels()
+        updatePcfLabels()
         IO_DRAFT.total_switch_active_level = $('total-switch-level').value
         IO_DRAFT.total_switch_feed_ms = $('total-switch-feed-ms').value
         IO_DRAFT.total_switch_repeat = $('total-switch-repeat').value
@@ -4483,7 +4456,7 @@
    * 读取并渲染完整参数配置
    * @param {boolean} [wiringOnly] 只刷新接线和通道，保留总线、I2C 和更新卡片输入
    * @return {Promise<void>} 配置加载完成的 Promise
-   * 请求 /api/settings，填充设置项、各 AMS 身份、通道卡片和接线界面；身份草稿保持不变，旧请求不覆盖新保存的霍尔参数
+   * 请求 /api/settings，刷新各卡片的已保存引脚用途、设置项、AMS 身份和通道；保留身份草稿，旧请求不覆盖新保存的霍尔参数
    * 捕获异常时在控制台输出上下文与完整异常
    */
   const loadPara = (wiringOnly = false) => {
@@ -4495,6 +4468,7 @@
       })
       $('p-ams').value = d.ams
       UI.setText($('ams-hint'), d.ams + ' 个 AMS，共 ' + d.channels + ' 通道；新增通道请先在下方配置引脚，再保存')
+      WIRING = pinWiring(d)
       IO_DRAFT = JSON.parse(JSON.stringify(d));
       IO_DIRTY = false
       CHANNEL_IO_DIRTY = false
@@ -4509,6 +4483,9 @@
         renderBus(d)
         PCF_SAVING = false
         renderPcf(d)
+      } else {
+        updateBusLabels()
+        updatePcfLabels()
       }
       renderChannelCards(d)
       refreshHall()

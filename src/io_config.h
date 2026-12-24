@@ -44,7 +44,7 @@ void io_config_set_defaults(IoConfig &config);
 // 切换 I2C 总线状态时清空不可用的通道/总微动引脚，返回清掉的引脚数
 int io_config_clear_invalid_pins(IoConfig &config, bool i2c_configured, int sda, int scl);
 
-// 判断某个引脚是否可以出现在网页的选择列表中
+// 判断引脚能否分配给通道或五通总微动，网页可额外展示不可分配的引脚
 bool io_config_pin_available(int pin, bool allow_none = false, const IoBusConfig *bus = nullptr);
 bool io_config_hall_pin_available(int pin, bool allow_none = false, const IoBusConfig *bus = nullptr);
 bool io_config_i2c_validate(int sda, int scl, const IoConfig &config, int active_channels, String *error = nullptr,

@@ -7,7 +7,7 @@
 
 非常欢迎大家来根据本项目做出独属于自己的 BMCU
 
-- [交流群 1093447641 欢迎加入](https://qm.qq.com/q/hrK8NNwo6Y)
+- [qq交流群 1093447641 欢迎加入](https://qm.qq.com/q/hrK8NNwo6Y)
 - [BOM清单 https://b.242499.xyz/bmcu](https://b.242499.xyz/bmcu)
 - [pcb https://oshwhub.com/tz_simple/project_vsifmgrt](https://oshwhub.com/tz_simple/project_vsifmgrt)
 - [挤出机模型地址 https://makerworld.com.cn/zh/models/3120969](https://makerworld.com.cn/zh/models/3120969)
@@ -108,10 +108,16 @@ BMCU先不和打印机连接, 先设置打印机
 也可以用来实现耗材空打和检测（本项目就是）
 
 ## 关于挤出机
-### tt挤出机模型
+### tt挤出机 tpu问题(不再使用tpu)
 以下两种方案来自群内大佬【Ethan QQ: 12204597】
-- 【tup】可用【压脉带(医院打针前 绑大手臂那个)】替换 规格【内径4，外径8】
-- 齿轮可以用【滚花螺母(中间接触耗材处需要打磨一下)】替换 规格【m6 6~12 10】
+1. 压脉带(医院打针前 绑大手臂那个)替换 规格【内径4 外径8】(直接替换tpu, 推荐~ 相对简单)
+2. 滚花螺母(先中间剪开,然后中间接触耗材处需要打磨一下)替换
+
+- [群里有图片和教程 qq群: 1093447641](https://qm.qq.com/q/hrK8NNwo6Y)
+- 两边必须是齿轮那种
+- 规格【m6 * 6~12 * 10】
+- m6螺纹 高度(6到12) 直径10)
+- 推荐12【6的有点不好剪】
 
 ### 进料问题
 - [到五通不进料  https://b23.tv/3ujCycz](https://b23.tv/3ujCycz)

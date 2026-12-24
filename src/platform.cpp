@@ -393,6 +393,28 @@ bool hal_i2c_begin(const int sda, const int scl) {
 }
 
 /**
+ * 查询主控 GPIO 的固定保留用途，供接线校验和网页共用
+ * @param pin 主控 GPIO 编号
+ * @return 固定占用的外设名称，未保留时返回 nullptr；自动让出引脚的控制台不算固定占用
+ */
+const char *hal_gpio_reserved_reason(const int pin) {
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+    if (pin == 11) return "VDD_SPI";
+    if (pin >= 14 && pin <= 17) return "Flash";
+#if ARDUINO_USB_CDC_ON_BOOT
+    if (pin == 18 || pin == 19) return "USB";
+#endif
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+    if (pin >= 26 && pin <= 37) return "Flash/PSRAM";
+    if (pin == 19 || pin == 20) return "USB";
+    if (pin == 43 || pin == 44) return "UART0";
+#else
+    (void)pin;
+#endif
+    return nullptr;
+}
+
+/**
  * 判断主控引脚是否支持霍尔模拟采样
  * @param pin 主控 GPIO 编号
  * @return true 表示具有当前方案支持的 ADC 输入

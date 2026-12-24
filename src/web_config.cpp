@@ -3389,7 +3389,7 @@ static void append_channel_pin_list(String &json, const char *key, const int32_t
 }
 
 /**
- * 处理设置读取请求
+ * 处理设置读取请求，单独返回主控保留脚及用途供网页展示，不改变可分配引脚列表
  * 输出动作时长、进料停止延迟及间隔、五通压下电平、补料方式、间隔及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线、缓冲微动引脚及两类微动电平；返回已保存的访问码供设置页直接显示
  */
 static void handle_settings_get() {
@@ -3456,7 +3456,16 @@ static void handle_settings_get() {
     io_config_append_hall_pin_options(j);
     j += ",\"switch_pin\":" + String(IO_CONFIG.switch_pin) + ",\"pins\":";
     io_config_append_pin_options(j);
-    j += R"(,"fan_pins":[)";
+    j += R"(,"reserved_pins":{)";
+    bool first = true;
+    for (int pin = 0; pin < PCF8575_VIRTUAL_PIN_BASE; ++pin) {
+        const char *reason = hal_gpio_reserved_reason(pin);
+        if (!reason) continue;
+        if (!first) j += ',';
+        first = false;
+        j += "\"" + String(pin) + "\":\"" + reason + "\"";
+    }
+    j += R"(},"fan_pins":[)";
     const auto &fans = fan_control_configs();
     for (size_t i = 0; i < fans.count; ++i) {
         if (i) j += ',';

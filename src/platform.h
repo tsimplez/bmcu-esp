@@ -35,6 +35,7 @@ constexpr uint8_t HAL_HALL_ADC_CAPACITY = 10;
 constexpr uint8_t HAL_HALL_ADC_CAPACITY = 4;
 #endif
 
+const char *hal_gpio_reserved_reason(int pin);
 bool hal_adc_pin_available(int pin);
 bool hal_adc_prepare(int pin);
 bool hal_adc_read(int pin, uint16_t &raw);

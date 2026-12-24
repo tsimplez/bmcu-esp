@@ -5,34 +5,13 @@
 #include "project_presets.h"
 
 /**
- * 判断引脚是否为系统保留脚
- * @param pin 引脚号
- * @return true 表示不可分配
- * 按平台过滤 Flash、USB、控制台串口等保留引脚；C3 UART0 和合宙原生 USB 由平台层按接线占用自动停用
- * 总微动与其他输入统一校验
- */
-static bool is_reserved_pin(const int pin) {
-#if defined(CONFIG_IDF_TARGET_ESP32C3)
-    // Flash 不可重分配；UART0 可交给接线，合宙 USB 随 GPIO18/19 占用自动启停
-    if (pin == 11 || (pin >= 14 && pin <= 17)) return true;
-#if ARDUINO_USB_CDC_ON_BOOT
-    if (pin == 18 || pin == 19) return true;
-#endif
-#elif defined(CONFIG_IDF_TARGET_ESP32S3)
-    // S3 DevKit 的 26-37 接 Flash/PSRAM，19/20 保留给原生 USB
-    if ((pin >= 26 && pin <= 37) || pin == 19 || pin == 20 || pin == 43 || pin == 44) return true;
-#endif
-    return false;
-}
-
-/**
  * 判断引脚是否为可用真实 GPIO
  * @param pin 引脚号
  * @return true 表示真实且未保留
- * 结合平台引脚范围与保留脚列表，过滤扩展编号及其空隙和不存在的 GPIO
+ * 按平台范围和固定保留用途过滤引脚，不受网页展示范围影响
  */
 static bool is_real_gpio(const int pin) {
-    if (pin < 0 || pin >= PCF8575_VIRTUAL_PIN_BASE || is_reserved_pin(pin)) return false;
+    if (pin < 0 || pin >= PCF8575_VIRTUAL_PIN_BASE || hal_gpio_reserved_reason(pin)) return false;
 
 #if defined(CONFIG_IDF_TARGET_ESP32C3)
     // C3 的可选范围只保留实际引出的 GPIO；保留 2/8 是为了兼容现有默认映射，
@@ -222,7 +201,7 @@ static bool bus_uses_pin(const int pin, const IoBusConfig *bus = nullptr) {
 }
 
 /**
- * 判断引脚能否出现在网页选择列表中
+ * 判断引脚能否分配给通道或五通总微动
  * @param pin 引脚号
  * @param allow_none 是否允许 PIN_NONE
  * @param bus 可选候选总线接线，空指针使用当前配置
