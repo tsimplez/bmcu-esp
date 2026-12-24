@@ -32,19 +32,19 @@ stages:
   - step: release@gitee
     name: publish_release
     displayName: 发布 Gitee 固件发行版
-    upstreamArtifact:
-    - BMCU_RELEASE
-    description: scripts/release_body.md
-    tagName: ${GITEE_BRANCH}
-    releaseName: BMCU-ESP ${GITEE_BRANCH}
-    assertFiles:
-    - gitee-release/esp32c3_air.bin
-    - gitee-release/esp32c3_air.factory.bin
-    - gitee-release/esp32s3.bin
-    - gitee-release/esp32s3.factory.bin
-    - gitee-release/manifest.json
-    prerelease: false
-    allowUpdate: true
+    inputs:
+      upstreamArtifact: BMCU_RELEASE
+      description: scripts/release_body.md
+      tagName: ${GITEE_BRANCH}
+      releaseName: BMCU-ESP ${GITEE_BRANCH}
+      assertFiles:
+      - gitee-release/esp32c3_air.bin
+      - gitee-release/esp32c3_air.factory.bin
+      - gitee-release/esp32s3.bin
+      - gitee-release/esp32s3.factory.bin
+      - gitee-release/manifest.json
+      prerelease: false
+      allowUpdate: true
 triggers:
   trigger: auto
   push:
