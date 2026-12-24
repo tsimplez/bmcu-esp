@@ -135,13 +135,23 @@ static constexpr ProjectPreset PROJECT_PRESETS[] = {
             {.forward = 80, .backward = 81, .microswitch = 87}, {.forward = 83, .backward = 82, .microswitch = 85}
         }
     },
+    /// esp32c3-lite
+    // 2	  RS485 DE    启动绑带脚，复位时建议保持高电平
+    // 8、9	  电机1        启动绑带脚，GPIO9 还连接 BOOT 按键
+    // 11	  未使用        固件保留
+    // 14～17 未使用        Flash 占用
+    // 18、19 I2C SCL、SDA 与原生 USB 共用
+    // 20、21 电机4        与 UART0 共用，经典款存在硬件冲突风险
     {
         .id = "esp32c3-lite", .name = "esp32c3(lite pcb 6色)", .target = "esp32c3", .ams = 2,
         .bus = {.rx = 6, .tx = 7, .de = 2, .mode = RS485_MODE_RXTX, .sda = 19, .scl = 18},
         .pins = {
-            {.forward = 8, .backward = 9, .microswitch = PIN_NONE}, {.forward = 5, .backward = 10, .microswitch = PIN_NONE},
-            {.forward = 12, .backward = 13, .microswitch = PIN_NONE}, {.forward = 20, .backward = 21, .microswitch = PIN_NONE},
-            {.forward = 0, .backward = 1, .microswitch = PIN_NONE}, {.forward = 3, .backward = 4, .microswitch = PIN_NONE}
+            {.forward = 8, .backward = 9, .microswitch = PIN_NONE},
+            {.forward = 5, .backward = 10, .microswitch = PIN_NONE},
+            {.forward = 12, .backward = 13, .microswitch = PIN_NONE},
+            {.forward = 20, .backward = 21, .microswitch = PIN_NONE},
+            {.forward = 0, .backward = 1, .microswitch = PIN_NONE},
+            {.forward = 3, .backward = 4, .microswitch = PIN_NONE}
         }
     },
     {
@@ -150,10 +160,14 @@ static constexpr ProjectPreset PROJECT_PRESETS[] = {
             .rx = PIN_NONE, .tx = PIN_NONE, .de = PIN_NONE, .mode = RS485_MODE_RXTX, .sda = PIN_NONE, .scl = PIN_NONE
         },
         .pins = {
-            {.forward = 2, .backward = 3, .microswitch = PIN_NONE}, {.forward = 10, .backward = 6, .microswitch = PIN_NONE},
-            {.forward = 5, .backward = 4, .microswitch = PIN_NONE}, {.forward = 8, .backward = 9, .microswitch = PIN_NONE},
-            {.forward = 0, .backward = 1, .microswitch = PIN_NONE}, {.forward = 20, .backward = 21, .microswitch = PIN_NONE},
-            {.forward = 12, .backward = 13, .microswitch = PIN_NONE}, {.forward = 18, .backward = 19, .microswitch = PIN_NONE}
+            {.forward = 2, .backward = 3, .microswitch = PIN_NONE},
+            {.forward = 10, .backward = 6, .microswitch = PIN_NONE},
+            {.forward = 5, .backward = 4, .microswitch = PIN_NONE},
+            {.forward = 8, .backward = 9, .microswitch = PIN_NONE},
+            {.forward = 0, .backward = 1, .microswitch = PIN_NONE},
+            {.forward = 20, .backward = 21, .microswitch = PIN_NONE},
+            {.forward = 12, .backward = 13, .microswitch = PIN_NONE},
+            {.forward = 18, .backward = 19, .microswitch = PIN_NONE}
         }
     },
     PICO_CLUTCH_8,

@@ -795,11 +795,11 @@
     <div id="t-ha" class="hide">
         <div class="card" id="ha-card">
             <h2>Home Assistant</h2>
-            <div>打印机状态读取：<a href="https://github.com/greghesp/ha-bambulab">Bambu Lab 集成</a> · 通道按钮与退料时间：<a href="https://github.com/tuanzisimple/bmcu-esp#home-assistant-通道控制">BMCU-ESP 集成安装说明</a></div>
+            <div>打印机状态读取：<a href="https://github.com/greghesp/ha-bambulab">Bambu Lab 集成</a> · 通道按钮与退料时间：<a href="https://github.com/tsimplez/bmcu-esp#home-assistant-通道控制">BMCU-ESP 集成安装说明</a></div>
             <form id="ha-form">
                 <label class="ha-enable"><input id="ha-enabled" type="checkbox" checked disabled>启用 Home Assistant 状态读取与通道控制</label>
                 <div class="ha-fields">
-                    <label class="ha-wide" for="ha-url">HA 局域网 HTTP 地址
+                    <label class="ha-wide" for="ha-url">HA 地址（HTTP 或 HTTPS）
                         <input id="ha-url" type="url" maxlength="191" placeholder="http://homeassistant.local:8123"
                                autocomplete="off" spellcheck="false" disabled>
                     </label>
@@ -809,7 +809,8 @@
                     </label>
                 </div>
                 <div class="hint" id="ha-token-hint">令牌仅在填写时发送，已保存的令牌不会回显；留空保留原令牌</div>
-                <div class="hint">先保存 HA 地址和令牌，再从下方列表选择打印机实体；设备需能访问局域网 HTTP 地址，本版不支持 HTTPS</div>
+                <div class="hint">先保存设备可访问的 HA 地址和令牌，再从下方列表选择打印机实体</div>
+                <div class="hint">HTTPS 示例：https://ha.example.com，需使用与域名匹配的受信任证书，并允许设备通过 NTP 校时</div>
                 <div class="row" style="margin-top:12px">
                     <button id="ha-save" type="submit" class="primary" disabled>保存连接并获取实体</button>
                     <button id="ha-reload" type="button" onclick="loadHomeAssistant({preserveDrafts:false})">重新读取配置</button>
@@ -2038,7 +2039,7 @@
     return loaded
   }
   /**
-   * 保存 HA 连接和可选的新令牌后获取实体列表
+   * 保存 HA 的 HTTP 或 HTTPS 地址和可选的新令牌后获取实体列表
    * @param {SubmitEvent} event 配置表单提交事件
    * @return {Promise<void>} 保存请求和状态刷新完成的 Promise
    * 仅发送连接字段，空令牌保留设备已存值；成功后重新读取配置以同步连接代次和已选实体
@@ -2047,8 +2048,8 @@
     event.preventDefault()
     if (haConfigSaving || haConfigLoading || haSelectionSaving || !haConfigLoaded || otaBusy) return
     const url = $('ha-url').value.trim()
-    if (url && !url.startsWith('http://')) {
-      UI.setText($('ha-config-state'), '请填写局域网 http:// 地址，本版不支持 HTTPS')
+    if (url && !/^https?:\/\//.test(url)) {
+      UI.setText($('ha-config-state'), '请填写以 http:// 或 https:// 开头的 HA 地址')
       $('ha-config-state').classList.add('error')
       return
     }

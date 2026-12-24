@@ -11,6 +11,8 @@
 #include <Update.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <mbedtls/x509_crt.h>
+#include <time.h>
 // 两套 HTTP 服务各自定义 HTTP_ANY，包含 SDK 头文件后恢复 Arduino 宏
 #pragma push_macro("HTTP_ANY")
 #undef HTTP_ANY
@@ -27,6 +29,7 @@
 #include <lwip/sockets.h>
 #include <new>
 #include <memory>
+#include <optional>
 #include <initializer_list>
 #include <utility>
 
@@ -82,6 +85,20 @@ static bool maintenance_required() {
     return false;
 }
 
+// HA 和 OTA 的 TLS 握手都需要两块连续的收发缓冲及证书解析空间
+struct TlsHeap {
+    const size_t free_bytes = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const size_t largest_block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+
+    /**
+     * 检查内部堆是否足以启动一次 TLS 握手
+     * @return 空闲总量和最大连续块均达到预检门槛时返回 true
+     */
+    [[nodiscard]] bool ready() const {
+        return free_bytes >= 48u * 1024u && largest_block >= 24u * 1024u;
+    }
+};
+
 // ------------------------------ home assistant start ------------------------------
 
 // HA 配置独立存放，避免增加网络凭据时改变电机和接线记录格式
@@ -92,6 +109,7 @@ static constexpr uint32_t HA_REQUEST_MS = 4000;
 static constexpr uint32_t HA_FILAMENT_REQUEST_MS = 500;
 static constexpr uint32_t HA_FILAMENT_POLL_MS = 2000;
 static constexpr size_t HA_BODY_LIMIT = 8192;
+static constexpr time_t HA_MIN_TIME = 1704067200; // 2024-01-01 UTC，排除上电后尚未校时的时钟
 namespace {
     struct HaConfigV2 {
         char url[192] = {};
@@ -138,49 +156,116 @@ namespace {
         char error[160] = {};
     };
 
-    // HTTPClient 的正文循环可能在空读后继续等待，由底层客户端统一终止过期连接
-    class HaClient final : public WiFiClient {
-        uint32_t started = millis();
-        const uint32_t request_ms;
+    // HTTPClient 的正文循环可能在空读后继续等待，HTTP 和 HTTPS 都由底层客户端终止过期连接
+    template<typename Transport>
+    class HaClient : public Transport {
+        uint32_t started = 0, request_ms = 0;
         /**
          * 检查本次请求的总期限，过期时关闭连接
          * @return 请求仍在期限内时返回 true
          */
         bool within_deadline() {
             if (millis() - started < request_ms) return true;
-            WiFiClient::stop();
+            Transport::stop();
             return false;
         }
     public:
         /**
-         * 初始化带总期限的 HA 客户端
+         * 为本次 HA 请求重新计时，复用连接时也使用独立期限
          * @param timeout_ms 请求时限（毫秒）
+         * @return 供 HTTPClient 借用的底层客户端
          */
-        explicit HaClient(const uint32_t timeout_ms) : request_ms(timeout_ms) {}
-        /**
-     * 查询请求期限内可读取的字节数
-     * @return 连接过期时为 0，否则为网络缓冲字节数
-     */
-        int available() override { return within_deadline() ? WiFiClient::available() : 0; }
-        /**
-     * 查询请求期限内的连接状态
-     * @return 连接未过期且仍有效时返回非零值
-     */
-        uint8_t connected() override { return within_deadline() ? WiFiClient::connected() : 0; }
-        /**
-     * 读取请求期限内的一个字节
-     * @return 字节值，连接过期或没有数据时为 -1
-     */
-        int read() override { return within_deadline() ? WiFiClient::read() : -1; }
-        /**
-     * 读取请求期限内的响应片段
-     * @param buffer 输出缓冲
-     * @param size 缓冲容量
-     * @return 实际读取字节数，连接过期时为 -1
-     */
-        int read(uint8_t *buffer, size_t size) override {
-            return within_deadline() ? WiFiClient::read(buffer, size) : -1;
+        WiFiClient &start_request(const uint32_t timeout_ms) {
+            started = millis();
+            request_ms = timeout_ms;
+            return *this;
         }
+        /**
+         * 查询请求期限内可读取的字节数
+         * @return 连接过期时为 0，否则为网络缓冲字节数
+         */
+        int available() override { return within_deadline() ? Transport::available() : 0; }
+        /**
+         * 查询请求期限内的连接状态
+         * @return 连接未过期且仍有效时返回非零值
+         */
+        uint8_t connected() override { return within_deadline() ? Transport::connected() : 0; }
+        /**
+         * 读取请求期限内的一个字节
+         * @return 字节值，连接过期或没有数据时为 -1
+         */
+        int read() override { return within_deadline() ? Transport::read() : -1; }
+        /**
+         * 读取请求期限内的响应片段
+         * @param buffer 输出缓冲
+         * @param size 缓冲容量
+         * @return 实际读取字节数，连接过期时为 -1
+         */
+        int read(uint8_t *buffer, size_t size) override {
+            return within_deadline() ? Transport::read(buffer, size) : -1;
+        }
+        /**
+         * 在请求期限内发送单个字节
+         * @param value 待发送的字节
+         * @return 成功写入的字节数
+         */
+        size_t write(uint8_t value) override { return write(&value, 1); }
+        /**
+         * 仅在请求期限内发送请求头和正文
+         * @param buffer 待发送的数据
+         * @param size 数据长度
+         * @return 实际写入字节数，连接过期时为 0
+         */
+        size_t write(const uint8_t *buffer, size_t size) override {
+            return within_deadline() ? Transport::write(buffer, size) : 0;
+        }
+    };
+
+    /**
+     * 检查 HA 服务端提供的证书链是否都在 UTC 有效期内
+     * @param cert 服务端证书及其后续中间证书
+     * @return 证书存在且时间全部有效时返回 true
+     * Arduino 预编译的 mbedTLS 未启用 MBEDTLS_HAVE_TIME_DATE，需在握手后补查日期
+     */
+    static bool ha_cert_dates_valid(const mbedtls_x509_crt *cert) {
+        const time_t now = time(nullptr);
+        tm utc{};
+        if (!cert || now < HA_MIN_TIME || !gmtime_r(&now, &utc)) return false;
+        const mbedtls_x509_time current{utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
+                                        utc.tm_hour, utc.tm_min, utc.tm_sec};
+        for (; cert; cert = cert->next) {
+            if (mbedtls_x509_time_cmp(&current, &cert->valid_from) < 0 ||
+                mbedtls_x509_time_cmp(&current, &cert->valid_to) > 0) return false;
+        }
+        return true;
+    }
+
+    class HaSecureClient final : public HaClient<WiFiClientSecure> {
+    public:
+        using WiFiClientSecure::connect;
+        /**
+         * 校验证书链、主机名和有效期，全部通过后才允许 HTTPClient 发送令牌
+         * @param host HA 主机名
+         * @param port HA 服务端口
+         * @param timeout_ms TCP 连接超时（毫秒）
+         * @return TLS 连接可用时返回 1，否则返回 0
+         */
+        int connect(const char *host, uint16_t port, int32_t timeout_ms) override {
+            useBuiltinCACertBundle();
+            setHandshakeTimeout(timeout_ms < 1000 ? 1 : 2);
+            if (!WiFiClientSecure::connect(host, port, timeout_ms)) return 0;
+            if (ha_cert_dates_valid(getPeerCertificate())) return 1;
+            stop();
+            return 0;
+        }
+    };
+
+    // 只在同一轮、同一份配置内复用 TLS，轮询间隙释放内存；HTTPClient 必须先于底层客户端析构
+    struct HaSession {
+        const HaConfig &config;
+        HaClient<WiFiClient> plain;
+        std::optional<HaSecureClient> tls;
+        HTTPClient http;
     };
 
     class HaBodyStream final : public Stream {
@@ -296,15 +381,25 @@ static bool ha_entity_valid(const char *entity, const char *domain) {
 }
 
 /**
- * 校验 HA 局域网 HTTP 地址
+ * 判断 HA 地址是否要求 TLS 传输
+ * @param url HA 服务地址
+ * @return 地址以 https:// 开头时返回 true
+ */
+static bool ha_uses_tls(const char *url) {
+    return strncmp(url, "https://", 8) == 0;
+}
+
+/**
+ * 校验 HA 的 HTTP 或 HTTPS 地址
  * @param url 不带结尾斜杠的服务地址
  * @return 空串或主机、端口及可选路径前缀有效时返回 true
- * 拒绝凭据、控制字符、查询串和重定向目标；HTTPS 不隐式关闭证书校验
+ * 两种协议均拒绝内嵌凭据、控制字符、查询串和片段
  */
 static bool ha_url_valid(const char *url) {
     if (!*url) return true;
-    if (strncmp(url, "http://", 7) != 0) return false;
-    const char *p = url + 7, *host = p;
+    const bool https = ha_uses_tls(url);
+    if (!https && strncmp(url, "http://", 7) != 0) return false;
+    const char *p = url + (https ? 8 : 7), *host = p;
     while ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
            (*p >= '0' && *p <= '9') || *p == '.' || *p == '-') ++p;
     if (p == host || *host == '.' || *host == '-' || p[-1] == '.' || p[-1] == '-') return false;
@@ -490,45 +585,62 @@ static bool ha_save_config(const HaConfig &config) {
 }
 
 /**
- * 在独立任务发起一次有界 HA REST 请求
- * @param config 本轮不可变配置
+ * 在独立任务发起一次有界的 HA HTTP 或 HTTPS 请求
+ * @param session 本轮配置及网络连接
  * @param path API 路径
- * @param payload 非空时发送 POST，否则发送 GET
+ * @param payload 非空时直接用调用方的 JSON 缓冲发送 POST，否则发送 GET
  * @param body 输出响应正文
  * @param error 输出不包含令牌和响应正文的错误信息
  * @param request_ms 请求总时限（毫秒），可选状态使用更短的时限
  * @return HTTP 状态码；传输或正文读取失败时返回负数
- * 禁止跟随重定向；连接及空闲读写限时，客户端总期限终止迟迟不结束的正文
- * HTTPClient 借用客户端指针，先构造客户端，使其在请求及 HTTPClient 析构期间始终存活
+ * 禁止跟随重定向或降级到明文；只复用同一轮中已完整读取响应的 HTTPS 连接
+ * 连接及空闲读写限时，客户端总期限终止迟迟不结束的正文
  */
-static int ha_http(const HaConfig &config, const String &path, const char *payload, String &body, String &error,
+static int ha_http(HaSession &session, const String &path, char *payload, String &body, String &error,
                    const uint32_t request_ms = HA_REQUEST_MS) {
-    HaClient client(request_ms);
-    HTTPClient http;
+    const auto &config = session.config;
+    auto &http = session.http;
+    http.end(); // 清除上次请求头，已读完的 keep-alive 连接仍可使用
+    if (ha_uses_tls(config.url)) {
+        if (time(nullptr) < HA_MIN_TIME) {
+            error = "HA HTTPS 等待校时，请检查 NTP 网络连接后刷新";
+            return -1;
+        }
+        if (!http.connected() && !TlsHeap{}.ready()) {
+            error = "内存不足，无法连接 HA HTTPS";
+            return -1;
+        }
+        if (!session.tls) session.tls.emplace();
+    }
+    WiFiClient &client = session.tls ? session.tls->start_request(request_ms) : session.plain.start_request(request_ms);
     const uint16_t socket_ms = request_ms < 1500u ? request_ms : 1500u;
     http.setConnectTimeout(socket_ms);
     http.setTimeout(socket_ms);
-    http.setReuse(false);
+    http.setReuse(session.tls && !payload);
     http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
     if (!http.begin(client, String(config.url) + path)) {
+        client.stop();
         error = "无法创建 HA 请求";
         return -1;
     }
     http.addHeader("Authorization", String("Bearer ") + config.token);
     http.addHeader("Accept", "application/json");
     if (payload) http.addHeader("Content-Type", "application/json");
-    const int code = payload ? http.POST(String(payload)) : http.GET();
+    const int code = payload ? http.POST(reinterpret_cast<uint8_t *>(payload), strlen(payload)) : http.GET();
     if (code < 200 || code >= 300) {
-        error = code <= 0 ? "HA 连接失败或请求超时" :
+        client.stop();
+        error = code <= 0 && session.tls ? "HA HTTPS 连接失败，请检查网络、域名和证书有效性" :
+                code <= 0 ? "HA 连接失败或请求超时" :
                 code == 401 ? "HA 令牌无效或已过期（401）" :
                 code == 403 ? "HA 拒绝访问，请检查权限（403）" :
                 code == 404 ? "HA 实体或接口不存在（404）" :
-                code >= 300 && code < 400 ? "HA 地址发生重定向，请填写最终局域网 HTTP 地址" :
+                code >= 300 && code < 400 ? "HA 地址发生重定向，请填写最终的 HTTP 或 HTTPS 地址" :
                 String("HA 请求失败（HTTP ") + String(code) + "）";
         return code;
     }
     HaBodyStream sink;
     if (http.getSize() > static_cast<int>(HA_BODY_LIMIT) || http.writeToStream(&sink) < 0 || sink.failed) {
+        client.stop();
         error = "HA 响应过大或读取不完整";
         return -1;
     }
@@ -538,7 +650,7 @@ static int ha_http(const HaConfig &config, const String &path, const char *paylo
 
 /**
  * 读取并严格解析一个 HA 实体状态
- * @param config 本轮配置
+ * @param session 本轮配置及网络连接
  * @param entity 要读取的实体 ID
  * @param state 输出原始状态
  * @param capacity 状态缓冲容量
@@ -546,10 +658,10 @@ static int ha_http(const HaConfig &config, const String &path, const char *paylo
  * @param request_ms 请求总时限（毫秒）
  * @return HTTP、JSON、实体 ID 和状态字符串全部有效时返回 true
  */
-static bool ha_read_entity(const HaConfig &config, const char *entity, char *state, const size_t capacity, String &error,
+static bool ha_read_entity(HaSession &session, const char *entity, char *state, const size_t capacity, String &error,
                            const uint32_t request_ms = HA_REQUEST_MS) {
     String body;
-    const int code = ha_http(config, String("/api/states/") + entity, nullptr, body, error, request_ms);
+    const int code = ha_http(session, String("/api/states/") + entity, nullptr, body, error, request_ms);
     if (code < 200 || code >= 300) return false;
     const auto json = Json::parse(body.c_str(), body.length());
     String id, value;
@@ -599,21 +711,22 @@ static FanPrintState ha_fan_print_state(const char *state) {
 }
 
 /**
- * 读取一轮 HA 当前阶段和打印状态
- * @param config 本轮配置
+ * 在同一轮 HA 会话中读取当前阶段和打印状态
+ * @param session 本轮配置及网络连接
  * @param generation 配置代次
  * @param status 输出实体快照
  * @return 两个实体读取成功且配置代次未改变时返回 true
  * 打印状态的成功样本单独供风扇使用，霍尔与五通仍检查两个实体
  */
-static bool ha_poll(const HaConfig &config, const uint32_t generation, HaStatus &status) {
+static bool ha_poll(HaSession &session, const uint32_t generation, HaStatus &status) {
+    const auto &config = session.config;
     const uint32_t started = millis();
     String error;
     status = HaStatus();
-    const bool stage_valid = ha_read_entity(config, config.stage_entity, status.stage, sizeof(status.stage), error);
+    const bool stage_valid = ha_read_entity(session, config.stage_entity, status.stage, sizeof(status.stage), error);
     String print_error;
     const uint32_t print_started = millis();
-    const bool print_valid = ha_read_entity(config, config.status_entity, status.print_status,
+    const bool print_valid = ha_read_entity(session, config.status_entity, status.print_status,
                                            sizeof(status.print_status), print_error);
     if (print_valid) {
         status.fan_print = ha_fan_print_state(status.print_status);
@@ -632,16 +745,17 @@ static bool ha_poll(const HaConfig &config, const uint32_t generation, HaStatus 
 
 /**
  * 读取用户已选的耗材二元传感器，不影响两项打印状态的有效性
- * @param config 本轮配置
+ * @param session 与必选打印状态共用的本轮会话
  * @param generation 配置代次，读取期间修改选择时丢弃结果
  */
-static void ha_poll_filament(const HaConfig &config, const uint32_t generation) {
+static void ha_poll_filament(HaSession &session, const uint32_t generation) {
+    const auto &config = session.config;
     if (!config.filament_entity[0]) return;
     HaFilamentSample sample;
     sample.received = millis();
     String error;
     char state[16] = {};
-    if (ha_read_entity(config, config.filament_entity, state, sizeof(state), error, HA_FILAMENT_REQUEST_MS)) {
+    if (ha_read_entity(session, config.filament_entity, state, sizeof(state), error, HA_FILAMENT_REQUEST_MS)) {
         if (!strcmp(state, "on")) sample.value = HaFilament::Present;
         else if (!strcmp(state, "off")) sample.value = HaFilament::Absent;
     }
@@ -719,13 +833,14 @@ static bool ha_queue_entity_page(const uint32_t generation,const  uint32_t offse
 }
 
 /**
- * 在后台执行一次已排队的实体发现请求
+ * 在后台通过独立的 HTTP 或 HTTPS 会话执行一次已排队的实体发现请求
  * @param config 本轮连接配置
  * @param generation 运行配置代次
  * @param connection_generation 连接代次
- * 分页正文只在互斥锁内交换，不持锁等待网络；旧连接和旧页请求均不能覆盖新缓存
+ * 编码完成后先释放模板解析树再握手；分页正文只在互斥锁内交换，不持锁等待网络
+ * 旧连接和旧页请求均不能覆盖新缓存
  */
-static void ha_discover_entities(const HaConfig &config,const  uint32_t generation,const  uint32_t connection_generation) {
+static void ha_discover_entities(const HaConfig &config, const uint32_t generation, const uint32_t connection_generation) {
     if (!ha_entity_mutex || xSemaphoreTake(ha_entity_mutex, 0) != pdTRUE) return;
     const bool requested = ha_entity_page.requested && ha_entity_page.generation == connection_generation;
     const uint32_t offset = ha_entity_page.offset, request = ha_entity_page.request;
@@ -742,15 +857,17 @@ static void ha_discover_entities(const HaConfig &config,const  uint32_t generati
         const bool built = cJSON_AddStringToObject(payload.get(), "template", HA_ENTITY_TEMPLATE) &&
                            cJSON_AddNumberToObject(variables, "offset", offset);
         char *encoded = built ? cJSON_PrintUnformatted(payload.get()) : nullptr;
+        payload.reset();
         if (!encoded) error = "内存不足，无法准备实体查询";
         else {
-            const int code = ha_http(config, "/api/template", encoded, body, error);
+            HaSession session{config};
+            const int code = ha_http(session, "/api/template", encoded, body, error);
+            cJSON_free(encoded);
             if (code >= 200 && code < 300) {
                 valid = ha_entity_page_valid(body, offset);
                 if (!valid) error = "HA 实体列表格式不完整，请刷新重试";
             } else if (code == 403) error = "发现实体需要 HA 管理员的长期访问令牌（403）";
         }
-        cJSON_free(encoded);
     }
     bool published = false;
     if (xSemaphoreTake(ha_entity_mutex, portMAX_DELAY) == pdTRUE) {
@@ -778,11 +895,12 @@ static void ha_discover_entities(const HaConfig &config,const  uint32_t generati
 /**
  * 在后台持续读取 HA 当前阶段和打印状态，有用户选择时再读取挤出机耗材状态
  * @param arg 未使用的任务参数
- * 按需分页发现实体，选择齐全后轮询打印状态；代次改变后丢弃旧响应
+ * HTTPS 首次联网时异步校时，按需分页发现实体，选择齐全后轮询打印状态；代次改变后丢弃旧响应
  */
 static void ha_worker(void *arg) {
     (void)arg;
     uint32_t seen_generation = 0, next_poll = 0, next_filament = 0;
+    uint32_t ntp_started = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(100));
         HaConfig config;
@@ -793,6 +911,14 @@ static void ha_worker(void *arg) {
         portEXIT_CRITICAL(&ha_lock);
         if (seen_generation != generation) { seen_generation = generation; next_poll = next_filament = 0; }
         if (!ha_configured(config)) continue;
+        if (ha_uses_tls(config.url) && WiFi.status() == WL_CONNECTED) {
+            if (!ntp_started) {
+                configTime(0, 0, "ntp.aliyun.com", "pool.ntp.org");
+                ntp_started = millis();
+            }
+            // 首次校时期间保留待处理的实体请求；超时后由 ha_http 报错，不降级到明文
+            if (time(nullptr) < HA_MIN_TIME && millis() - ntp_started < 10000u) continue;
+        }
         ha_discover_entities(config, generation, connection_generation);
         portENTER_CRITICAL(&ha_lock);
         const bool changed = generation != ha_generation;
@@ -806,21 +932,22 @@ static void ha_worker(void *arg) {
             continue;
         }
         if (next_poll && static_cast<int32_t>(millis() - next_poll) < 0) continue;
+        HaSession session{config};
         HaStatus status;
-        const bool valid = ha_poll(config, generation, status);
+        const bool valid = ha_poll(session, generation, status);
         const uint32_t now = millis();
         next_poll = now + 1000u;
         if (!valid) next_filament = 0;
         else if (config.filament_entity[0] && (!next_filament || static_cast<int32_t>(now - next_filament) >= 0)) {
             next_filament = now + HA_FILAMENT_POLL_MS;
-            ha_poll_filament(config, generation);
+            ha_poll_filament(session, generation);
         }
     }
 }
 
 /**
  * 按需启动 HA 后台网络任务
- * 连接信息齐全后允许按需发现实体，启用并选好实体后持续轮询；创建失败时在状态接口显示原因
+ * 任务栈预留 TLS 握手空间，允许运行时切换协议；启用并选好实体后持续轮询，创建失败时在状态接口显示原因
  */
 static void ha_start_worker() {
     if (!ha_configured(ha_config) || ha_task) return;
@@ -829,7 +956,7 @@ static void ha_start_worker() {
         copy_str(ha_status.error, sizeof(ha_status.error), "内存不足，无法准备实体列表，请稍后重新保存");
         return;
     }
-    if (xTaskCreate(ha_worker, "ha_network", 8192, nullptr, 1, &ha_task) != pdPASS) {
+    if (xTaskCreate(ha_worker, "ha_network", 12u * 1024u, nullptr, 1, &ha_task) != pdPASS) {
         ha_task = nullptr;
         portENTER_CRITICAL(&ha_lock);
         copy_str(ha_status.error, sizeof(ha_status.error), "内存不足，无法启动 HA 读取，请稍后重新保存");
@@ -916,7 +1043,7 @@ static bool ha_apply_config(const HaConfig &candidate, const bool new_connection
 }
 
 /**
- * 只保存 HA 连接信息并排队验证连接、加载首个实体页
+ * 保存 HA 的 HTTP 或 HTTPS 连接信息并排队验证连接、加载首个实体页
  * 地址和令牌可先独立保存，空令牌保留原值；更换地址时清除旧实体选择，避免关联到另一台设备
  */
 static void handle_ha_save() {
@@ -944,7 +1071,7 @@ static void handle_ha_save() {
         candidate.enabled = !server.hasArg("enabled") || server.arg("enabled") == "1";
     }
     if (!valid || !ha_configured(candidate) || !ha_base_config_valid(candidate)) {
-        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"请填写有效的局域网 HTTP 地址和令牌，实体可在连接后选择\"}");
+        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"请填写有效的 HTTP 或 HTTPS 地址和令牌，实体可在连接后选择\"}");
         return;
     }
     if (!ha_apply_config(candidate, true)) return;
@@ -1901,13 +2028,12 @@ static bool version_valid(const String &v) {
 /**
  * 记录 OTA 可用于 TLS 的内部堆状态
  * @param stage 当前检查阶段
- * 输出内部 RAM 空闲总量和最大连续空闲块，便于区分总量不足与堆碎片
+ * 输出 TLS 预检使用的内部 RAM 空闲总量和最大连续空闲块，便于区分总量不足与堆碎片
  */
 static void ota_log_tls_heap(const char *stage) {
-    const size_t free_bytes = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    const size_t largest_block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const TlsHeap heap;
     LOG_MAIN("[ota] TLS 内存（%s）: free=%lu, largest=%lu 字节", stage,
-             static_cast<unsigned long>(free_bytes), static_cast<unsigned long>(largest_block));
+             static_cast<unsigned long>(heap.free_bytes), static_cast<unsigned long>(heap.largest_block));
 }
 
 /**
@@ -1915,22 +2041,19 @@ static void ota_log_tls_heap(const char *stage) {
  * @param url 请求地址
  * @param err 检查失败原因
  * @param resource 当前请求资源名称
- * HTTPS 握手前要求至少 48 KiB 内部堆空闲且最大连续块不少于 24 KiB；HTTP 请求不受此门槛限制
+ * 与 HA 共用 TLS 握手的内部堆余量和连续块门槛，HTTP 请求不受此限制
  * @return 内存满足要求或请求使用 HTTP 时返回 true
  */
 static bool ota_tls_memory_preflight(const String &url, String &err, const char *resource) {
     if (!url.startsWith("https://")) return true;
 
-    constexpr size_t MIN_FREE_BYTES = 48u * 1024u;
-    constexpr size_t MIN_LARGEST_BLOCK = 24u * 1024u;
-    const size_t free_bytes = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    const size_t largest_block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const TlsHeap heap;
     LOG_MAIN("[ota] TLS 内存预检（%s）: free=%lu, largest=%lu 字节", resource,
-             static_cast<unsigned long>(free_bytes), static_cast<unsigned long>(largest_block));
-    if (free_bytes >= MIN_FREE_BYTES && largest_block >= MIN_LARGEST_BLOCK) return true;
+             static_cast<unsigned long>(heap.free_bytes), static_cast<unsigned long>(heap.largest_block));
+    if (heap.ready()) return true;
 
-    err = String("内存预检未通过（空闲 ") + String(static_cast<unsigned long>(free_bytes)) +
-          " 字节，最大连续块 " + String(static_cast<unsigned long>(largest_block)) + " 字节），暂不启动 HTTPS";
+    err = String("内存预检未通过（空闲 ") + String(static_cast<unsigned long>(heap.free_bytes)) +
+          " 字节，最大连续块 " + String(static_cast<unsigned long>(heap.largest_block)) + " 字节），暂不启动 HTTPS";
     return false;
 }
 
