@@ -1467,6 +1467,8 @@
   let S;
   // 本次页面加载是否已自动检查过 OTA，避免每轮状态刷新都请求服务器
   let otaAutoTried;
+  // 首次自动检查 OTA 的延迟时间
+  const OTA_AUTO_CHECK_DELAY_MS = 30000;
   // 渠道检查进行中时不重复提交，避免设备排队处理多个检查请求
   let otaChecking = false;
   // 下载、上传与重连期间暂停普通轮询；版本检查仅由 otaChecking 防重
@@ -1529,7 +1531,7 @@
    * @param {Object} d 设备的完整状态
    * @param {number} requestedAt 本帧采样对应的浏览器时间下界，用于隔离操作前状态和估算退料截止
    * 同步电机、局域网配对、485 接线及测试进度、HA、传感器、项目、设备双栈地址和 WiFi 指示灯开关
-   * 首次收到 WiFi 已连接的状态时按设置自动检查更新
+   * 首次收到 WiFi 已连接的状态时按设置延迟 30 秒自动检查更新
    */
   const applyStatusPacket = (d, requestedAt) => {
     if (!d || !Array.isArray(d.motors) || !Number.isInteger(d.channels)) throw Error('状态数据格式不完整')
@@ -1600,7 +1602,9 @@
     updateOtaControls()
     if (!otaAutoTried && d.wifi_connected) {
       otaAutoTried = true;
-      if (d.otanotify == 1 && d.otaurl) checkUpdate(0);
+      setTimeout(() => {
+        if (S?.otanotify == 1 && S?.otaurl) checkUpdate(0)
+      }, OTA_AUTO_CHECK_DELAY_MS)
     }
   }
   /**
