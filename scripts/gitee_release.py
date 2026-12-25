@@ -331,22 +331,36 @@ def ordered_attachments(files: List[Path]) -> List[Path]:
 
 
 def prepare_gitee_plugin_artifacts(project_dir: Path, files: List[Path]) -> List[Path]:
-    """生成供 Gitee Release 插件上传的固定文件名附件"""
-    output_dir = project_dir / "gitee-release"
+    """生成供 Gitee Release 插件上传的固定文件名附件，并同步清单地址"""
+    output_dir = project_dir / "dist" / "gitee-release"
     if output_dir.exists():
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True)
     prepared: List[Path] = []
+    renamed: Dict[str, str] = {}
+    manifest_source: Optional[Path] = None
     for source in files:
         if source.name == "manifest.json":
-            target = output_dir / source.name
-        else:
-            match = FIRMWARE_PACKAGE_PATTERN.fullmatch(source.name)
-            if match is None:
-                raise RuntimeError(f"无法为 Gitee Release 生成固定附件名：{source.name}")
-            suffix = ".factory.bin" if match.group("factory") else ".bin"
-            target = output_dir / f"{match.group('target')}{suffix}"
+            manifest_source = source
+            continue
+        match = FIRMWARE_PACKAGE_PATTERN.fullmatch(source.name)
+        if match is None:
+            raise RuntimeError(f"无法为 Gitee Release 生成固定附件名：{source.name}")
+        suffix = ".factory.bin" if match.group("factory") else ".bin"
+        target = output_dir / f"{match.group('target')}{suffix}"
         shutil.copyfile(source, target)
+        renamed[source.name] = target.name
+        prepared.append(target)
+    if manifest_source is not None:
+        manifest = json.loads(manifest_source.read_text(encoding="utf-8"))
+        for entry in manifest.values():
+            if isinstance(entry, dict) and entry.get("url") in renamed:
+                entry["url"] = renamed[entry["url"]]
+        target = output_dir / manifest_source.name
+        target.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
         prepared.append(target)
     return sorted(prepared, key=lambda path: path.name)
 
