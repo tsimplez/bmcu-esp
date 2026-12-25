@@ -16,11 +16,11 @@ stages:
     - "echo \"分支/Tag: ${GITEE_BRANCH:-unknown} GITEE_TAG: ${GITEE_TAG:-unknown} 提交: ${GITEE_COMMIT:-unknown}\""
     - python3 -m pip install --disable-pip-version-check platformio -i https://pypi.tuna.tsinghua.edu.cn/simple || python3 -m pip install --disable-pip-version-check platformio
     - PYTHONIOENCODING=utf-8 PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple python3 scripts/gitee_release.py --require-tag --no-publish --plugin-artifacts
-    - ls -lh dist/gitee-release
+    - ls -lh gitee-release
     artifacts:
     - name: BMCU_RELEASE
       path:
-      - ./dist/gitee-release
+      - ./gitee-release
 - name: release
   displayName: 发布 Gitee 发行版
   strategy: fast
@@ -35,11 +35,11 @@ stages:
     tagName: ${GITEE_BRANCH}
     releaseName: BMCU-ESP ${GITEE_BRANCH}
     assertFiles:
-    - ./dist/gitee-release/esp32c3_air.bin
-    - ./dist/gitee-release/esp32c3_air.factory.bin
-    - ./dist/gitee-release/esp32s3.bin
-    - ./dist/gitee-release/esp32s3.factory.bin
-    - ./dist/gitee-release/manifest.json
+    - ./gitee-release/esp32c3_air.bin
+    - ./gitee-release/esp32c3_air.factory.bin
+    - ./gitee-release/esp32s3.bin
+    - ./gitee-release/esp32s3.factory.bin
+    - ./gitee-release/manifest.json
     prerelease: false
     allowUpdate: true
 triggers:

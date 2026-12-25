@@ -332,7 +332,7 @@ def ordered_attachments(files: List[Path]) -> List[Path]:
 
 def prepare_gitee_plugin_artifacts(project_dir: Path, files: List[Path]) -> List[Path]:
     """生成供 Gitee Release 插件上传的固定文件名附件，并同步清单地址"""
-    output_dir = project_dir / "dist" / "gitee-release"
+    output_dir = project_dir / "gitee-release"
     if output_dir.exists():
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True)
