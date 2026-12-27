@@ -25,6 +25,7 @@
 namespace {
 constexpr uint32_t CHANNEL_SWITCH_DELAY_MS = 100; // 通道切换后的运动稳定期
 constexpr uint32_t MSW_DEBOUNCE_MS = 30;          // 微动开关防抖时间
+constexpr uint32_t BUFFER_FEED_TIMEOUT_MS = 50000; // 单次缓冲补料连续运行上限
 constexpr uint32_t TOTAL_SWITCH_PAUSE_RETRY_MS = 5000; // 暂停请求未受理时的重试间隔
 constexpr float ACT_TARGET_METERS = 0.0f;         // 兼容动作的目标行程
 
@@ -71,9 +72,12 @@ enum class PrinterFeedState : uint8_t {
 // 缓冲微动的防抖及网页停车互锁状态
 struct BufferSwitch {
     uint32_t changed_at = 0;
+    uint32_t feed_started_ms = 0;       // 本轮缓冲补料电机开始时刻
     int8_t raw = -1;                    // -1 输入不可用，0 已恢复，1 已触发
+    int8_t last_state = -1;             // 已确认状态：-1 未建立基线，0 恢复，1 触发
     bool active = false;                 // 最近一次输入采样已确认触发
-    bool stopped = false;                // 网页停车后须稳定恢复，才允许重新触发
+    bool stopped = false;                // 网页停车或超时后须稳定恢复，才允许重新触发
+    bool timed_out = false;              // 本轮触发已超过连续运行上限
 };
 
 enum class FeedStopPhase : uint8_t { feeding, paused };
@@ -530,8 +534,12 @@ static void apply_io_config() {
         if (changed[i] || feed_level_changed) ch.msw_previous = ch.msw_raw = -1;
         if (changed[i] || buffer_level_changed) {
             const bool stopped = ch.buffer_switch.stopped;
+            const bool timed_out = ch.buffer_switch.timed_out;
             ch.buffer_switch = {};
-            if (!buffer_changed && !buffer_level_changed) ch.buffer_switch.stopped = stopped;
+            if (!buffer_changed && !buffer_level_changed) {
+                ch.buffer_switch.stopped = stopped;
+                ch.buffer_switch.timed_out = timed_out;
+            }
             if (ch.motor.source == MOTOR_BUFFER_SWITCH) motorCmd(i, 0);
         }
         if (!changed[i]) continue;
@@ -610,6 +618,29 @@ int BMCU_channel_filament_state(const int motorNum) {
     if (!is_active_channel(motorNum)) return -1;
     if (IO_CONFIG.microswitch[motorNum] == PIN_NONE) return -1;
     return is_filament_online(motorNum) ? 1 : 0;
+}
+
+/**
+ * 读取通道缓冲微动状态
+ * @param motorNum 通道编号
+ * @return 1=触发，0=恢复，-1=未配置、输入不可用或等待采样
+ * 只返回主循环确认的状态，不在 Web 请求中读取硬件引脚
+ */
+int BMCU_buffer_switch_state(const int motorNum) {
+    if (!is_active_channel(motorNum) || IO_CONFIG.buffer_switch[motorNum] == PIN_NONE) return -1;
+    const auto &sw = channel_state[motorNum].buffer_switch;
+    return sw.raw < 0 ? -1 : sw.active ? 1 : 0;
+}
+
+/**
+ * 查询通道缓冲补料是否因超时停止
+ * @param motorNum 通道编号
+ * @return 1=本轮触发已超过 50 秒并停止电机，0=正常
+ * 错误在缓冲微动电平稳定恢复或接线变更后清除，供状态接口显示
+ */
+int BMCU_buffer_switch_timeout(const int motorNum) {
+    if (!is_active_channel(motorNum)) return 0;
+    return channel_state[motorNum].buffer_switch.timed_out ? 1 : 0;
 }
 
 /**
@@ -1408,7 +1439,8 @@ void check_microswitch_status() {
 /**
  * 轮询一个已配置的缓冲微动输入并处理停车
  * 每轮最多读取一个通道，限制额外的 I2C 事务；触发需防抖，读到恢复或无效立即停车
- * 网页停止后的互锁仅在有效的恢复电平稳定后清除，不因扩展器掉线而解锁
+ * 防抖后的状态在恢复与触发之间切换时写入日志，首次有效读数只建立基线
+ * 网页停止或补料超时后的互锁仅在有效的恢复电平稳定后清除，不因扩展器掉线而解锁
  */
 static void sample_buffer_switch() {
     static int next_channel = 0;
@@ -1428,18 +1460,47 @@ static void sample_buffer_switch() {
         }
         const bool stable = now - sw.changed_at >= MSW_DEBOUNCE_MS;
         sw.active = raw == 1 && stable;
-        if (raw == 0 && stable) sw.stopped = false;
-        if (!sw.active && ch.motor.source == MOTOR_BUFFER_SWITCH) motorCmd(channel, 0);
+        if (stable && raw >= 0 && raw != sw.last_state) {
+            if (sw.last_state >= 0)
+                LOG_MAIN("[buffer] 通道 %d 缓冲微动%s", channel + 1, raw == 1 ? "触发" : "恢复");
+            sw.last_state = raw;
+        }
+        if (raw == 0 && stable) {
+            if (sw.timed_out) LOG_MAIN("[buffer] 通道 %d 缓冲微动电平已切换，清除补料超时错误", channel + 1);
+            sw.stopped = false;
+            sw.timed_out = false;
+            sw.feed_started_ms = 0;
+        }
+        if (!sw.active && ch.motor.source == MOTOR_BUFFER_SWITCH) {
+            motorCmd(channel, 0);
+            sw.feed_started_ms = 0;
+        }
         break;
     }
 }
 
 /**
+ * 判断通道是否允许缓冲微动补料
+ * @param channel 全局通道编号
+ * @param using_channel 当前正在使用的通道，没有时为 -1
+ * @return 通道已启用、正在使用且为在线模式或自动模式检测到有料时返回 true
+ * 未使用、离线通道和自动模式无料时不能触发缓冲补料，避免空闲通道或禁用通道启动电机
+ */
+static bool buffer_feed_channel_allowed(const int channel, const int using_channel) {
+    if (!is_active_channel(channel) || channel != using_channel) return false;
+    if (CHANNEL_MODE[channel] == CHANNEL_MODE_ONLINE) return true;
+    return CHANNEL_MODE[channel] == CHANNEL_MODE_AUTO && is_filament_online(channel);
+}
+
+/**
  * 在优先动作和队列处理后，尝试使用空闲电机为持续触发的缓冲微动补料
- * 不排队，启动前复核输入；局域网换料或输入芯片离线仅停止缓冲来源的动作，不干扰其他来源
+ * 不排队，启动前复核输入；仅通道正在使用且为在线模式或自动模式检测到有料时补料，离开使用、离线、自动无料、局域网换料或输入芯片离线仅停止缓冲来源的动作，不干扰其他来源
+ * 单次连续运行最多 50 秒，超时停止电机、记录错误并等待缓冲微动电平恢复后再允许重新触发
  */
 static void service_buffer_feed() {
     const bool lan_busy = lan_ams_busy();
+    const int using_channel = BambuBus_active_using_channel();
+    const uint32_t now = millis();
     for (int channel = 0; channel < active_channel_count(); ++channel) {
         const int pin = IO_CONFIG.buffer_switch[channel];
         if (pin == PIN_NONE) continue;
@@ -1448,8 +1509,21 @@ static void service_buffer_feed() {
             ch.buffer_switch.active = false;
             ch.buffer_switch.raw = -1;
         }
-        if (lan_busy || !ch.buffer_switch.active) {
-            if (ch.motor.source == MOTOR_BUFFER_SWITCH) motorCmd(channel, 0);
+        if (lan_busy || !ch.buffer_switch.active || !buffer_feed_channel_allowed(channel, using_channel)) {
+            if (ch.motor.source == MOTOR_BUFFER_SWITCH) {
+                motorCmd(channel, 0);
+                ch.buffer_switch.feed_started_ms = 0;
+            }
+            continue;
+        }
+        if (ch.motor.source == MOTOR_BUFFER_SWITCH && ch.motor.direction &&
+            now - ch.buffer_switch.feed_started_ms >= BUFFER_FEED_TIMEOUT_MS) {
+            motorCmd(channel, 0);
+            ch.buffer_switch.feed_started_ms = 0;
+            ch.buffer_switch.stopped = true;
+            ch.buffer_switch.timed_out = true;
+            LOG_MAIN("[buffer] 通道 %d 缓冲补料连续运行超过 %lu 秒，已停止电机并等待微动电平恢复",
+                     channel + 1, static_cast<unsigned long>(BUFFER_FEED_TIMEOUT_MS / 1000u));
             continue;
         }
         if (ch.motor.direction || ch.buffer_switch.stopped || get_filament_motion(channel) != waiting ||
@@ -1459,7 +1533,7 @@ static void service_buffer_feed() {
             ch.buffer_switch.raw = -1;
             continue;
         }
-        motorCmd(channel, 1, MOTOR_BUFFER_SWITCH);
+        if (motorCmd(channel, 1, MOTOR_BUFFER_SWITCH)) ch.buffer_switch.feed_started_ms = now;
     }
 }
 
@@ -1490,7 +1564,7 @@ void BMCU_init() {
 /**
  * BMCU主运行逻辑
  * 先应用待处理接线并探测扩展芯片，采样五通状态并按最新打印机状态检查暂停及补料；处理停止请求、打印机目标和共用队列，有线总线故障取消打印机运行及排队，保留本地手动任务
- * 双空接线时由局域网会话提供换料目标，跳过有线状态机；两种模式都轮询缓冲微动，让补料避让打印机、手动和换料，最后推进非阻塞离合切换
+ * 双空接线时由局域网会话提供换料目标，跳过有线状态机；两种模式都轮询缓冲微动，仅当前使用通道可触发补料并避让打印机、手动和换料，最后推进非阻塞离合切换
  */
 void BMCU_run() {
 #if defined(BMCU_DIAG_STAGES)

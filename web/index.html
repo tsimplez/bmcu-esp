@@ -179,7 +179,7 @@
       .logfilters{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap;margin-top:8px}
       .logfilter{display:inline-flex;align-items:center;gap:4px;min-width:0;color:var(--fg);font-size:12px;overflow-wrap:anywhere;cursor:pointer}
       .logfilter input{width:auto;margin:0;padding:0;accent-color:var(--acc);cursor:pointer}
-      .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--button);border:1px solid var(--toast-line);border-radius:8px;padding:10px 18px;font-size:13px;opacity:0;visibility:hidden;transition:opacity .25s,visibility .25s;pointer-events:none;max-width:86vw;text-align:center;cursor:pointer}
+      .toast{position:fixed;left:0;right:0;bottom:28px;width:fit-content;max-width:86vw;margin:0 auto;background:var(--button);border:1px solid var(--toast-line);border-radius:8px;padding:10px 18px;font-size:13px;opacity:0;visibility:hidden;transition:opacity .25s,visibility .25s;pointer-events:none;text-align:center;cursor:pointer;overflow-wrap:anywhere}
       .toast.on{opacity:1;visibility:visible;pointer-events:auto}
       .tbl{width:100%;border-collapse:collapse}
       .tbl details summary{cursor:pointer;color:var(--acc);padding:8px 0}
@@ -207,14 +207,18 @@
       .channel-card{min-width:0;padding:14px;background:var(--channel-bg);border:1px solid var(--line);border-radius:10px;transition:border-color .2s,background .2s}
       .channel-card.is-online{border-color:var(--ok);background:var(--channel-online);box-shadow:inset 3px 0 var(--ok)}
       .channel-card.is-empty{border-color:var(--acc);background:var(--channel-empty);box-shadow:inset 3px 0 var(--acc)}
-      .channel-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-      .channel-heading h4{display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:15px;margin:0;font-weight:600}
+      .channel-heading{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-content:center;align-items:center;gap:8px;min-height:50px}
+      .channel-heading h3{grid-column:1;grid-row:1;justify-self:stretch;display:flex;align-items:center;gap:6px;width:100%;min-width:0;white-space:nowrap;font-size:20px;margin:0;font-weight:700;letter-spacing:.02em}
+      .channel-number{display:inline-flex;align-items:center;justify-content:center;flex:none;width:20px;height:20px;border:2px solid currentColor;border-radius:50%;font-size:13px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}
       .channel-color{display:inline-block;flex:none;width:14px;height:14px;border-radius:50%;border:1px solid var(--card);box-shadow:0 0 0 1px var(--fg)}
       .channel-color.is-unknown{border:1px dashed var(--dim);box-shadow:none}
       .channel-transparency{color:var(--dim);font-size:12px;font-weight:400;font-variant-numeric:tabular-nums}
-      .channel-badge{padding:2px 8px;border-radius:20px;background:var(--badge);color:var(--dim);font-size:12px}
+      .channel-badge{display:inline-flex;align-items:center;justify-content:center;padding:3px 8px;border-radius:20px;background:var(--badge);color:var(--dim);font-size:12px;line-height:1.2}
       .channel-badge.is-current{color:var(--current-fg);background:var(--current-bg)}
-      .channel-filament{margin:6px 0 12px;color:var(--dim);font-size:12px}
+      .channel-heading .channel-badge{grid-column:3;grid-row:1;justify-self:end;white-space:nowrap}
+      .channel-buffer{grid-column:2;grid-row:1;justify-self:center;min-width:0;text-align:center;white-space:nowrap;color:var(--dim);font-size:12px}
+      .channel-buffer.has-pressure{color:var(--acc);font-weight:600}
+      @container(max-width:400px){.channel-heading h3{gap:4px}.channel-transparency{font-size:11px}}
       .hall-reading{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
       .hall-reading span{color:var(--dim);font-size:12px}
       .hall-reading b{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -247,13 +251,19 @@
       .channel-fields{display:grid;grid-template-columns:minmax(70px,.75fr) minmax(0,1.5fr);gap:10px;padding-top:10px;border-top:1px solid var(--line)}
       .channel-fields label{display:block;font-size:12px;color:var(--dim)}
       .channel-fields select,.channel-fields input{margin-top:5px;padding:6px 8px;min-width:0}
-      .pullback-heading{display:flex;align-items:center;gap:4px;min-height:18px}
+      .pullback-heading{position:relative;display:flex;align-items:center;gap:4px;min-height:18px}
       .field-help{width:18px;height:18px;padding:0;border-radius:50%;font-size:12px;color:var(--dim)}
+      .th-help{position:relative;display:inline-flex;align-items:center;gap:4px;min-width:0}
+      .th-help .field-help{display:inline-flex;flex:none;align-items:center;justify-content:center;width:16px;height:16px;padding:0;font-size:11px;line-height:1}
+      .th-tooltip{position:absolute;z-index:20;top:calc(100% + 6px);right:0;width:min(300px,calc(100vw - 48px));margin:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);box-shadow:0 8px 24px var(--shadow);color:var(--fg);font-size:12px;font-weight:400;line-height:1.5;text-align:left;white-space:normal;opacity:0;visibility:hidden;transition:opacity .15s,visibility .15s}
+      .th-help:hover .th-tooltip,.th-help:focus-within .th-tooltip,.th-help .field-help[aria-expanded="true"]+.th-tooltip{opacity:1;visibility:visible}
+      .channel-buffer-error{margin:-4px 0 10px;color:var(--err);font-size:12px;font-weight:600;line-height:1.4}
+      .pullback-help{position:absolute;z-index:8;top:calc(100% + 6px);left:0;width:min(280px,100%);margin:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);box-shadow:0 8px 24px var(--shadow);color:var(--fg);font-size:12px;line-height:1.5;opacity:0;visibility:hidden;transition:opacity .15s,visibility .15s}
+      .pullback-heading:hover .pullback-help,.pullback-heading:focus-within .pullback-help,.pullback-heading .field-help[aria-expanded="true"]+.pullback-help{opacity:1;visibility:visible}
       .pullback-controls{display:flex;align-items:stretch;gap:5px;margin-top:5px}
       .pullback-controls input{flex:1;width:0;margin-top:0}
       .pullback-controls button{flex:none;padding:6px 8px;font-size:12px;white-space:nowrap}
       .pullback-elapsed{font-size:12px;color:var(--dim);margin-top:5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-      .pullback-help{grid-column:1/-1;margin:0;line-height:1.6}
       .channel-card .acts{justify-content:flex-start;margin-top:12px}
       .channel-card .acts button{flex:1;padding:7px 10px}
       .channel-card .motor-state{width:auto;min-width:0;white-space:normal;overflow:visible}
@@ -465,7 +475,7 @@
                 <div class="hint" id="pcf-state" role="status">正在读取接线配置…</div>
             </div>
             <div class="card io-config" id="total-switch-config">
-                <h2>五通总微动</h2>
+                <h2>五通微动(五通处的总缓冲微动)</h2>
                 <div class="row">
                     <label for="io-switch">输入引脚</label>
                     <span id="total-switch-state" class="hint" role="status" style="margin:0">状态待确认</span>
@@ -498,13 +508,13 @@
                 </div>
                 <div class="hint">选“无”关闭；支持主控 GPIO 和已配置 I2C 的 PCF8575 扩展脚。压下时让当前选中、有料且空闲的通道尝试补料一次；间歇模式下，停机达到间隔后仍压着才尝试下一轮，松开不打断本轮
                     默认 LOW 压下、单次补料；进料时长和间隔均默认 200 毫秒，可设 1～29999 毫秒
-                    HA 确认打印中且有通道正在使用时，五通总微动持续压下达到设定时长后请求暂停；默认 5 秒，可设 1～3600 秒
+                    HA 确认打印中且有通道正在使用时，五通微动持续压下达到设定时长后请求暂停；默认 5 秒，可设 1～3600 秒
                 </div>
                 <div class="row" style="margin-top:10px">
-                    <button id="save-total-switch" class="primary" onclick="saveTotalSwitchConfig()" disabled>保存五通总微动</button>
+                    <button id="save-total-switch" class="primary" onclick="saveTotalSwitchConfig()" disabled>保存五通微动</button>
                     <span id="total-switch-save-state" class="hint" role="status">设置未加载</span>
                 </div>
-                <div class="hint">五通总微动与通道接线独立保存，按另一张卡片已保存的接线校验冲突</div>
+                <div class="hint">五通微动与通道接线独立保存，按另一张卡片已保存的接线校验冲突</div>
             </div>
         </div>
         <div class="card io-config" id="io-config-box">
@@ -526,7 +536,7 @@
                     <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
                 </select>
             </div>
-            <div class="hint">两个电平设置分别对全部通道生效。缓冲微动选「无」时不补料；触发时对应电机正转，电平恢复后停止。选择高电平触发时，请确认空闲输入可靠拉低</div>
+            <div class="hint">两个电平设置分别对全部通道生效。缓冲微动选「无」时不补料；仅当该通道正在使用，且状态为在线或自动模式检测到有料时，触发才让对应电机正转，电平恢复后停止。选择高电平触发时，请确认空闲输入可靠拉低</div>
             <div class="hint" id="ams-hint">每个 AMS 对应 4 个通道；新增通道请先在下方配置引脚，再保存</div>
             <div class="hint">修改电机模式或接线前请停止电机；括号内显示用途或限制，灰色选项不可分配，⚠ 表示启动或接口复用风险</div>
             <div class="row" style="margin-top:10px">
@@ -948,7 +958,7 @@
             </thead>
             <tbody id="project-pins"></tbody>
         </table>
-        <div class="hint">应用会替换 RS485、I2C、AMS 数量、全部通道和五通总微动接线；未定义的输入或通道设为“无”，通道微动电平恢复为低电平。请确认实物接线与预览一致</div>
+        <div class="hint">应用会替换 RS485、I2C、AMS 数量、全部通道和五通微动接线；未定义的输入或通道设为“无”，通道微动电平恢复为低电平。请确认实物接线与预览一致</div>
         <div id="project-state" class="hint" role="status"></div>
     </div>
     <div class="project-preview-actions">
@@ -1032,8 +1042,8 @@
 <script src="./i18n.js"></script>
 <script>
   // 本地预览连接的设备地址，切换设备时修改此处
-  const LOCAL_API_BASE = 'http://192.168.2.236'
-  const API_BASE = location.hostname === 'localhost' ? LOCAL_API_BASE.replace(/\/+$/, '') : ''
+  const LOCAL_API_BASE = 'http://192.168.2.169'
+  const API_BASE = ['127.0.0.1','localhost'].includes(location.hostname) ? LOCAL_API_BASE.replace(/\/+$/, '') : ''
   /**
    * 为本地预览的根相对路径补上设备地址
    * @param {string} path 请求路径或完整地址
@@ -1093,7 +1103,6 @@
       }
     }
   }
-  // 提示条：默认 4 秒自动消失，点一下可以提前关掉
   /**
    * 显示页面提示条
    * @param {string} msg 提示文本
@@ -1619,6 +1628,7 @@
     $('printer').style.color = 'var(--warn)'
     renderMotorControls()
     renderChannelStatus()
+    updateChannelStateText()
     renderHomeAssistant()
     updateBusLabels()
   }
@@ -2181,8 +2191,8 @@
     if (UI.source(state) !== text) UI.setText(state, text)
   }
   /**
-   * 刷新通道卡片高亮、耗材颜色圆点与透明度、打印机状态标签和微动状态
-   * 根据后端模式及微动状态区分在线、有料和无料，同时刷新状态页的五通暂停进度及设置页的压下状态；当前使用仅高亮标签，重启恢复的通道显示等待确认，未选中时隐藏标签，状态过期时清除高亮
+   * 刷新通道卡片高亮、耗材颜色圆点与透明度、缓冲状态和缓冲补料超时错误及打印机状态标签
+   * 根据后端模式及进料微动状态区分在线、有料和无料，同时刷新状态页的五通暂停进度及设置页的压下状态；当前使用仅高亮标签，重启恢复的通道显示等待确认，未选中时隐藏标签，状态过期时清除高亮
    * 颜色缺失或无效时显示空心圆，A 分量缺失或无效时透明度显示“—”；断连或状态过期时保留最近读数并提示“上次读取”
    * A 分量按 (255-A)/255 换算为四舍五入的透明度百分比，0% 不透明，100% 完全透明
    */
@@ -2192,7 +2202,7 @@
     const fresh = !!statusAt && performance.now() - statusAt < 3000
     const labels = {
       using: '当前使用',
-      pending: '使用通道 · 等待确认',
+      pending: '通道等待确认',
       feeding: '打印机进料',
       retracting: '打印机退料',
       selected: '打印机选中'
@@ -2217,7 +2227,13 @@
       badge.classList.toggle('is-current', using)
       badge.classList.toggle('hide', fresh && !selected)
       UI.setText(badge, !fresh ? '状态待确认' : selected ? (labels[S.current_channel_state] || '打印机选中') : '')
-      UI.setText($('channel-filament-' + ch), !fresh ? '微动状态待确认' : filament === 1 ? '微动 · 有料' : filament === 0 ? '微动 · 无料' : '微动未配置')
+      const buffer = $('channel-buffer-' + ch), bufferState = S.buffer_switch?.[ch] ?? -2
+      buffer.classList.toggle('hide', bufferState === -2)
+      buffer.classList.toggle('has-pressure', fresh && bufferState === 0)
+      UI.setText(buffer, !fresh || bufferState < 0 ? '缓冲状态待确认' : bufferState ? '缓冲 · 无压力' : '缓冲 · 有压力')
+      const bufferError = $('channel-buffer-error-' + ch), bufferTimedOut = fresh && S.buffer_timeout?.[ch] === 1
+      bufferError.classList.toggle('hide', !bufferTimedOut)
+      UI.setText(bufferError, bufferTimedOut ? '缓冲补料超过 50 秒，电机已停止；缓冲微动电平切换后解除' : '')
     }
   }
 
@@ -2777,9 +2793,9 @@
     }
   }
   /**
-   * 更新通道模式和自动模式的有料状态文字
+   * 更新通道模式和自动模式的耗材状态文字
    * @param {boolean} syncModes 是否用本次状态响应同步通道模式
-   * 自动离线同步到下拉框；保留正在操作、保存或尚未提交的值，避免覆盖用户选择
+   * 自动模式显示有料、无料、未配置或待确认；离线模式同步到下拉框并保留用户尚未提交的修改
    */
   const updateChannelStateText = (syncModes = false) => {
     const n = (S && S.channels) || 0, fl = (S && S.fl) || null;
@@ -2791,8 +2807,10 @@
         sel.dataset.saved = sel.value
       }
       const st = (fl && typeof fl[i] === 'number') ? fl[i] : -1;
-      if (sel.value === '2' && st >= 0) UI.setText(sel.autoOpt, '自动(' + (st ? '有料' : '无料') + ')')
-      else UI.setText(sel.autoOpt, '自动')
+      if (sel.value === '2') {
+        const state = !statusAt || performance.now() - statusAt >= 3000 ? '状态待确认' : st < 0 ? '未配置' : st ? '有料' : '无料'
+        UI.setText(sel.autoOpt, '自动(' + state + ')')
+      } else UI.setText(sel.autoOpt, '自动')
     }
   }
   /**
@@ -2939,7 +2957,7 @@
    */
   const renderMotorControls = () => {
     const fresh = statusAt && performance.now() - statusAt < 3000
-    const sources = ['', '打印机', '手动', '微动辅助', '局域网', '五通总微动', '缓冲微动']
+    const sources = ['', '打印机', '手动', '微动辅助', '局域网', '五通微动', '缓冲微动']
     for (let i = 0; i < (S.channels || 0); i++) {
       const m = (S.motors || [])[i] || {}, queued = !!m.queue_position, running = !!m.dir,
               occupied = running || queued, bufferFeeding = running && m.source === 6
@@ -3268,7 +3286,7 @@
         ['总线接线', 'RX ' + pinLabel(preset.rx) + ' / TX ' + pinLabel(preset.tx) + (preset.rs485 === 2 ? ' / DE ' + pinLabel(preset.de) : '')],
         ['AMS 数量', preset.ams + ' 个'],
         ['I2C 总线', preset.sda === 255 ? '无' : 'SDA ' + pinLabel(preset.sda) + ' / SCL ' + pinLabel(preset.scl)],
-        ['五通总微动', pinLabel(preset.switch_pin ?? 255)]
+        ['五通微动', pinLabel(preset.switch_pin ?? 255)]
       ]
       for (const [label, value] of details) {
         const row = document.createElement('div'), name = document.createElement('span'),
@@ -3461,7 +3479,7 @@
       addPinUse(channels, io.buffer_switch?.[ch], label + '缓冲微动')
       addPinUse(channels, io.hall?.[ch], label + '霍尔 ADC')
     }
-    addPinUse(channels, io.switch_pin, '五通总微动')
+    addPinUse(channels, io.switch_pin, '五通微动')
     io.fan_pins?.forEach((pin, i) => addPinUse(fans, pin, '风扇 ' + (i + 1)))
     const pins = [...b.pins]
     for (const [id, reason] of Object.entries(io.reserved_pins || {})) pins.push({id: +id, reason})
@@ -3876,14 +3894,14 @@
   }
   /**
    * 校验并显示通道引脚和五通参数问题
-   * @param {boolean} includeTotalSwitch 使用五通总微动草稿检查并刷新显示，单独保存通道时使用已保存的总微动引脚
-   * @param {boolean} includeTotalParameters 是否校验五通总微动的参数
+   * @param {boolean} includeTotalSwitch 使用五通微动草稿检查并刷新显示，单独保存通道时使用已保存的总微动引脚
+   * @param {boolean} includeTotalParameters 是否校验五通微动的参数
    * 按草稿刷新引脚用途，检查接线、占用和时序；只在五通间歇模式下显示和校验间隔，提示无法驱动的通道
    */
   const updateIoWarnings = (includeTotalSwitch = true, includeTotalParameters = true) => {
     let duplicate = false, missing = false
     const unset = [], fields = []
-    if (includeTotalSwitch) fields.push(['io-switch', '五通总微动'])
+    if (includeTotalSwitch) fields.push(['io-switch', '五通微动'])
     if (IO_RENDERED_CLUTCH) fields.push(['io-shared-mf', '共享电机进料'], ['io-shared-mb', '共享电机退料'])
     const sharedUnset = IO_RENDERED_CLUTCH && ['io-shared-mf', 'io-shared-mb'].some(id => $(id)?.value === '255')
     for (let i = 0; i < IO_CHANNELS; i++) {
@@ -3892,7 +3910,7 @@
           ['io-mf' + i, 'io-mb' + i].some(id => $(id)?.value === '255')) unset.push(i + 1)
     }
     const blocked = {...WIRING.bus, ...WIRING.pcf, ...WIRING.fans}, uses = {...blocked}
-    if (!includeTotalSwitch) addPinUse(uses, WIRING.switchPin, '五通总微动')
+    if (!includeTotalSwitch) addPinUse(uses, WIRING.switchPin, '五通微动')
     for (const [id, label] of fields) addPinUse(uses, $(id).value, label)
     if (includeTotalSwitch) {
       for (const el of document.querySelectorAll('#iobody select, #io-switch, #io-shared-mf, #io-shared-mb')) {
@@ -3986,8 +4004,31 @@
     table.classList.toggle('clutch-layout', IO_RENDERED_CLUTCH)
     table.tHead.rows[0].replaceChildren(...headings.map(label => {
       const th = document.createElement('th')
-      UI.setText(th, label)
-      if (!label) UI.setAttr(th, 'aria-label', '交换进退料引脚')
+      if (label === '缓冲微动') {
+        const wrap = document.createElement('span')
+        wrap.className = 'th-help'
+        const text = document.createElement('span')
+        UI.setText(text, label)
+        const help = document.createElement('button')
+        help.id = 'buffer-help'
+        help.type = 'button'
+        help.className = 'field-help'
+        help.textContent = '?'
+        UI.setAttr(help, 'aria-label', '缓冲微动说明')
+        help.setAttribute('aria-expanded', 'false')
+        help.setAttribute('aria-describedby', 'buffer-help-text')
+        help.onclick = () => help.setAttribute('aria-expanded', help.getAttribute('aria-expanded') === 'true' ? 'false' : 'true')
+        const tip = document.createElement('span')
+        tip.className = 'th-tooltip'
+        tip.id = 'buffer-help-text'
+        tip.setAttribute('role', 'tooltip')
+        UI.setText(tip, '主动给打印机到挤出机内的管道增加压力，触发电平在上面配置。仅在该通道正在使用时，触发后电机会一直启动直到缓冲微动电平切换；最多运行 50 秒，超时会停止电机并在对应通道下提示错误，同时写入日志')
+        wrap.append(text, help, tip)
+        th.appendChild(wrap)
+      } else {
+        UI.setText(th, label)
+        if (!label) UI.setAttr(th, 'aria-label', '交换进退料引脚')
+      }
       return th
     }))
     for (let i = 0; i < IO_CHANNELS; i++) {
@@ -4088,7 +4129,7 @@
     UI.setText($('ams-hint'), '待保存：' + $('p-ams').value + ' 个 AMS，共 ' + IO_CHANNELS + ' 通道；请在下方配置引脚后保存数量与引脚，减少数量会停止并移除停用通道的排队动作')
   }
   /**
-   * 仅保存五通总微动引脚和运行参数
+   * 仅保存五通微动引脚和运行参数
    * @return {Promise<void>} 保存流程完成的 Promise
    * 只提交五通卡片的字段，成功后更新其他卡片的已保存占用，不覆盖未保存的通道草稿
    */
@@ -4121,7 +4162,7 @@
         IO_DRAFT.io.switch_pin = $('io-switch').value
         delete WIRING.channels[WIRING.switchPin]
         WIRING.switchPin = IO_DRAFT.io.switch_pin
-        addPinUse(WIRING.channels, WIRING.switchPin, '五通总微动')
+        addPinUse(WIRING.channels, WIRING.switchPin, '五通微动')
         updateBusLabels()
         updatePcfLabels()
         IO_DRAFT.total_switch_active_level = $('total-switch-level').value
@@ -4131,7 +4172,7 @@
         IO_DRAFT.total_switch_pause_timeout_s = $('total-switch-pause-timeout-s').value
         TOTAL_SWITCH_DIRTY = false
         IO_DIRTY = CHANNEL_IO_DIRTY
-        UI.setText($('total-switch-save-state'), '五通总微动配置已保存')
+        UI.setText($('total-switch-save-state'), '五通微动配置已保存')
         $('total-switch-save-state').classList.remove('error')
       }
     } finally {
@@ -4142,7 +4183,7 @@
   /**
    * 保存 AMS 数量、通道微动电平、电机模式、离合时序及通道接线
    * @return {Promise<void>} 保存流程完成的 Promise
-   * 只提交每个通道配置卡片字段并锁定其控件；保留待保存的五通总微动草稿
+   * 只提交每个通道配置卡片字段并锁定其控件；保留待保存的五通微动草稿
    */
   const saveIoConfig = async () => {
     if (!IO_DRAFT || IO_SAVING || $('save-io').disabled) return
@@ -4269,10 +4310,11 @@
    * 按 AMS 分组创建通道卡片并填充已保存参数
    * @param {Object} d 包含通道数量、模式、退料时间和霍尔引脚的设置响应
    * 提供退料时间检测及说明，保留重绘前的检测状态；已配置霍尔的通道显示原始值、一秒与五秒均值、分钟曲线与统计、停转状态及设置入口
-   * 标题后预留耗材颜色圆点与透明度百分比，由状态响应更新，首次获取前分别提示“颜色未知”和“透明度未知”
+   * 标题后预留耗材颜色圆点、透明度百分比和缓冲补料超时错误区，由状态响应更新，首次获取前分别提示“颜色未知”和“透明度未知”
    */
   const renderChannelCards = (d) => {
     const body = $('chbody');
+    const circledNumbers = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯'
     body.textContent = ''
     let grid
     for (let i = 0; i < d.channels; i++) {
@@ -4280,7 +4322,7 @@
         const group = document.createElement('section');
         group.className = 'channel-group'
         const heading = document.createElement('h3');
-        UI.setText(heading, 'AMS ' + (Math.floor(i / 4) + 1) + ' · 通道 ' + (i + 1) + '–' + Math.min(i + 4, d.channels))
+        UI.setText(heading, 'AMS ' + (Math.floor(i / 4) + 1) + ' · 通道 ' + circledNumbers[i] + '–' + circledNumbers[Math.min(i + 4, d.channels) - 1])
         grid = document.createElement('div');
         grid.className = 'channel-grid';
         group.append(heading, grid);
@@ -4291,8 +4333,8 @@
       card.className = 'channel-card'
       card.dataset.channel = i;
       card.dataset.hallPin = d.io?.hall?.[i] ?? 255
-      UI.setHtml(card, `<div class="channel-heading"><h4>通道 ${i + 1}<span class="channel-color is-unknown" id="channel-color-${i}" role="img" aria-label="颜色未知" title="颜色未知"></span><span class="channel-transparency" id="channel-transparency-${i}" aria-label="透明度未知" title="透明度未知">透明度 —</span></h4><span class="channel-badge" id="channel-state-${i}">状态待确认</span></div>
-      <div class="channel-filament" id="channel-filament-${i}">微动状态待确认</div>
+      UI.setHtml(card, `<div class="channel-heading"><h3><span class="channel-number">${i + 1}</span><span class="channel-color is-unknown" id="channel-color-${i}" role="img" aria-label="颜色未知" title="颜色未知"></span><span class="channel-transparency" id="channel-transparency-${i}" aria-label="透明度未知" title="透明度未知">透明度 —</span></h3><span class="channel-buffer hide" id="channel-buffer-${i}"></span><span class="channel-badge" id="channel-state-${i}">状态待确认</span></div>
+      <div class="channel-buffer-error hide" id="channel-buffer-error-${i}" role="alert"></div>
       <div class="hall-panel${Number(card.dataset.hallPin) === 255 ? ' hide' : ''}" id="hall-panel-${i}">
       <div class="hall-reading"><div class="hall-heading"><span id="hall-pin-${i}">49E 霍尔</span><button type="button" id="hall-settings-${i}" aria-haspopup="dialog" aria-label="通道 ${i + 1} 霍尔检测设置">检测设置</button></div><div><b id="hall-raw-${i}">—</b><small>ADC</small></div></div>
       <div class="hall-stats"><span>近 1 秒平均 <b id="hall-avg_1s-${i}">—</b></span><span>近 5 秒平均 <b id="hall-avg_5s-${i}">—</b></span></div>
@@ -4303,9 +4345,9 @@
       </div>
       <div class="channel-fields"><label id="mode-label-${i}" for="cm${i}">通道状态</label>
       <div><div class="pullback-heading"><label for="to${i}">退料超时（秒）</label><button type="button" class="field-help" id="pullback-help-${i}"
-      aria-label="通道 ${i + 1} 退料时间检测说明" aria-expanded="false" aria-controls="pullback-help-text-${i}">?</button></div>
-      <div class="pullback-controls" id="timeout-label-${i}"></div><div class="pullback-elapsed" id="pullback-elapsed-${i}"></div></div>
-      <div class="hint pullback-help hide" id="pullback-help-text-${i}">进料成功后点击“检测时间”，开始退料并计时；耗材退出五通后点击“停止”，检测时间会向上取整填入前面的退料超时并自动保存。最多退料约 30 秒，不足 3 秒不保存。</div></div>`)
+      aria-label="通道 ${i + 1} 退料时间检测说明" aria-expanded="false" aria-describedby="pullback-help-text-${i}">?</button>
+      <span class="pullback-help" role="tooltip" id="pullback-help-text-${i}">进料成功后点击“检测时间”，开始退料并计时；耗材退出五通后点击“停止”，检测时间会向上取整填入前面的退料超时并自动保存。最多退料约 30 秒，不足 3 秒不保存。</span></div>
+      <div class="pullback-controls" id="timeout-label-${i}"></div><div class="pullback-elapsed" id="pullback-elapsed-${i}"></div></div></div>`)
       grid.appendChild(card)
       $('hall-settings-' + i).onclick = () => openHallDetection(i)
       const sel = document.createElement('select');
@@ -4340,7 +4382,6 @@
       $('pullback-help-' + i).onclick = e => {
         const expanded = e.currentTarget.getAttribute('aria-expanded') !== 'true'
         e.currentTarget.setAttribute('aria-expanded', String(expanded))
-        $('pullback-help-text-' + i).classList.toggle('hide', !expanded)
       }
       const actions = document.createElement('div');
       actions.className = 'acts'

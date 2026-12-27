@@ -227,12 +227,12 @@ namespace {
      * @return 证书存在且时间全部有效时返回 true
      * Arduino 预编译的 mbedTLS 未启用 MBEDTLS_HAVE_TIME_DATE，需在握手后补查日期
      */
-    static bool ha_cert_dates_valid(const mbedtls_x509_crt *cert) {
+    bool ha_cert_dates_valid(const mbedtls_x509_crt *cert) {
         const time_t now = time(nullptr);
         tm utc{};
         if (!cert || now < HA_MIN_TIME || !gmtime_r(&now, &utc)) return false;
-        const mbedtls_x509_time current{utc.tm_year + 1900, utc.tm_mon + 1, utc.tm_mday,
-                                        utc.tm_hour, utc.tm_min, utc.tm_sec};
+        const mbedtls_x509_time current{.year = utc.tm_year + 1900, .mon = utc.tm_mon + 1, .day = utc.tm_mday,
+                                        .hour = utc.tm_hour, .min = utc.tm_min, .sec = utc.tm_sec};
         for (; cert; cert = cert->next) {
             if (mbedtls_x509_time_cmp(&current, &cert->valid_from) < 0 ||
                 mbedtls_x509_time_cmp(&current, &cert->valid_to) > 0) return false;
@@ -1190,7 +1190,7 @@ FanPrintSample web_config_ha_fan_state() {
     const uint32_t received = ha_status.fan_print_received;
     portEXIT_CRITICAL(&ha_lock);
     const bool fresh = enabled && WiFi.status() == WL_CONNECTED && millis() - received < HA_FRESH_MS;
-    return {fresh ? state : FanPrintState::Unavailable, generation};
+    return {.state = fresh ? state : FanPrintState::Unavailable, .generation = generation};
 }
 
 /**
@@ -2756,6 +2756,8 @@ static void append_sta_ipv6(String &json, const bool connected) {
  * bus 返回当前生效的 RX/TX/DE 引脚和 485 模块测试状态
  * filament_colors 按启用的全局通道顺序返回记录中的 #RRGGBB，供网页以不透明圆点显示
  * filament_alpha 按相同顺序返回 0-255 的 A 分量，0 为完全透明，255 为不透明
+ * buffer_switch 按通道返回缓冲微动状态：-2 未配置，-1 输入不可用或等待采样，0 恢复，1 触发
+ * buffer_timeout 按通道返回缓冲补料超时标记：1 已超时停车等待电平恢复，0 正常
  */
 static String status_json() {
     const bool wifi_connected = WiFi.status() == WL_CONNECTED;
@@ -2834,6 +2836,17 @@ static String status_json() {
     for (int i = 0; i < BMCU_motor_count(); i++) {
         if (i) j += ',';
         j += String(BMCU_channel_filament_state(i));
+    }
+    j += "]";
+    j += ",\"buffer_switch\":[";
+    for (int i = 0; i < BMCU_motor_count(); i++) {
+        if (i) j += ',';
+        j += String(IO_CONFIG.buffer_switch[i] == PIN_NONE ? -2 : BMCU_buffer_switch_state(i));
+    }
+    j += "],\"buffer_timeout\":[";
+    for (int i = 0; i < BMCU_motor_count(); i++) {
+        if (i) j += ',';
+        j += String(BMCU_buffer_switch_timeout(i));
     }
     j += "]";
     j += ",\"filament_colors\":[";
@@ -4679,24 +4692,35 @@ static void handle_not_found() {
 }
 
 /**
- * 为 localhost 预览的 API 请求添加跨域许可并处理预检
+ * 为本地预览的 API 请求添加跨域许可并处理预检
  * @param request 当前 HTTP 请求
  * @param next 后续路由处理回调
  * @return 预检已处理或后续路由的处理结果
- * 仅允许 HTTP localhost 来源，暴露日志响应头；预检不执行实际接口
+ * 仅允许 HTTP localhost 和 127.0.0.1 来源及可选数字端口，暴露日志响应头；预检不执行实际接口
  */
 static bool handle_local_preview_cors(WebServer &request, Middleware::Callback next) {
     if (!request.uri().startsWith("/api/")) return next();
     const String origin = request.header("Origin");
-    if (const String local_origin = "http://localhost"; origin != local_origin) {
-        if (!origin.startsWith(local_origin + ":")) return next();
-        const String port = origin.substring(local_origin.length() + 1);
-        if (port.isEmpty() || port.length() > 5) return next();
-        for (size_t i = 0; i < port.length(); ++i) {
-            if (port[i] < '0' || port[i] > '9') return next();
+    const String local_origins[] = {"http://localhost", "http://127.0.0.1"};
+    bool allowed = false;
+    for (const String &local_origin : local_origins) {
+        if (origin == local_origin) {
+            allowed = true;
+            break;
         }
-        if (port.toInt() > 65535) return next();
+        if (!origin.startsWith(local_origin + ":")) continue;
+        const String port = origin.substring(local_origin.length() + 1);
+        if (port.isEmpty() || port.length() > 5) continue;
+        size_t i = 0;
+        for (; i < port.length(); ++i) {
+            if (port[i] < '0' || port[i] > '9') break;
+        }
+        if (i == port.length() && port.toInt() <= 65535) {
+            allowed = true;
+            break;
+        }
     }
+    if (!allowed) return next();
     request.sendHeader("Access-Control-Allow-Origin", origin);
     request.sendHeader("Vary", "Origin");
     request.sendHeader("Access-Control-Expose-Headers", "*");
@@ -4710,7 +4734,7 @@ static bool handle_local_preview_cors(WebServer &request, Middleware::Callback n
 }
 
 /**
- * 注册 Web 路由与 localhost 预览跨域处理
+ * 注册 Web 路由与 localhost、127.0.0.1 预览跨域处理
  * 把首页、PWA 静态资源、状态、项目名、设置、接线、485 测试、局域网换料、HA、电机、WiFi、日志、重启、恢复默认配置、恢复出厂和 OTA 绑定到处理函数
  */
 static void setup_routes() {

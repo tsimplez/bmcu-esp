@@ -104,6 +104,11 @@ int BMCU_max_ams_count();
 
 int BMCU_channel_filament_state(int motorNum);
 
+// 通道缓冲微动状态：1=触发，0=恢复，-1=未配置、输入不可用或等待采样
+int BMCU_buffer_switch_state(int motorNum);
+// 通道缓冲补料超时标记：1=超过 50 秒已停车并等待电平恢复，0=正常
+int BMCU_buffer_switch_timeout(int motorNum);
+
 // 主循环采样的五通总微动状态：1=已压下，0=未压下，-1=输入不可用或等待采样
 int BMCU_total_switch_state();
 // 本次连续压下的整秒数，未压下或输入不可用时为 -1

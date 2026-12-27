@@ -10,8 +10,10 @@
 
 #if defined(ARDUINO_ARCH_ESP32)
 
-void web_config_init();  // setup() 中调用
-void web_config_run();   // loop() 中调用
+// setup() 中调用
+void web_config_init();
+// loop() 中调用
+void web_config_run();
 
 // HA 两项状态均有效且确认打印中时，允许当前使用通道执行霍尔停转和五通持续压下检测
 bool web_config_ha_printing();
