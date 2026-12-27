@@ -11,6 +11,10 @@ stages:
     name: build_firmware
     displayName: 按标签编译并发布 ESP32 固件
     pythonVersion: "3.13"
+    caches:
+    - ~/.platformio
+    strategy:
+      retry: '2'
     commands:
     - set -e
     - "echo \"分支/Tag: ${GITEE_BRANCH:-unknown} GITEE_TAG: ${GITEE_TAG:-unknown} 提交: ${GITEE_COMMIT:-unknown}\""
