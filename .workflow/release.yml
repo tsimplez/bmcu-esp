@@ -1,30 +1,40 @@
 version: "1.0"
 name: bmcu-esp-release
 displayName: BMCU 固件构建与发版
+triggers:
+  trigger: auto
+  push:
+    tags:
+      prefix: [v]
+
 stages:
 - name: build
-  displayName: 构建固件
+  displayName: 编译与打包
   strategy: fast
   trigger: auto
   steps:
   - step: build@python
     name: build_firmware
-    displayName: 按标签编译并发布 ESP32 固件
+    displayName: 构建 ESP32 固件和 OTA 清单
     pythonVersion: "3.13"
-    caches:
-    - ~/.platformio
-    strategy:
-      retry: '2'
     commands:
-    - set -e
-    - "echo \"分支/Tag: ${GITEE_BRANCH:-unknown} GITEE_TAG: ${GITEE_TAG:-unknown} 提交: ${GITEE_COMMIT:-unknown}\""
-    - python3 -m pip install --disable-pip-version-check platformio -i https://pypi.tuna.tsinghua.edu.cn/simple || python3 -m pip install --disable-pip-version-check platformio
-    - PYTHONIOENCODING=utf-8 PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple python3 scripts/gitee_release.py --require-tag --no-publish --plugin-artifacts
-    - ls -lh gitee-release
+    - set -eu
+    - export PYTHONUTF8=1 PYTHONUNBUFFERED=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+    - export PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+    - python3 -m pip install platformio==6.2.0 || python3 -m pip install -i https://pypi.org/simple platformio==6.2.0
+    - python3 -m pip install aria2==0.0.1b0 && python3 scripts/prefetch_pio.py || echo "未完成的依赖由 PlatformIO 下载"
+    - python3 scripts/gitee_release.py --tag "$GITEE_BRANCH" --require-tag --no-publish --plugin-artifacts
+    # 只暂存根目录下的发布文件，避免解压后丢失父目录或上传整套工具链
+    - for file in esp32c3_air.bin esp32c3_air.factory.bin esp32s3.bin esp32s3.factory.bin manifest.json; do test -s "gitee-release/$file"; cp "gitee-release/$file" .; done
     artifacts:
     - name: BMCU_RELEASE
       path:
-      - ./gitee-release
+      - esp32c3_air.bin
+      - esp32c3_air.factory.bin
+      - esp32s3.bin
+      - esp32s3.factory.bin
+      - manifest.json
+
 - name: release
   displayName: 发布 Gitee 发行版
   strategy: fast
@@ -32,26 +42,17 @@ stages:
   steps:
   - step: release@gitee
     name: publish_release
-    displayName: 发布 Gitee 固件发行版
+    displayName: 上传两个板型的固件和清单
     upstreamArtifact:
     - BMCU_RELEASE
     description: scripts/release_body.md
     tagName: ${GITEE_BRANCH}
     releaseName: BMCU-ESP ${GITEE_BRANCH}
     assertFiles:
-    - ./gitee-release/esp32c3_air.bin
-    - ./gitee-release/esp32c3_air.factory.bin
-    - ./gitee-release/esp32s3.bin
-    - ./gitee-release/esp32s3.factory.bin
-    - ./gitee-release/manifest.json
+    - esp32c3_air.bin
+    - esp32c3_air.factory.bin
+    - esp32s3.bin
+    - esp32s3.factory.bin
+    - manifest.json
     prerelease: false
     allowUpdate: true
-triggers:
-  trigger: auto
-  push:
-    tags:
-      prefix:
-      - v
-      precise: []
-      include: []
-notify: []
