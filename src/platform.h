@@ -189,6 +189,9 @@ const ProjectPreset &hal_default_project_preset();
 // 返回芯片提供的稳定物理 ID；协议层只负责格式化，不直接依赖平台 API
 uint64_t hal_get_device_id();
 
+// 打印当前堆内存统计；ESP32 使用 heap_caps_print_heap_info，RP2040 读取标准堆剩余空间
+void hal_print_heap_info();
+
 void hal_storage_read(int region, void* buf, uint32_t len);
 uint32_t hal_storage_size(int region);
 bool hal_storage_write(int region, const void* buf, uint32_t len);

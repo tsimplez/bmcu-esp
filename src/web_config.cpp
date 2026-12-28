@@ -22,7 +22,7 @@
 #include <esp_timer.h>
 #include <esp_heap_caps.h>
 #include <esp_netif.h>
-#include <cJSON.h>
+#include <ArduinoJson.h>
 #include "json_utils.h"
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
@@ -85,19 +85,27 @@ static bool maintenance_required() {
     return false;
 }
 
-// HA 和 OTA 的 TLS 握手都需要两块连续的收发缓冲及证书解析空间
-struct TlsHeap {
-    const size_t free_bytes = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    const size_t largest_block = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+namespace {
+    // HA 和 OTA 的 TLS 握手都需要两块连续的收发缓冲及证书解析空间
+    struct TlsHeap {
+        // 内部堆统计快照
+        multi_heap_info_t info{};
 
-    /**
-     * 检查内部堆是否足以启动一次 TLS 握手
-     * @return 空闲总量和最大连续块均达到预检门槛时返回 true
-     */
-    [[nodiscard]] bool ready() const {
-        return free_bytes >= 48u * 1024u && largest_block >= 24u * 1024u;
-    }
-};
+        /**
+         * 读取内部堆统计
+         * 使用一次 heap_caps_get_info 获取 TLS 预检所需的空闲总量和最大连续块
+         */
+        TlsHeap() { heap_caps_get_info(&info, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+
+        /**
+         * 检查内部堆是否足以启动一次 TLS 握手
+         * @return 空闲总量和最大连续块均达到预检门槛时返回 true
+         */
+        [[nodiscard]] bool ready() const {
+            return info.total_free_bytes >= 48u * 1024u && info.largest_free_block >= 24u * 1024u;
+        }
+    };
+}
 
 // ------------------------------ home assistant start ------------------------------
 
@@ -663,10 +671,11 @@ static bool ha_read_entity(HaSession &session, const char *entity, char *state, 
     String body;
     const int code = ha_http(session, String("/api/states/") + entity, nullptr, body, error, request_ms);
     if (code < 200 || code >= 300) return false;
-    const auto json = Json::parse(body.c_str(), body.length());
+    JsonDocument json;
     String id, value;
-    bool valid = Json::read_string(json.get(), "entity_id", id) && id == entity &&
-                 Json::read_string(json.get(), "state", value) && value.length() > 0 && value.length() < capacity;
+    bool valid = Json::parse(json, body.c_str(), body.length()) &&
+                 Json::string(json, "entity_id", id) && id == entity &&
+                 Json::string(json, "state", value) && value.length() > 0 && value.length() < capacity;
     if (valid) {
         for (unsigned int i = 0; i < value.length(); ++i) {
             if (const char p = value[i]; static_cast<uint8_t>(p) < 32) valid = false;
@@ -770,36 +779,38 @@ static void ha_poll_filament(HaSession &session, const uint32_t generation) {
  * @param offset 本轮请求的偏移
  * @return 小页结构完整、实体类型正确且游标可以前进时返回 true
  */
-static bool ha_entity_page_valid(const String &body,const  uint32_t offset) {
-    const auto json = Json::parse(body.c_str(), body.length());
-    const auto *next = Json::item(json.get(), "next_offset");
-    const auto *entities = Json::item(json.get(), "entities");
-    const int count = cJSON_GetArraySize(entities);
+static bool ha_entity_page_valid(const String &body, const uint32_t offset) {
+    JsonDocument json;
+    if (!Json::parse(json, body.c_str(), body.length())) return false;
+    const JsonVariantConst entities = json["entities"];
+    const bool is_array = entities.is<JsonArrayConst>();
+    const uint32_t count = is_array ? static_cast<uint32_t>(entities.as<JsonArrayConst>().size()) : 0u;
     uint32_t total_count = 0;
-    bool valid = Json::read_uint(json.get(), "total", total_count, 100000) && cJSON_IsArray(entities) && count <= 16;
+    bool valid = Json::uint(json, "total", total_count, 100000) && is_array && count <= 16;
     if (valid) {
-        const uint32_t end = offset + static_cast<uint32_t>(count);
+        const uint32_t end = offset + count;
         valid = count ? end <= total_count : offset >= total_count;
-        if (cJSON_IsNull(next)) valid = valid && end >= total_count;
+        if (json["next_offset"].isNull()) valid = valid && end >= total_count;
         else {
             uint32_t next_offset = 0;
-            valid = valid && count > 0 && Json::read_uint(json.get(), "next_offset", next_offset, total_count) &&
+            valid = valid && count > 0 && Json::uint(json, "next_offset", next_offset, total_count) &&
                     next_offset == end && next_offset < total_count;
         }
     }
-    const cJSON *row;
-    cJSON_ArrayForEach(row, entities) {
-        String id, kind;
-        if (!Json::read_string(row, "entity_id", id) || id.isEmpty() || id.length() >= 128 ||
-            !Json::read_string(row, "kind", kind)) { valid = false; break; }
-        const bool filament = kind == "filament";
-        if ((!filament && kind != "stage" && kind != "status") ||
-            !ha_entity_valid(id.c_str(), filament ? "binary_sensor." : "sensor.")) {
-            valid = false;
-            break;
-        }
-        for (const char *fields[] = {"name", "state", "printer", "printer_id"}; const char *field : fields) {
-            if (String value; !Json::read_string(row, field, value) || value.length() > 192) valid = false;
+    if (valid) {
+        for (const JsonVariantConst row : entities.as<JsonArrayConst>()) {
+            String id, kind;
+            if (!Json::string(row, "entity_id", id) || id.isEmpty() || id.length() >= 128 ||
+                !Json::string(row, "kind", kind)) { valid = false; break; }
+            const bool filament = kind == "filament";
+            if ((!filament && kind != "stage" && kind != "status") ||
+                !ha_entity_valid(id.c_str(), filament ? "binary_sensor." : "sensor.")) {
+                valid = false;
+                break;
+            }
+            for (const char *fields[] = {"name", "state", "printer", "printer_id"}; const char *field : fields) {
+                if (String value; !Json::string(row, field, value) || value.length() > 192) valid = false;
+            }
         }
     }
     return valid;
@@ -852,17 +863,18 @@ static void ha_discover_entities(const HaConfig &config, const uint32_t generati
     bool valid = false;
     if (WiFi.status() != WL_CONNECTED) error = "WiFi 未连接，请恢复后刷新实体列表";
     else {
-        Json::Document payload(cJSON_CreateObject(), &cJSON_Delete);
-        cJSON *variables = cJSON_AddObjectToObject(payload.get(), "variables");
-        const bool built = cJSON_AddStringToObject(payload.get(), "template", HA_ENTITY_TEMPLATE) &&
-                           cJSON_AddNumberToObject(variables, "offset", offset);
-        char *encoded = built ? cJSON_PrintUnformatted(payload.get()) : nullptr;
-        payload.reset();
-        if (!encoded) error = "内存不足，无法准备实体查询";
+        String encoded;
+        bool built = false;
+        {
+            JsonDocument payload;
+            payload["template"] = HA_ENTITY_TEMPLATE;
+            payload["variables"]["offset"] = offset;
+            built = Json::write(payload, encoded);
+        }
+        if (!built) error = "内存不足，无法准备实体查询";
         else {
             HaSession session{config};
-            const int code = ha_http(session, "/api/template", encoded, body, error);
-            cJSON_free(encoded);
+            const int code = ha_http(session, "/api/template", encoded.begin(), body, error);
             if (code >= 200 && code < 300) {
                 valid = ha_entity_page_valid(body, offset);
                 if (!valid) error = "HA 实体列表格式不完整，请刷新重试";
@@ -969,14 +981,18 @@ static void ha_start_worker() {
  * 令牌只返回是否已设置，禁止回显到网页、状态或日志
  */
 static void handle_ha_get() {
-    String json = String("{\"enabled\":") + (ha_config.enabled ? "true" : "false") +
-        ",\"configured\":" + (ha_configured(ha_config) ? "true" : "false") +
-        ",\"selected\":" + (ha_entities_selected(ha_config) ? "true" : "false") +
-        ",\"generation\":" + String(ha_connection_generation) +
-        R"(,"url":")" + Json::escape(ha_config.url) + R"(","stage_entity":")" + ha_config.stage_entity +
-        R"(","status_entity":")" + ha_config.status_entity +
-        R"(","filament_entity":")" + ha_config.filament_entity +
-        R"(","token_set":)" + (ha_config.token[0] ? "true" : "false") + "}";
+    JsonDocument doc;
+    doc["enabled"] = ha_config.enabled != 0;
+    doc["configured"] = ha_configured(ha_config);
+    doc["selected"] = ha_entities_selected(ha_config);
+    doc["generation"] = ha_connection_generation;
+    doc["url"] = ha_config.url;
+    doc["stage_entity"] = ha_config.stage_entity;
+    doc["status_entity"] = ha_config.status_entity;
+    doc["filament_entity"] = ha_config.filament_entity;
+    doc["token_set"] = ha_config.token[0] != 0;
+    String json;
+    Json::write(doc, json);
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", json);
 }
@@ -1152,12 +1168,23 @@ static void handle_ha_entities() {
     }
     const bool matching = ha_entity_page.generation == generation && ha_entity_page.offset == offset;
     const bool ready = matching && ha_entity_page.ready;
-    String json = String("{\"generation\":") + String(generation) + ",\"offset\":" + String(offset) +
-        ",\"loading\":" + (!matching || ha_entity_page.loading ? "true" : "false") +
-        ",\"ready\":" + (ready ? "true" : "false") + R"(,"error":")" + Json::escape(matching ? ha_entity_page.error : "") + "\",";
-    json += ready ? ha_entity_page.body.substring(1) : String(R"("total":0,"next_offset":null,"entities":[]})");
+    JsonDocument doc;
+    doc["generation"] = generation;
+    doc["offset"] = offset;
+    doc["loading"] = !matching || ha_entity_page.loading;
+    doc["ready"] = ready;
+    doc["error"] = matching ? ha_entity_page.error : "";
+    if (JsonDocument page; ready && Json::parse(page, ha_entity_page.body.c_str(), ha_entity_page.body.length())) {
+        for (const JsonPairConst pair : page.as<JsonObjectConst>()) doc[pair.key()] = pair.value();
+    } else {
+        doc["total"] = 0;
+        doc["next_offset"] = nullptr;
+        doc["entities"].to<JsonArray>();
+    }
     if (matching && !ha_entity_page.loading) ha_entity_page.delivered = true;
     xSemaphoreGive(ha_entity_mutex);
+    String json;
+    Json::write(doc, json);
     server.send(200, "application/json", json);
 }
 
@@ -1194,11 +1221,11 @@ FanPrintSample web_config_ha_fan_state() {
 }
 
 /**
- * 向 HTTP 与 WebSocket 状态追加 HA 快照
- * @param json 正在构建的状态对象
- * 耗材状态只为显示，未选、读取异常或过期时返回 null；不改变打印状态的有效性
+ * 向状态对象写入 HA 快照
+ * @param out 目标 JSON 对象
+ * 耗材状态只为显示，未选、读取异常或过期时返回 null；未配置时只写 configured 字段
  */
-static void append_ha_status(String &json) {
+static void append_ha_status(JsonObject out) {
     HaStatus status;
     portENTER_CRITICAL(&ha_lock);
     status = ha_status;
@@ -1211,15 +1238,22 @@ static void append_ha_status(String &json) {
     const bool connected = enabled && WiFi.status() == WL_CONNECTED && status.connected;
     const bool fresh = connected && status.sampled && age < HA_FRESH_MS;
     const bool filament_fresh = filament_selected && fresh && now - status.filament.received < HA_FRESH_MS;
-    const char *filament = !filament_fresh ? "null" : status.filament.value == HaFilament::Present ? "true" :
-                           status.filament.value == HaFilament::Absent ? "false" : "null";
-    json += String(R"(,"home_assistant":{"configured":)") + (configured ? "true" : "false") +
-        ",\"selected\":" + (selected ? "true" : "false") +
-        ",\"filament_selected\":" + (filament_selected ? "true" : "false") +
-        ",\"enabled\":" + (enabled ? "true" : "false") + ",\"connected\":" + (connected ? "true" : "false") +
-        ",\"fresh\":" + (fresh ? "true" : "false") + ",\"age_ms\":" + (status.sampled ? String(age) : String(-1)) +
-        R"(,"stage":")" + Json::escape(status.stage) + R"(","print_status":")" + Json::escape(status.print_status) +
-        R"(","extruder_filament":)" + filament + R"(,"error":")" + Json::escape(status.error) + "\"}";
+    JsonObject ha = out["home_assistant"].to<JsonObject>();
+    ha["configured"] = configured;
+    if (configured) {
+        ha["selected"] = selected;
+        ha["filament_selected"] = filament_selected;
+        ha["enabled"] = enabled;
+        ha["connected"] = connected;
+        ha["fresh"] = fresh;
+        ha["age_ms"] = status.sampled ? static_cast<int32_t>(age) : -1;
+        ha["stage"] = status.stage;
+        ha["print_status"] = status.print_status;
+        if (filament_fresh && status.filament.value != HaFilament::Unknown)
+            ha["extruder_filament"] = status.filament.value == HaFilament::Present;
+        else ha["extruder_filament"] = nullptr;
+        ha["error"] = status.error;
+    }
 }
 
 // ------------------------------ home assistant end ------------------------------
@@ -1367,9 +1401,15 @@ static void handle_mdns_save() {
     const String msg = active
         ? (started ? "mDNS 名称已保存，正在检测重名，请查看下方当前访问地址" : "mDNS 名称已保存，但服务启动失败，请重启设备")
         : "mDNS 名称已保存，联网后生效";
-    server.send(200, "application/json",
-                R"({"ok":true,"mdns":")" + normalized + R"(","mdns_active":")" + Json::escape(mdns_active_name) + R"(","url":")" + url +
-                R"(","msg":")" + msg + "\"}");
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["mdns"] = normalized;
+    doc["mdns_active"] = mdns_active_name;
+    doc["url"] = url;
+    doc["msg"] = msg;
+    String body;
+    Json::write(doc, body);
+    server.send(200, "application/json", body);
 }
 
 // ------------------------------ mDNS end ------------------------------
@@ -1665,24 +1705,27 @@ static bool parse_hall_uint(const char *key, uint32_t &value) {
 }
 
 /**
- * 向霍尔响应追加有效读数或空值
- * @param json 待追加的 JSON 文本
+ * 写入有效读数或空值
+ * @param out 目标 JSON 对象
+ * @param key 字段名
  * @param valid 是否存在有效数据
  * @param value ADC 读数或统计值
  * 无效值使用 null，不能把缺失样本画成零点
  */
-static void append_hall_value(String &json,const bool valid,const uint16_t value) {
-    json += valid ? String(value) : String("null");
+static void set_hall_value(JsonObject out, const char *key, const bool valid, const uint16_t value) {
+    if (valid) out[key] = value;
+    else out[key] = nullptr;
 }
 
 /**
- * 追加霍尔检测配置的 JSON 字段
- * @param json 待追加的 JSON 对象文本，不包含花括号
+ * 写入霍尔检测配置字段
+ * @param out 目标 JSON 对象
  * @param config 已保存的通道检测参数
  */
-static void append_hall_detection_config(String &json, const HallDetectionConfig &config) {
-    json += "\"lower\":" + String(config.lower) + ",\"upper\":" + String(config.upper) +
-            ",\"timeout_s\":" + String(config.timeout_s);
+static void write_hall_detection(JsonObject out, const HallDetectionConfig &config) {
+    out["lower"] = config.lower;
+    out["upper"] = config.upper;
+    out["timeout_s"] = config.timeout_s;
 }
 
 /**
@@ -1720,26 +1763,30 @@ static void handle_hall_detection_save() {
                  static_cast<unsigned>(channel + 1), static_cast<unsigned>(config.lower), static_cast<unsigned>(config.upper),
                  static_cast<unsigned long>(config.timeout_s));
     }
-    String j = R"({"ok":true,"channel":)" + String(channel) + ",\"pin\":" + String(pin) + ",\"detection\":{";
-    append_hall_detection_config(j, config);
-    j += "}}";
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["channel"] = channel;
+    doc["pin"] = pin;
+    write_hall_detection(doc["detection"].to<JsonObject>(), config);
+    String j;
+    Json::write(doc, j);
     server.send(200, "application/json", j);
 }
 
 /**
- * 生成霍尔读数、统计、检测状态和增量历史快照
+ * 向 JSON 对象写入霍尔读数、统计、检测状态和增量历史快照
+ * @param out 接收霍尔字段的 JSON 对象
  * @param has_cursor 是否提供历史游标
  * @param requested_epoch 浏览器上次收到的历史纪元
  * @param requested_cursor 浏览器上次收到的历史游标
  * @param epoch 返回快照的纪元
  * @param delivered 返回本次最后一个历史游标
  * @param more 返回是否仍有历史待补齐
- * @return 完整霍尔 JSON；预留内存失败时为空
  * 每次最多返回 50 个时间桶，more 提示继续读取；纪元变化或游标失效时从现存最早数据重新分页
  * 只读取主循环缓存，不在 HTTP 回调中采样；传输年龄相对 now_ms，毫秒和游标回绕均按无符号差值处理
  */
-static String hall_json(bool has_cursor, uint32_t requested_epoch, uint32_t requested_cursor,
-                        uint32_t &epoch, uint32_t &delivered, bool &more) {
+static void hall_json(JsonObject out, const bool has_cursor, const uint32_t requested_epoch,
+                      const uint32_t requested_cursor, uint32_t &epoch, uint32_t &delivered, bool &more) {
     const HallHistoryInfo info = hall_sensor_history_info();
     const HallDetectionStatus detection = hall_sensor_detection_status();
     const HallDetectionEvent event = hall_sensor_last_event();
@@ -1752,57 +1799,51 @@ static String hall_json(bool has_cursor, uint32_t requested_epoch, uint32_t requ
     epoch = info.epoch;
     delivered = count ? first + count - 1u : info.cursor;
     more = remaining > count;
-    HallChannelStatus channels[IO_CONFIG_MAX_CHANNELS];
-    unsigned configured = 0;
+    out["epoch"] = info.epoch;
+    out["cursor"] = delivered;
+    out["reset"] = reset;
+    out["more"] = more;
+    out["interval_ms"] = HALL_HISTORY_INTERVAL_MS;
+    out["now_ms"] = info.now_ms;
+    JsonObject ev = out["event"].to<JsonObject>();
+    ev["sequence"] = event.sequence;
+    ev["channel"] = event.channel;
+    ev["type"] = event.type;
+    JsonArray list = out["channels"].to<JsonArray>();
     for (int channel = 0; channel < info.channels; ++channel) {
-        channels[channel] = hall_sensor_status(channel);
-        if (channels[channel].configured) ++configured;
-    }
-    String j;
-    if (!j.reserve(384u + info.channels * 320u + configured * count * 28u)) return String();
-    j += "{\"epoch\":" + String(info.epoch) + ",\"cursor\":" + String(delivered) +
-        ",\"reset\":" + String(reset ? "true" : "false") +
-        ",\"more\":" + String(remaining > count ? "true" : "false") +
-        ",\"interval_ms\":" + String(HALL_HISTORY_INTERVAL_MS) +
-        ",\"now_ms\":" + String(info.now_ms) +
-        R"(,"event":{"sequence":)" + String(event.sequence) + ",\"channel\":" + String(event.channel) +
-        R"(,"type":")" + String(event.type) + R"("},"channels":[)";
-    for (int channel = 0; channel < info.channels; ++channel) {
-        if (channel) j += ',';
-        const auto &status = channels[channel];
-        j += "{\"channel\":" + String(channel) + ",\"pin\":" + String(status.pin) + ",\"raw\":";
-        append_hall_value(j, status.valid, status.raw);
-        j += ",\"min\":"; append_hall_value(j, status.statistics_valid, status.minimum);
-        j += ",\"max\":"; append_hall_value(j, status.statistics_valid, status.maximum);
-        j += ",\"avg\":"; append_hall_value(j, status.statistics_valid, status.average);
-        j += ",\"avg_1s\":"; append_hall_value(j, status.average_1s != HALL_INVALID_VALUE, status.average_1s);
-        j += ",\"avg_5s\":"; append_hall_value(j, status.average_5s != HALL_INVALID_VALUE, status.average_5s);
-        j += ",\"detection\":{";
-        append_hall_detection_config(j, HALL_DETECTION[channel]);
+        const HallChannelStatus status = hall_sensor_status(channel);
+        JsonObject item = list.add<JsonObject>();
+        item["channel"] = channel;
+        item["pin"] = status.pin;
+        set_hall_value(item, "raw", status.valid, status.raw);
+        set_hall_value(item, "min", status.statistics_valid, status.minimum);
+        set_hall_value(item, "max", status.statistics_valid, status.maximum);
+        set_hall_value(item, "avg", status.statistics_valid, status.average);
+        set_hall_value(item, "avg_1s", status.average_1s != HALL_INVALID_VALUE, status.average_1s);
+        set_hall_value(item, "avg_5s", status.average_5s != HALL_INVALID_VALUE, status.average_5s);
+        JsonObject det = item["detection"].to<JsonObject>();
+        write_hall_detection(det, HALL_DETECTION[channel]);
         const bool monitored = detection.channel == channel;
         const char *state = monitored ? detection.state :
             current.channel == channel && strcmp(current.state, "pending") == 0 ? "pending" : "inactive";
-        j += R"(,"state":")" + String(state) + R"(","idle_ms":)" + String(monitored ? detection.idle_ms : 0u) + "}";
-        j += ",\"points\":[";
+        det["state"] = state;
+        det["idle_ms"] = monitored ? detection.idle_ms : 0u;
+        JsonArray points = item["points"].to<JsonArray>();
         if (status.configured) {
             for (uint32_t offset = 0; offset < count; ++offset) {
-                if (offset) j += ',';
                 const uint32_t cursor = first + offset;
                 HallHistoryPoint point = {};
                 const bool valid = hall_sensor_history_point(channel, cursor, point) &&
                                    point.average != HALL_INVALID_VALUE;
                 const uint32_t age = info.now_ms - info.end_ms +
                                      (info.cursor - cursor) * HALL_HISTORY_INTERVAL_MS;
-                j += '['; j += String(age); j += ',';
-                append_hall_value(j, valid, point.average); j += ',';
-                append_hall_value(j, valid, point.minimum); j += ',';
-                append_hall_value(j, valid, point.maximum); j += ']';
+                JsonArray entry = points.add<JsonArray>();
+                entry.add(age);
+                if (valid) { entry.add(point.average); entry.add(point.minimum); entry.add(point.maximum); }
+                else { entry.add(nullptr); entry.add(nullptr); entry.add(nullptr); }
             }
         }
-        j += "]}";
     }
-    j += "]}";
-    return j;
 }
 
 /**
@@ -1819,10 +1860,13 @@ static void handle_hall() {
     }
     uint32_t delivered = 0, response_epoch = 0;
     bool more = false;
-    const String json = hall_json(has_cursor, epoch, cursor, response_epoch, delivered, more);
+    JsonDocument doc;
+    hall_json(doc.to<JsonObject>(), has_cursor, epoch, cursor, response_epoch, delivered, more);
+    String json;
+    const bool ok = Json::write(doc, json);
     server.sendHeader("Cache-Control", "no-store");
-    server.send(json.isEmpty() ? 503 : 200, "application/json",
-                json.isEmpty() ? "{\"ok\":false,\"msg\":\"可用内存不足，请稍后重试\"}" : json);
+    server.send(ok ? 200 : 503, "application/json",
+                ok ? json : "{\"ok\":false,\"msg\":\"可用内存不足，请稍后重试\"}");
 }
 
 // ------------------------------ 霍尔 end ------------------------------
@@ -1903,10 +1947,16 @@ static void ota_progress_begin() {
  */
 static void ota_progress(const char *stage, const String &msg, const size_t loaded = 0, const size_t total = 0) {
     if (!g_ota_streaming || !server.client().connected()) return;
-    String j = R"({"event":"progress","stage":")" + String(stage) + R"(","msg":")" + Json::escape(msg.c_str());
-    j += R"(","source":")" + Json::escape(g_ota_progress_source.c_str()) + "\"";
-    j += ",\"loaded\":" + String(static_cast<unsigned long>(loaded));
-    j += ",\"total\":" + String(static_cast<unsigned long>(total)) + "}\n";
+    JsonDocument doc;
+    doc["event"] = "progress";
+    doc["stage"] = stage;
+    doc["msg"] = msg;
+    doc["source"] = g_ota_progress_source;
+    doc["loaded"] = static_cast<unsigned long>(loaded);
+    doc["total"] = static_cast<unsigned long>(total);
+    String j;
+    Json::write(doc, j);
+    j += '\n';
     server.sendContent(j);
     hal_watchdog_feed();
 }
@@ -1922,8 +1972,12 @@ static void ota_manifest_progress(const bool background, const char *stage, cons
         ota_progress(stage, msg);
         return;
     }
-    String progress = R"({"stage":")" + String(stage) + R"(","msg":")" + Json::escape(msg.c_str());
-    progress += R"(","source":")" + Json::escape(g_ota_progress_source.c_str()) + "\"}";
+    JsonDocument doc;
+    doc["stage"] = stage;
+    doc["msg"] = msg;
+    doc["source"] = g_ota_progress_source;
+    String progress;
+    Json::write(doc, progress);
     xSemaphoreTake(ota_check_mutex, portMAX_DELAY);
     ota_check.progress = std::move(progress);
     xSemaphoreGive(ota_check_mutex);
@@ -2033,7 +2087,8 @@ static bool version_valid(const String &v) {
 static void ota_log_tls_heap(const char *stage) {
     const TlsHeap heap;
     LOG_MAIN("[ota] TLS 内存（%s）: free=%lu, largest=%lu 字节", stage,
-             static_cast<unsigned long>(heap.free_bytes), static_cast<unsigned long>(heap.largest_block));
+             static_cast<unsigned long>(heap.info.total_free_bytes),
+             static_cast<unsigned long>(heap.info.largest_free_block));
 }
 
 /**
@@ -2049,11 +2104,12 @@ static bool ota_tls_memory_preflight(const String &url, String &err, const char 
 
     const TlsHeap heap;
     LOG_MAIN("[ota] TLS 内存预检（%s）: free=%lu, largest=%lu 字节", resource,
-             static_cast<unsigned long>(heap.free_bytes), static_cast<unsigned long>(heap.largest_block));
+             static_cast<unsigned long>(heap.info.total_free_bytes),
+             static_cast<unsigned long>(heap.info.largest_free_block));
     if (heap.ready()) return true;
 
-    err = String("内存预检未通过（空闲 ") + String(static_cast<unsigned long>(heap.free_bytes)) +
-          " 字节，最大连续块 " + String(static_cast<unsigned long>(heap.largest_block)) + " 字节），暂不启动 HTTPS";
+    err = String("内存预检未通过（空闲 ") + String(static_cast<unsigned long>(heap.info.total_free_bytes)) +
+          " 字节，最大连续块 " + String(static_cast<unsigned long>(heap.info.largest_free_block)) + " 字节），暂不启动 HTTPS";
     return false;
 }
 
@@ -2199,18 +2255,18 @@ static bool ota_fetch_manifest_from(const String &base, const int source, String
     if (!ota_http_get(base + "/manifest.json", body, err, background)) return false;
     ota_manifest_progress(background, "manifest", "正在解析版本清单并核对板型");
 
-    const auto manifest = Json::parse(body.c_str(), body.length());
-    const cJSON *target = Json::item(manifest.get(), FW_TARGET);
-    if (!cJSON_IsObject(target)) {
+    JsonDocument manifest;
+    Json::parse(manifest, body.c_str(), body.length());
+    const JsonVariantConst target = manifest[FW_TARGET];
+    if (!target.is<JsonObjectConst>()) {
         err = "清单里没有 " + String(FW_TARGET) + " 对应的固件";
         return false;
     }
 
-    Json::read_string(target, "url", g_ota_url);
-    Json::read_string(target, "md5", g_ota_md5);
-    Json::read_string(target, "version", g_ota_ver);
-    const cJSON *notes = Json::item(target, "notes");
-    if (notes && !Json::read_string(target, "notes", g_ota_notes)) {
+    Json::string(target, "url", g_ota_url);
+    Json::string(target, "md5", g_ota_md5);
+    Json::string(target, "version", g_ota_ver);
+    if (Json::has(target, "notes") && !Json::string(target, "notes", g_ota_notes)) {
         err = "当前板型清单中的 notes 无效";
         return false;
     }
@@ -2234,7 +2290,7 @@ static bool ota_fetch_manifest_from(const String &base, const int source, String
     }
 
     uint32_t size = 0;
-    if (Json::item(target, "size") && !Json::read_uint(target, "size", size)) {
+    if (Json::has(target, "size") && !Json::uint(target, "size", size)) {
         err = "当前板型清单中的 size 无效";
         return false;
     }
@@ -2339,17 +2395,18 @@ static void ota_check_worker(void *arg) {
             result = ota_json_err(err);
         } else {
             const bool has = version_newer(g_ota_ver, String(FW_VERSION));
-            result.reserve(320);
-            result = "{\"ok\":true";
-            result += R"(,"current":")" + String(FW_VERSION) + "\"";
-            result += R"(,"target":")" + String(FW_TARGET) + "\"";
-            result += R"(,"source":")" + String(g_ota_source >= 0 ? OTA_SOURCE_NAMES[g_ota_source] : "自定义") + "\"";
-            result += R"(,"latest":")" + Json::escape(g_ota_ver.c_str()) + "\"";
-            result += ",\"has_update\":" + String(has ? "true" : "false");
-            result += R"(,"notes":")" + Json::escape(g_ota_notes.c_str()) + "\"";
-            result += ",\"size\":" + String(static_cast<unsigned long>(g_ota_size));
-            result += R"(,"md5":")" + Json::escape(g_ota_md5.c_str()) + "\"";
-            result += R"(,"url":")" + Json::escape(g_ota_url.c_str()) + "\"}";
+            JsonDocument doc;
+            doc["ok"] = true;
+            doc["current"] = FW_VERSION;
+            doc["target"] = FW_TARGET;
+            doc["source"] = g_ota_source >= 0 ? OTA_SOURCE_NAMES[g_ota_source] : "自定义";
+            doc["latest"] = g_ota_ver;
+            doc["has_update"] = has;
+            doc["notes"] = g_ota_notes;
+            doc["size"] = static_cast<unsigned long>(g_ota_size);
+            doc["md5"] = g_ota_md5;
+            doc["url"] = g_ota_url;
+            Json::write(doc, result);
             LOG_MAIN("[ota] 检查更新: 本机 %s, 服务器 %s, %s", FW_VERSION, g_ota_ver.c_str(),
                      has ? "有新版" : "已是最新");
         }
@@ -2375,10 +2432,14 @@ static void ota_check_send_status() {
                        (server.method() != HTTP_GET || server.arg("id") == String(ota_check.id));
     String response;
     if (valid) {
-        response = R"({"ok":true,"id":)" + String(ota_check.id);
-        response += ",\"running\":" + String(ota_check.running ? "true" : "false");
-        response += ",\"progress\":" + ota_check.progress;
-        response += ",\"result\":" + (ota_check.result.length() ? ota_check.result : String("null")) + "}";
+        JsonDocument doc;
+        doc["ok"] = true;
+        doc["id"] = ota_check.id;
+        doc["running"] = ota_check.running;
+        doc["progress"] = serialized(ota_check.progress.c_str());
+        if (ota_check.result.length()) doc["result"] = serialized(ota_check.result.c_str());
+        else doc["result"] = nullptr;
+        Json::write(doc, response);
     }
     xSemaphoreGive(ota_check_mutex);
     server.send(valid ? 200 : 409, "application/json",
@@ -2620,9 +2681,15 @@ static void handle_ota_pull() {
 
     LOG_MAIN("[ota] 更新成功（%lu ms），重启", static_cast<unsigned long>(millis() - t0));
     ota_progress("reboot", "固件校验通过，准备重启设备");
-    ota_send_result(200,
-                R"({"ok":true,"version":")" + Json::escape(g_ota_ver.c_str()) + "\",\"msg\":\"已更新到 " + Json::escape(g_ota_ver.c_str()) +
-                    "，设备即将重启\"}");
+    {
+        JsonDocument doc;
+        doc["ok"] = true;
+        doc["version"] = g_ota_ver;
+        doc["msg"] = String("已更新到 ") + g_ota_ver + "，设备即将重启";
+        String body;
+        Json::write(doc, body);
+        ota_send_result(200, body);
+    }
     delay(1000);
     ESP.restart();
 }
@@ -2705,24 +2772,25 @@ static void handle_ota_upload_done() {
 // ------------------------------ ota end ------------------------------
 
 /**
- * 把传感器读数格式化为 JSON 数字
+ * 写入传感器读数字段，无效时写入 null
+ * @param out 目标 JSON 对象
+ * @param key 字段名
  * @param valid 读数是否有效
  * @param value 读数值
- * @param digits 小数位数
- * @return JSON 数字文本；无效时返回 null
  * 网页据此区分“未检测到/读取失败”和真实的 0 值
  */
-static String sensor_json_value(const bool valid,const float value,const int digits) {
-    return valid ? String(value, digits) : String("null");
+static void add_sensor_json(JsonObject out, const char *key, const bool valid, const float value) {
+    if (valid) out[key] = Json::round(value, 2);
+    else out[key] = nullptr;
 }
 
 /**
- * 向状态或配网响应追加 STA 的首选 IPv6 地址，未取得的地址返回空串
- * @param json 尚未闭合的 JSON 对象
+ * 向状态或配网响应写入 STA 的首选 IPv6 地址，未取得的地址返回空串
+ * @param out 目标 JSON 对象
  * @param connected 是否已连接目标 WiFi，热点状态和断线期间不返回旧地址
  * 优先显示全局地址，其次为唯一本地地址（ULA），链路本地地址单独提供且不带设备端网卡编号
  */
-static void append_sta_ipv6(String &json, const bool connected) {
+static void append_sta_ipv6(JsonObject out, const bool connected) {
 #if CONFIG_LWIP_IPV6
     char ipv6[INET6_ADDRSTRLEN] = {};
     char link_local[INET6_ADDRSTRLEN] = {};
@@ -2737,19 +2805,17 @@ static void append_sta_ipv6(String &json, const bool connected) {
                 inet_ntop(AF_INET6, addresses[i].addr, ipv6, sizeof(ipv6));
         }
     }
-    json += R"(,"ipv6":")";
-    json += ipv6;
-    json += R"(","ipv6_link_local":")";
-    json += link_local;
-    json += '"';
+    out["ipv6"] = ipv6;
+    out["ipv6_link_local"] = link_local;
 #else
-    json += R"(,"ipv6":"","ipv6_link_local":"")";
+    out["ipv6"] = "";
+    out["ipv6_link_local"] = "";
 #endif
 }
 
 /**
- * 生成运行状态快照，供 HTTP 与 WebSocket 共用
- * @return 完整状态 JSON；预留内存失败时为空
+ * 向 JSON 对象写入运行状态快照，供 HTTP 与 WebSocket 共用
+ * @param out 接收状态字段的 JSON 对象
  * 汇总 WiFi、项目、总线、局域网换料、HA 阶段、有效当前通道、电机、耗材和传感器；五通压下状态、时长及暂停进度只读取主循环缓存
  * wifi_connected 表示设备实际的 WiFi STA 连接状态，ip 保持 IPv4，ipv6 和 ipv6_link_local 随地址分配更新
  * mdns 保留配置名称，mdns_active 返回重名避让后的实际名称，离线或尚未读取时为空
@@ -2758,137 +2824,131 @@ static void append_sta_ipv6(String &json, const bool connected) {
  * filament_alpha 按相同顺序返回 0-255 的 A 分量，0 为完全透明，255 为不透明
  * buffer_switch 按通道返回缓冲微动状态：-2 未配置，-1 输入不可用或等待采样，0 恢复，1 触发
  * buffer_timeout 按通道返回缓冲补料超时标记：1 已超时停车等待电平恢复，0 正常
+ * 未配置的 HA、局域网和 I2C 只保留启用标记，空闲电机只输出空对象，减少每秒推送体积
  */
-static String status_json() {
+static void status_json(JsonObject out) {
     const bool wifi_connected = WiFi.status() == WL_CONNECTED;
-    IPAddress ip = ap_mode ? WiFi.softAPIP() : WiFi.localIP();
-
-    String j;
-    if (!j.reserve(3200)) return String();
-    j  = R"({"mode":")" + String(ap_mode ? "AP" : "STA") + "\"";
-    j += wifi_connected ? ",\"wifi_connected\":true" : ",\"wifi_connected\":false";
-    j += R"(,"ip":")" + ip.toString() + "\"";
-    append_sta_ipv6(j, wifi_connected && !ap_mode);
-    j += R"(,"ssid":")" + Json::escape(ap_mode ? "" : sta_ssid) + "\"";
-    j += R"(,"mdns":")" + Json::escape(mdns_name) + "\"";
-    j += R"(,"mdns_active":")" + Json::escape(mdns_active_name) + "\"";
-    j += wifi_led_enabled ? ",\"wifi_led_enabled\":true" : ",\"wifi_led_enabled\":false";
-    j += ",\"rssi\":" + String(ap_mode ? 0 : WiFi.RSSI());
-    j += R"(,"mac":")" + WiFi.macAddress() + "\"";
-    j += ",\"uptime\":" + String(millis() / 1000);
-    j += ",\"heap\":" + String(ESP.getFreeHeap());
-    j += ",\"heap_total\":" + String(ESP.getHeapSize());
-    j += R"(,"chip":")" + String(ESP.getChipModel()) + "\"";
-    j += R"(,"project":")" + String(project_preset_match(settings_snapshot())) + "\"";
-    j += ",\"rs485\":" + String(RS485_MODE);
+    const IPAddress ip = ap_mode ? WiFi.softAPIP() : WiFi.localIP();
+    out["mode"] = ap_mode ? "AP" : "STA";
+    out["wifi_connected"] = wifi_connected;
+    out["ip"] = ip.toString();
+    append_sta_ipv6(out, wifi_connected && !ap_mode);
+    out["ssid"] = ap_mode ? "" : sta_ssid;
+    out["mdns"] = mdns_name;
+    out["mdns_active"] = mdns_active_name;
+    out["wifi_led_enabled"] = wifi_led_enabled;
+    out["rssi"] = ap_mode ? 0 : WiFi.RSSI();
+    out["mac"] = WiFi.macAddress();
+    out["uptime"] = millis() / 1000;
+    // 一次读取即可得到空闲量和总堆大小
+    multi_heap_info_t heap_info{};
+    heap_caps_get_info(&heap_info, MALLOC_CAP_INTERNAL);
+    out["heap"] = static_cast<uint32_t>(heap_info.total_free_bytes);
+    out["heap_total"] = static_cast<uint32_t>(heap_info.total_free_bytes + heap_info.total_allocated_bytes);
+    out["chip"] = ESP.getChipModel();
+    out["project"] = project_preset_match(settings_snapshot());
+    out["rs485"] = RS485_MODE;
     const auto [test_state, test_sent, test_total] = BambuBus_rs485_test_status();
-    j += R"(,"bus":{"rx":)" + String(BUS_RX) + ",\"tx\":" + String(BUS_TX) + ",\"de\":" + String(BUS_DE) +
-         R"(,"test":{"state":")" + test_state + "\",\"sent\":" + String(test_sent) + ",\"total\":" + String(test_total) + "}}";
-    j += ",\"buslog\":" + String(BUS_LOG_ENABLE);
-    j += ",\"ams\":" + String(AMS_COUNT);
-    j += ",\"channels\":" + String(BMCU_motor_count());
-    j += ",\"cm\":[";
-    for (int i = 0; i < BMCU_motor_count(); i++) { if (i) j += ','; j += String(CHANNEL_MODE[i]); }
-    j += ']';
-    j += ",\"maxams\":" + String(BMCU_max_ams_count());
-    j += ",\"printer\":" + String(BambuBus_printer_status());
-    append_ha_status(j);
-    const auto [connected, paired, busy, fault, current_channel, target_channel, age_ms, state, error] = lan_ams_status();
-    j += R"(,"lan_ams":{"enabled":)" + String(lan_ams_enabled() ? "true" : "false") +
-         ",\"connected\":" + String(connected ? "true" : "false") +
-         ",\"paired\":" + String(paired ? "true" : "false") +
-         ",\"busy\":" + String(busy ? "true" : "false") +
-         ",\"fault\":" + String(fault ? "true" : "false") +
-         ",\"current_channel\":" + String(current_channel) +
-         ",\"target_channel\":" + String(target_channel) +
-         ",\"age_ms\":" + String(age_ms == UINT32_MAX ? -1 : static_cast<int32_t>(age_ms)) +
-         R"(,"state":")" + Json::escape(state) + R"(","error":")" + Json::escape(error) + "\"}";
-    const auto current = BambuBus_current_channel_status();
-    j += ",\"current_channel\":" + String(current.channel) +
-         R"(,"current_channel_state":")" + String(current.state) + "\"";
-    j += ",\"bus_fault\":" + String(BMCU_printer_bus_fault() ? "true" : "false");
-    j += ",\"bus_rx_errors\":" + String(BambuBus_rx_error_count());
-    j += ",\"bus_rx_dropped\":" + String(BambuBus_rx_dropped_count());
-    const uint32_t packet_age = BambuBus_last_valid_packet_age_ms();
-    j += ",\"bus_last_valid_age_ms\":" +
-         String(packet_age == UINT32_MAX ? -1 : static_cast<int32_t>(packet_age));
-    j += ",\"motor_limit\":" + String(BMCU_motor_limit());
-    j += ",\"clutch_enabled\":" + String(IO_CONFIG.clutch_enabled ? "true" : "false");
-    j += ",\"motor_running\":" + String(BMCU_running_count());
-    const auto switch_pause = BMCU_total_switch_pause_status();
-    j += R"(,"total_switch":{"pin":)" + String(IO_CONFIG.switch_pin) +
-         ",\"active_level\":" + String(TOTAL_SWITCH_ACTIVE_LEVEL) +
-         ",\"pressed\":" + String(BMCU_total_switch_state()) +
-         ",\"pressed_elapsed_s\":" + String(BMCU_total_switch_pressed_elapsed_s()) +
-         ",\"pause_elapsed_s\":" + String(switch_pause.elapsed_s) +
-         ",\"pause_timeout_s\":" + String(switch_pause.timeout_s) + "}";
-    j += ",\"motors\":[";
-    for (int i = 0; i < BMCU_motor_count(); i++) {
-        if (i) j += ',';
-        auto [direction, source, remaining_ms, queue_position, queued_direction, queued_source] = BMCU_motor_status(i);
-        j += "{\"dir\":" + String(direction) + ",\"source\":" + String(static_cast<int>(source)) +
-             ",\"remaining_ms\":" + String(remaining_ms) + ",\"queue_position\":" + String(queue_position) +
-             ",\"queued_dir\":" + String(queued_direction) + ",\"queued_source\":" + String(queued_source) + "}";
+    JsonObject bus = out["bus"].to<JsonObject>();
+    bus["rx"] = BUS_RX;
+    bus["tx"] = BUS_TX;
+    bus["de"] = BUS_DE;
+    JsonObject test = bus["test"].to<JsonObject>();
+    test["state"] = test_state;
+    test["sent"] = test_sent;
+    test["total"] = test_total;
+    out["buslog"] = BUS_LOG_ENABLE;
+    out["channels"] = BMCU_motor_count();
+    JsonArray cm = out["cm"].to<JsonArray>();
+    for (int i = 0; i < BMCU_motor_count(); i++) cm.add(CHANNEL_MODE[i]);
+    out["printer"] = BambuBus_printer_status();
+    append_ha_status(out);
+    const LanAmsStatus lan = lan_ams_status();
+    const bool lan_enabled = lan_ams_enabled();
+    JsonObject lan_out = out["lan_ams"].to<JsonObject>();
+    lan_out["enabled"] = lan_enabled;
+    if (lan_enabled) {
+        lan_out["connected"] = lan.connected;
+        lan_out["paired"] = lan.paired;
+        lan_out["busy"] = lan.busy;
+        lan_out["current_channel"] = lan.current_channel;
+        lan_out["target_channel"] = lan.target_channel;
+        lan_out["age_ms"] = lan.age_ms == UINT32_MAX ? -1 : static_cast<int32_t>(lan.age_ms);
+        lan_out["state"] = lan.state;
+        lan_out["error"] = lan.error;
     }
-    j += ']';
+    const auto [channel, state] = BambuBus_current_channel_status();
+    out["current_channel"] = channel;
+    out["current_channel_state"] = state;
+    out["motor_limit"] = BMCU_motor_limit();
+    out["motor_running"] = BMCU_running_count();
+    const auto [elapsed_s, timeout_s] = BMCU_total_switch_pause_status();
+    JsonObject total_switch = out["total_switch"].to<JsonObject>();
+    total_switch["pin"] = IO_CONFIG.switch_pin;
+    total_switch["active_level"] = TOTAL_SWITCH_ACTIVE_LEVEL;
+    total_switch["pressed"] = BMCU_total_switch_state();
+    total_switch["pressed_elapsed_s"] = BMCU_total_switch_pressed_elapsed_s();
+    total_switch["pause_elapsed_s"] = elapsed_s;
+    total_switch["pause_timeout_s"] = timeout_s;
+    JsonArray motors = out["motors"].to<JsonArray>();
+    for (int i = 0; i < BMCU_motor_count(); i++) {
+        const auto [direction, source, remaining_ms, queue_position, queued_direction, queued_source] = BMCU_motor_status(i);
+        JsonObject motor = motors.add<JsonObject>();
+        if (direction) {
+            motor["dir"] = direction;
+            motor["source"] = static_cast<int>(source);
+            motor["remaining_ms"] = remaining_ms;
+        }
+        if (queue_position) {
+            motor["queue_position"] = queue_position;
+            motor["queued_dir"] = queued_direction;
+            motor["queued_source"] = static_cast<int>(queued_source);
+        }
+    }
     // 每个通道的微动开关状态：1=有料 0=无料 -1=该通道没有微动开关
-    j += ",\"fl\":[";
-    for (int i = 0; i < BMCU_motor_count(); i++) {
-        if (i) j += ',';
-        j += String(BMCU_channel_filament_state(i));
-    }
-    j += "]";
-    j += ",\"buffer_switch\":[";
-    for (int i = 0; i < BMCU_motor_count(); i++) {
-        if (i) j += ',';
-        j += String(IO_CONFIG.buffer_switch[i] == PIN_NONE ? -2 : BMCU_buffer_switch_state(i));
-    }
-    j += "],\"buffer_timeout\":[";
-    for (int i = 0; i < BMCU_motor_count(); i++) {
-        if (i) j += ',';
-        j += String(BMCU_buffer_switch_timeout(i));
-    }
-    j += "]";
-    j += ",\"filament_colors\":[";
+    JsonArray fl = out["fl"].to<JsonArray>();
+    for (int i = 0; i < BMCU_motor_count(); i++) fl.add(BMCU_channel_filament_state(i));
+    JsonArray buffer_switch = out["buffer_switch"].to<JsonArray>();
+    for (int i = 0; i < BMCU_motor_count(); i++)
+        buffer_switch.add(IO_CONFIG.buffer_switch[i] == PIN_NONE ? -2 : BMCU_buffer_switch_state(i));
+    JsonArray buffer_timeout = out["buffer_timeout"].to<JsonArray>();
+    for (int i = 0; i < BMCU_motor_count(); i++) buffer_timeout.add(BMCU_buffer_switch_timeout(i));
+    JsonArray filament_colors = out["filament_colors"].to<JsonArray>();
     for (int i = 0; i < active_channel_count(); i++) {
-        if (i) j += ',';
         char color[8];
         snprintf(color, sizeof(color), "#%02X%02X%02X",
                  get_filament_color_R(i), get_filament_color_G(i), get_filament_color_B(i));
-        j += '"'; j += color; j += '"';
+        filament_colors.add(color);
     }
-    j += ']';
-    j += ",\"filament_alpha\":[";
-    for (int i = 0; i < active_channel_count(); i++) {
-        if (i) j += ',';
-        j += String(get_filament_color_A(i));
-    }
-    j += ']';
-    j += ",\"maintenance\":" + String(BMCU_can_maintain() ? "true" : "false");
-    j += ",\"manual\":" + String(BMCU_manual_active() ? "true" : "false");
-    j += ",\"cli\":" + String(WiFi.softAPgetStationNum());
-    j += R"(,"version":")" + String(FW_VERSION) + "\"";
-    j += R"(,"target":")" + String(FW_TARGET) + "\"";
-    j += R"(,"build":")" + String(FW_BUILD) + "\"";
-    j += R"(,"otaurl":")" + Json::escape(OTA_URL) + "\"";
-    j += ",\"otanotify\":" + String(OTA_NOTIFY);
-    j += ",\"otasize\":" + String(ESP.getSketchSize());
+    JsonArray filament_alpha = out["filament_alpha"].to<JsonArray>();
+    for (int i = 0; i < active_channel_count(); i++) filament_alpha.add(get_filament_color_A(i));
+    out["maintenance"] = BMCU_can_maintain();
+    out["cli"] = WiFi.softAPgetStationNum();
+    out["version"] = FW_VERSION;
+    out["target"] = FW_TARGET;
+    out["build"] = FW_BUILD;
+    out["otaurl"] = OTA_URL;
+    out["otanotify"] = OTA_NOTIFY;
+    const bool i2c_configured = i2c_bus_configured();
     const auto &[aht20_online, aht20_valid, bmp280_online, bmp280_valid, temperature_c, humidity_pct, bmp_temperature_c, pressure_hpa] = env_sensor_status();
-    j += R"(,"i2c":{"configured":)" + String(i2c_bus_configured() ? "true" : "false") +
-         ",\"pcf\":" + String(PCF8575_is_online() ? "true" : "false") + ",\"pcf_devices\":[";
-    for (uint8_t device = 0; device < PCF8575_DEVICE_COUNT; ++device) {
-        if (device) j += ',';
-        j += "{\"address\":" + String(PCF8575_ADDR + device) +
-             ",\"online\":" + String(PCF8575_is_online(device) ? "true" : "false") + "}";
+    JsonObject i2c = out["i2c"].to<JsonObject>();
+    i2c["configured"] = i2c_configured;
+    if (i2c_configured) {
+        i2c["pcf"] = PCF8575_is_online();
+        JsonArray pcf_devices = i2c["pcf_devices"].to<JsonArray>();
+        for (uint8_t device = 0; device < PCF8575_DEVICE_COUNT; ++device) {
+            JsonObject entry = pcf_devices.add<JsonObject>();
+            entry["address"] = PCF8575_ADDR + device;
+            entry["online"] = PCF8575_is_online(device);
+        }
+        i2c["aht20"] = aht20_online;
+        i2c["bmp280"] = bmp280_online;
     }
-    j += "],\"aht20\":" + String(aht20_online ? "true" : "false") +
-         ",\"bmp280\":" + String(bmp280_online ? "true" : "false") + "}";
-    j += R"(,"env":{"aht_temp":)" + sensor_json_value(aht20_online && aht20_valid, temperature_c, 2) +
-         ",\"humidity\":" + sensor_json_value(aht20_online && aht20_valid, humidity_pct, 2) +
-         ",\"bmp_temp\":" + sensor_json_value(bmp280_online && bmp280_valid, bmp_temperature_c, 2) +
-         ",\"pressure\":" + sensor_json_value(bmp280_online && bmp280_valid, pressure_hpa, 2) + "}";
-    j += "}";
-    return j;
+    JsonObject env = out["env"].to<JsonObject>();
+    add_sensor_json(env, "aht_temp", aht20_online && aht20_valid, temperature_c);
+    add_sensor_json(env, "humidity", aht20_online && aht20_valid, humidity_pct);
+    add_sensor_json(env, "bmp_temp", bmp280_online && bmp280_valid, bmp_temperature_c);
+    add_sensor_json(env, "pressure", bmp280_online && bmp280_valid, pressure_hpa);
 }
 
 // ------------------------------ WebSocket start ------------------------------
@@ -2926,14 +2986,13 @@ namespace {
     struct WsSend {
         uint8_t slot{};
         WsSession session;
-        String payload;
+        String payload;       // 独立正文，shared 为 true 时忽略
+        bool shared = false;  // true 表示发送主循环复用的 ws_tx
     };
 }
 static WsSession ws_sessions[WS_CLIENTS];
 static WsClient ws_clients[WS_CLIENTS];
-static String ws_status_cache;
-static uint32_t ws_status_ms = 0;
-static bool ws_status_dirty = true;
+static String ws_tx;          // 主循环写入、网络任务发送的共享正文，复用容量避免每秒重新分配
 
 /**
  * 复制网络任务维护的连接身份
@@ -2988,8 +3047,8 @@ static int ws_socket_send(const httpd_handle_t handle,const int fd, const char *
  * @param value 返回完整的 32 位整数
  * @return 字段为 0..UINT32_MAX 整数时返回 true
  */
-static bool ws_read_uint(const cJSON *json, const char *name, uint32_t &value) {
-    return Json::read_uint(json, name, value);
+static bool ws_read_uint(const JsonVariantConst json, const char *name, uint32_t &value) {
+    return Json::uint(json, name, value);
 }
 
 /**
@@ -2998,9 +3057,15 @@ static bool ws_read_uint(const cJSON *json, const char *name, uint32_t &value) {
  */
 static void handle_ws_token() {
     server.sendHeader("Cache-Control", "no-store");
-    server.send(ws_server ? 200 : 503, "application/json", ws_server
-                ? String(R"({"token":")") + ws_token + "\"}"
-                : String("{\"ok\":false,\"msg\":\"WebSocket 尚未启动\"}"));
+    if (!ws_server) {
+        server.send(503, "application/json", "{\"ok\":false,\"msg\":\"WebSocket 尚未启动\"}");
+        return;
+    }
+    JsonDocument doc;
+    doc["token"] = ws_token;
+    String body;
+    Json::write(doc, body);
+    server.send(200, "application/json", body);
 }
 
 /**
@@ -3043,12 +3108,12 @@ static esp_err_t handle_ws(httpd_req_t *request) {
     char payload[193] = {};
     frame.payload = reinterpret_cast<uint8_t *>(payload);
     if (httpd_ws_recv_frame(request, &frame, sizeof(payload) - 1) != ESP_OK) return ESP_FAIL;
-    auto json = Json::parse(payload, frame.len);
+    JsonDocument json;
     String type;
-    bool valid = Json::read_string(json.get(), "type", type);
+    bool valid = Json::parse(json, payload, frame.len) && Json::string(json, "type", type);
     if (!session->authenticated) {
         String token;
-        valid = valid && type == "hello" && Json::read_string(json.get(), "token", token) && token == ws_token;
+        valid = valid && type == "hello" && Json::string(json, "token", token) && token == ws_token;
         if (!valid) return ESP_FAIL;
         portENTER_CRITICAL(&ws_lock);
         session->authenticated = true;
@@ -3060,24 +3125,23 @@ static esp_err_t handle_ws(httpd_req_t *request) {
     event.generation = session->generation;
     if (valid && type == "ack") {
         event.type = WsEventType::Ack;
-        valid = ws_read_uint(json.get(), "seq", event.id) && event.id != 0;
+        valid = ws_read_uint(json, "seq", event.id) && event.id != 0;
     } else if (valid && type == "status") {
         event.type = WsEventType::Status;
-        valid = ws_read_uint(json.get(), "id", event.id) && event.id != 0;
+        valid = ws_read_uint(json, "id", event.id) && event.id != 0;
     } else if (valid && type == "hall") {
         event.type = WsEventType::Hall;
-        event.has_cursor = Json::item(json.get(), "cursor") != nullptr;
-        valid = ws_read_uint(json.get(), "id", event.id) &&
-                event.has_cursor == (Json::item(json.get(), "epoch") != nullptr) &&
-                (!event.has_cursor || (ws_read_uint(json.get(), "epoch", event.epoch) && ws_read_uint(json.get(), "cursor", event.cursor)));
+        event.has_cursor = Json::has(json, "cursor");
+        valid = ws_read_uint(json, "id", event.id) &&
+                event.has_cursor == Json::has(json, "epoch") &&
+                (!event.has_cursor || (ws_read_uint(json, "epoch", event.epoch) && ws_read_uint(json, "cursor", event.cursor)));
     } else valid = false;
-    json.reset();
     return valid && xQueueSend(ws_events, &event, 0) == pdTRUE ? ESP_OK : ESP_FAIL;
 }
 
 /**
  * 在 HTTPD 任务中发送快照或关闭指定代次的连接
- * @param argument 独占的发送工作及缓冲区
+ * @param argument 发送工作；正文来自共享 ws_tx 或独立 payload
  * 发送前核对会话身份，描述符复用时丢弃旧工作；空正文表示关闭
  */
 static void ws_send_work(void *argument) {
@@ -3085,10 +3149,11 @@ static void ws_send_work(void *argument) {
     auto &session = ws_sessions[work->slot];
     if (session.fd == work->session.fd && session.generation == work->session.generation &&
         !session.closing && httpd_sess_get_ctx(ws_server, session.fd) == &session) {
+        const String &body = work->shared ? ws_tx : work->payload;
         httpd_ws_frame_t frame = {};
         frame.type = HTTPD_WS_TYPE_TEXT;
-        frame.payload = reinterpret_cast<uint8_t *>(const_cast<char *>(work->payload.c_str()));
-        frame.len = work->payload.length();
+        frame.payload = reinterpret_cast<uint8_t *>(const_cast<char *>(body.c_str()));
+        frame.len = body.length();
         if (frame.len == 0 || httpd_ws_send_frame_async(ws_server, session.fd, &frame) != ESP_OK) {
             portENTER_CRITICAL(&ws_lock);
             session.closing = true;
@@ -3103,19 +3168,21 @@ static void ws_send_work(void *argument) {
 }
 
 /**
- * 向网络任务转交唯一待发送缓冲区
+ * 向网络任务转交待发送正文
  * @param slot 客户端槽号
- * @param payload 发送后转移所有权的正文；空正文表示关闭
+ * @param payload 独立正文，发送后转移所有权；为空指针时发送共享 ws_tx
  * @return 成功入队返回 true，失败后由主循环重试
+ * 正文为空表示关闭连接
  */
-static bool ws_queue_send(const uint8_t slot, String &payload) {
+static bool ws_queue_send(const uint8_t slot, String *payload = nullptr) {
     const WsSession session = ws_session_snapshot(slot);
     if (session.fd < 0 || session.closing || session.generation != ws_clients[slot].generation) return false;
     auto *work = new (std::nothrow) WsSend;
     if (!work) return false;
     work->slot = slot;
     work->session = session;
-    work->payload = std::move(payload);
+    work->shared = payload == nullptr;
+    if (payload) work->payload = std::move(*payload);
     portENTER_CRITICAL(&ws_lock);
     ws_worker_busy = true;
     portEXIT_CRITICAL(&ws_lock);
@@ -3151,7 +3218,7 @@ static bool ws_sync_client(const uint8_t slot,const uint32_t now) {
 /**
  * 在主循环中处理订阅并生成有界的实时快照
  * 每轮最多读取 16 个控制事件、安排一个发送；每客户端最多一帧等待确认
- * 状态每秒刷新且共用快照，霍尔每页最多 50 桶，确认后才推进历史游标
+ * 状态每秒现写并复用 ws_tx，霍尔每页最多 50 桶，确认后才推进历史游标
  */
 static void websocket_run() {
     if (!ws_server) return;
@@ -3166,7 +3233,6 @@ static void websocket_run() {
             client.status_id = event.id;
             client.status_started = now;
             client.status_due = now;
-            ws_status_dirty = true;
         } else if (event.type == WsEventType::Hall) {
             client.hall_id = event.id;
             client.has_cursor = event.has_cursor;
@@ -3193,9 +3259,9 @@ static void websocket_run() {
         next_slot = (next_slot + 1) % WS_CLIENTS;
         if (!ws_sync_client(slot, now)) continue;
         auto &client = ws_clients[slot];
-        String payload;
         if ((client.pending_seq && now - client.pending_since >= 5000u) || now - client.seen_ms >= 10000u) {
-            ws_queue_send(slot, payload);
+            ws_tx.clear();
+            ws_queue_send(slot);
             return;
         }
         if (client.pending_seq) continue;
@@ -3203,34 +3269,37 @@ static void websocket_run() {
         const bool status = client.status_id && static_cast<int32_t>(now - client.status_due) >= 0 &&
                             (!hall || static_cast<int32_t>(client.status_due - client.hall_due) <= 0);
         if (!status && !hall) continue;
-        String hall_data;
-        const String *data;
+        if (++sequence == 0) ++sequence;
+        const uint32_t id = status ? client.status_id : client.hall_id;
         uint32_t epoch = 0, cursor = 0;
         bool more = false;
         if (status) {
-            if (ws_status_dirty || now - ws_status_ms >= 1000u) {
-                ws_status_ms = now;
-                ws_status_cache = status_json();
-                ws_status_dirty = false;
+            JsonDocument doc;
+            doc["type"] = "status";
+            doc["id"] = id;
+            doc["seq"] = sequence;
+            doc["elapsed_ms"] = now - client.status_started;
+            status_json(doc["data"].to<JsonObject>());
+            if (!Json::write(doc, ws_tx)) {
+                ws_tx.clear();
+                ws_queue_send(slot);
+                return;
             }
-            data = &ws_status_cache;
+            if (!ws_queue_send(slot)) return;
         } else {
-            hall_data = hall_json(client.has_cursor, client.epoch, client.cursor, epoch, cursor, more);
-            data = &hall_data;
+            String payload;
+            JsonDocument doc;
+            doc["type"] = "hall";
+            doc["id"] = id;
+            doc["seq"] = sequence;
+            hall_json(doc["data"].to<JsonObject>(), client.has_cursor, client.epoch, client.cursor, epoch, cursor, more);
+            if (!Json::write(doc, payload)) {
+                payload.clear();
+                ws_queue_send(slot, &payload);
+                return;
+            }
+            if (!ws_queue_send(slot, &payload)) return;
         }
-        if (data->isEmpty() || !payload.reserve(data->length() + 128u)) {
-            ws_queue_send(slot, payload);
-            return;
-        }
-        if (++sequence == 0) ++sequence;
-        const uint32_t id = status ? client.status_id : client.hall_id;
-        payload = R"({"type":")" + String(status ? "status" : "hall") + R"(","id":)" + String(id) +
-                  ",\"seq\":" + String(sequence);
-        if (status) payload += ",\"elapsed_ms\":" + String(ws_status_ms - client.status_started);
-        payload += ",\"data\":";
-        payload += *data;
-        payload += '}';
-        if (!ws_queue_send(slot, payload)) return;
         client.pending_seq = sequence;
         client.pending_id = id;
         client.pending_since = now;
@@ -3288,32 +3357,41 @@ static void websocket_init() {
  * 根据候选接线校验兼容性，预览包含进退料、微动和霍尔，不受当前项目的引脚占用影响
  */
 static void handle_projects_get() {
-    String j = R"({"current":")" + String(project_preset_match(settings_snapshot())) + R"(","projects":[)";
-    bool first = true;
+    JsonDocument doc;
+    doc["current"] = project_preset_match(settings_snapshot());
+    JsonArray projects = doc["projects"].to<JsonArray>();
     for (const auto &preset : PROJECT_PRESETS) {
         if (strcmp(preset.target, hal_project_target()) != 0) continue;
         String error;
         const bool available = project_preset_validate(preset, &error);
-        if (!first) j += ',';
-        first = false;
-        j += R"({"id":")" + Json::escape(preset.id) + R"(","name":")" + Json::escape(preset.name) +
-             R"(","available":)" + String(available ? "true" : "false") +
-             R"(,"reason":")" + Json::escape(error.c_str()) + R"(","ams":)" + String(preset.ams) +
-             ",\"rs485\":" + String(preset.bus.mode) + ",\"rx\":" + String(preset.bus.rx) +
-             ",\"tx\":" + String(preset.bus.tx) + ",\"de\":" + String(preset.bus.de) +
-             ",\"sda\":" + String(preset.bus.sda) + ",\"scl\":" + String(preset.bus.scl) +
-             ",\"switch_pin\":" + String(preset.switch_pin) + ",\"pins\":[";
+        JsonObject item = projects.add<JsonObject>();
+        item["id"] = preset.id;
+        item["name"] = preset.name;
+        item["available"] = available;
+        item["reason"] = error;
+        item["ams"] = preset.ams;
+        item["rs485"] = preset.bus.mode;
+        item["rx"] = preset.bus.rx;
+        item["tx"] = preset.bus.tx;
+        item["de"] = preset.bus.de;
+        item["sda"] = preset.bus.sda;
+        item["scl"] = preset.bus.scl;
+        item["switch_pin"] = preset.switch_pin;
         IoConfig io{};
         project_preset_io(preset, io);
         const int channels = preset.ams >= 1 && preset.ams <= IO_CONFIG_MAX_CHANNELS / 4 ? preset.ams * 4 : 0;
+        JsonArray pins = item["pins"].to<JsonArray>();
         for (int ch = 0; ch < channels; ++ch) {
-            if (ch) j += ',';
-            j += "[" + String(io.motor[ch][0]) + "," + String(io.motor[ch][1]) +
-                 "," + String(io.microswitch[ch]) + "," + String(io.hall[ch]) + "," + String(io.buffer_switch[ch]) + "]";
+            JsonArray row = pins.add<JsonArray>();
+            row.add(io.motor[ch][0]);
+            row.add(io.motor[ch][1]);
+            row.add(io.microswitch[ch]);
+            row.add(io.hall[ch]);
+            row.add(io.buffer_switch[ch]);
         }
-        j += "]}";
     }
-    j += "]}";
+    String j;
+    Json::write(doc, j);
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", j);
 }
@@ -3379,26 +3457,25 @@ static void handle_web_asset(const WebAsset &asset) {
  * 返回主循环生成的状态快照，内存不足时提示稍后重试
  */
 static void handle_status() {
-    const String json = status_json();
-    server.send(json.isEmpty() ? 503 : 200, "application/json",
-                json.isEmpty() ? "{\"ok\":false,\"msg\":\"可用内存不足，请稍后重试\"}" : json);
+    JsonDocument doc;
+    status_json(doc.to<JsonObject>());
+    String json;
+    if (!Json::write(doc, json)) {
+        server.send(503, "application/json", "{\"ok\":false,\"msg\":\"可用内存不足，请稍后重试\"}");
+        return;
+    }
+    server.send(200, "application/json", json);
 }
 
 /**
- * 向设置 JSON 追加完整的通道引脚数组
- * @param json 接收字段的 JSON 对象字符串，已有其他字段
+ * 向设置 JSON 写入完整的通道引脚数组
+ * @param out 目标 JSON 对象
  * @param key 字段名
  * @param pins 按通道排列的引脚，包含停用通道
  */
-static void append_channel_pin_list(String &json, const char *key, const int32_t *pins) {
-    json += ",\"";
-    json += key;
-    json += "\":[";
-    for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; ++i) {
-        if (i) json += ',';
-        json.concat(pins[i]);
-    }
-    json += ']';
+static void write_channel_pins(JsonObject out, const char *key, const int32_t *pins) {
+    JsonArray array = out[key].to<JsonArray>();
+    for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; ++i) array.add(pins[i]);
 }
 
 /**
@@ -3406,92 +3483,105 @@ static void append_channel_pin_list(String &json, const char *key, const int32_t
  * 输出动作时长、进料停止延迟及间隔、五通压下电平、补料方式、间隔及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线、缓冲微动引脚及两类微动电平；返回已保存的访问码供设置页直接显示
  */
 static void handle_settings_get() {
-    String j = R"({"rs485":)" + String(RS485_MODE) + ",\"buslog\":" + String(BUS_LOG_ENABLE) +
-               ",\"ams\":" + String(AMS_COUNT) + ",\"manual_ms\":" + String(MANUAL_PULSE_MS) +
-               ",\"auto_ms\":" + String(AUTO_LOAD_MS) +
-               ",\"feed_stop_delay_ms\":" + String(FEED_STOP_DELAY_MS) +
-               ",\"feed_stop_interval_ms\":" + String(FEED_STOP_INTERVAL_MS) +
-               ",\"total_switch_active_level\":" + String(TOTAL_SWITCH_ACTIVE_LEVEL) +
-               ",\"total_switch_feed_ms\":" + String(TOTAL_SWITCH_FEED_MS) +
-               ",\"total_switch_repeat\":" + String(static_cast<int>(TOTAL_SWITCH_REPEAT)) +
-               ",\"total_switch_interval_ms\":" + String(TOTAL_SWITCH_INTERVAL_MS) +
-               ",\"total_switch_pause_timeout_s\":" + String(TOTAL_SWITCH_PAUSE_TIMEOUT_S) +
-               ",\"motor_limit\":" + String(MOTOR_LIMIT) +
-               ",\"effective_motor_limit\":" + String(BMCU_motor_limit()) +
-               ",\"channels\":" + String(BMCU_motor_count()) +
-               ",\"maxams\":" + String(BMCU_max_ams_count()) + ",\"ams_identity\":[";
+    JsonDocument doc;
+    doc["rs485"] = RS485_MODE;
+    doc["buslog"] = BUS_LOG_ENABLE;
+    doc["ams"] = AMS_COUNT;
+    doc["manual_ms"] = MANUAL_PULSE_MS;
+    doc["auto_ms"] = AUTO_LOAD_MS;
+    doc["feed_stop_delay_ms"] = FEED_STOP_DELAY_MS;
+    doc["feed_stop_interval_ms"] = FEED_STOP_INTERVAL_MS;
+    doc["total_switch_active_level"] = TOTAL_SWITCH_ACTIVE_LEVEL;
+    doc["total_switch_feed_ms"] = TOTAL_SWITCH_FEED_MS;
+    doc["total_switch_repeat"] = static_cast<int>(TOTAL_SWITCH_REPEAT);
+    doc["total_switch_interval_ms"] = TOTAL_SWITCH_INTERVAL_MS;
+    doc["total_switch_pause_timeout_s"] = TOTAL_SWITCH_PAUSE_TIMEOUT_S;
+    doc["motor_limit"] = MOTOR_LIMIT;
+    doc["effective_motor_limit"] = BMCU_motor_limit();
+    doc["channels"] = BMCU_motor_count();
+    doc["maxams"] = BMCU_max_ams_count();
+    JsonArray ams_identity = doc["ams_identity"].to<JsonArray>();
     for (int ams = 0; ams < AMS_IDENTITY_COUNT; ++ams) {
-        if (ams) j += ',';
         char serial[AMS_SERIAL_LENGTH + 1] = {};
         settings_get_ams_serial(ams, serial);
-        j += "{\"index\":" + String(ams) + R"(,"serial":")" + Json::escape(CUSTOM_SERIAL[ams]) +
-             R"(","effective_serial":")" + String(serial) + R"(","ams_version":")" +
-             String(AMS_VERSION[ams][0]) + "." + String(AMS_VERSION[ams][1]) + "." +
-             String(AMS_VERSION[ams][2]) + "." + String(AMS_VERSION[ams][3]) +
-             R"(","enabled":)" + String(ams < AMS_COUNT ? "true" : "false") + "}";
+        char version[20];
+        snprintf(version, sizeof(version), "%d.%d.%d.%d", AMS_VERSION[ams][0], AMS_VERSION[ams][1],
+                 AMS_VERSION[ams][2], AMS_VERSION[ams][3]);
+        JsonObject item = ams_identity.add<JsonObject>();
+        item["index"] = ams;
+        item["serial"] = CUSTOM_SERIAL[ams];
+        item["effective_serial"] = serial;
+        item["ams_version"] = version;
+        item["enabled"] = ams < AMS_COUNT;
     }
-    j += "],\"to\":[";
-    for (int i = 0; i < BMCU_motor_count(); i++) { if (i) j += ','; j += String(PULLBACK_TIMEOUT[i]); }
-    j += "],\"cm\":[";
-    for (int i = 0; i < BMCU_motor_count(); i++) { if (i) j += ','; j += String(CHANNEL_MODE[i]); }
-    j += "],\"hall_detection\":[";
-    for (int i = 0; i < active_channel_count(); ++i) {
-        if (i) j += ',';
-        j += '{';
-        append_hall_detection_config(j, HALL_DETECTION[i]);
-        j += '}';
-    }
-    j += R"(],"otaurl":")" + Json::escape(OTA_URL) + R"(","otanotify":)" + String(OTA_NOTIFY);
-    j += R"(,"lan_ams":{"printer_ip":")" + Json::escape(LAN_AMS_CONFIG.printer_ip) +
-         R"(","serial":")" + Json::escape(LAN_AMS_CONFIG.serial) +
-         R"(","access_code":")" + Json::escape(LAN_AMS_CONFIG.access_code) +
-         R"(","feed_ms":)" + String(LAN_AMS_CONFIG.feed_ms) +
-         ",\"nozzle_temp\":" + String(LAN_AMS_CONFIG.nozzle_temp) + "}";
-    j += R"(,"io":{"motor":[)";
+    JsonArray to = doc["to"].to<JsonArray>();
+    for (int i = 0; i < BMCU_motor_count(); i++) to.add(PULLBACK_TIMEOUT[i]);
+    JsonArray cm = doc["cm"].to<JsonArray>();
+    for (int i = 0; i < BMCU_motor_count(); i++) cm.add(CHANNEL_MODE[i]);
+    JsonArray hall_detection = doc["hall_detection"].to<JsonArray>();
+    for (int i = 0; i < active_channel_count(); ++i)
+        write_hall_detection(hall_detection.add<JsonObject>(), HALL_DETECTION[i]);
+    doc["otaurl"] = OTA_URL;
+    doc["otanotify"] = OTA_NOTIFY;
+    JsonObject lan = doc["lan_ams"].to<JsonObject>();
+    lan["printer_ip"] = LAN_AMS_CONFIG.printer_ip;
+    lan["serial"] = LAN_AMS_CONFIG.serial;
+    lan["access_code"] = LAN_AMS_CONFIG.access_code;
+    lan["feed_ms"] = LAN_AMS_CONFIG.feed_ms;
+    lan["nozzle_temp"] = LAN_AMS_CONFIG.nozzle_temp;
+    JsonObject io = doc["io"].to<JsonObject>();
+    JsonArray motor = io["motor"].to<JsonArray>();
     for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; i++) {
-        if (i) j += ',';
-        j += "[" + String(IO_CONFIG.motor[i][0]) + "," + String(IO_CONFIG.motor[i][1]) + "]";
+        JsonArray row = motor.add<JsonArray>();
+        row.add(IO_CONFIG.motor[i][0]);
+        row.add(IO_CONFIG.motor[i][1]);
     }
-    char io_fields[256];
-    snprintf(io_fields, sizeof(io_fields), "],\"clutch_enabled\":%d,\"shared_motor\":[%d,%d],"
-             "\"clutch_active_level\":%d,\"clutch_engage_ms\":%d,\"clutch_release_ms\":%d,"
-             "\"microswitch_active_level\":%d,\"buffer_switch_active_level\":%d",
-             static_cast<int>(IO_CONFIG.clutch_enabled), static_cast<int>(IO_CONFIG.shared_motor[0]),
-             static_cast<int>(IO_CONFIG.shared_motor[1]), static_cast<int>(IO_CONFIG.clutch_active_level),
-             static_cast<int>(IO_CONFIG.clutch_engage_ms), static_cast<int>(IO_CONFIG.clutch_release_ms),
-             static_cast<int>(IO_CONFIG.microswitch_active_level), static_cast<int>(IO_CONFIG.buffer_switch_active_level));
-    j += io_fields;
-    append_channel_pin_list(j, "clutch", IO_CONFIG.clutch);
-    append_channel_pin_list(j, "microswitch", IO_CONFIG.microswitch);
-    append_channel_pin_list(j, "buffer_switch", IO_CONFIG.buffer_switch);
-    append_channel_pin_list(j, "hall", IO_CONFIG.hall);
-    j += ",\"hall_pins\":";
-    io_config_append_hall_pin_options(j);
-    j += ",\"switch_pin\":" + String(IO_CONFIG.switch_pin) + ",\"pins\":";
-    io_config_append_pin_options(j);
-    j += R"(,"reserved_pins":{)";
-    bool first = true;
+    io["clutch_enabled"] = IO_CONFIG.clutch_enabled;
+    JsonArray shared_motor = io["shared_motor"].to<JsonArray>();
+    shared_motor.add(IO_CONFIG.shared_motor[0]);
+    shared_motor.add(IO_CONFIG.shared_motor[1]);
+    io["clutch_active_level"] = IO_CONFIG.clutch_active_level;
+    io["clutch_engage_ms"] = IO_CONFIG.clutch_engage_ms;
+    io["clutch_release_ms"] = IO_CONFIG.clutch_release_ms;
+    io["microswitch_active_level"] = IO_CONFIG.microswitch_active_level;
+    io["buffer_switch_active_level"] = IO_CONFIG.buffer_switch_active_level;
+    write_channel_pins(io, "clutch", IO_CONFIG.clutch);
+    write_channel_pins(io, "microswitch", IO_CONFIG.microswitch);
+    write_channel_pins(io, "buffer_switch", IO_CONFIG.buffer_switch);
+    write_channel_pins(io, "hall", IO_CONFIG.hall);
+    String hall_pins, pins;
+    io_config_append_hall_pin_options(hall_pins);
+    io_config_append_pin_options(pins);
+    io["hall_pins"] = serialized(hall_pins.c_str());
+    io["switch_pin"] = IO_CONFIG.switch_pin;
+    io["pins"] = serialized(pins.c_str());
+    JsonObject reserved = io["reserved_pins"].to<JsonObject>();
     for (int pin = 0; pin < PCF8575_VIRTUAL_PIN_BASE; ++pin) {
         const char *reason = hal_gpio_reserved_reason(pin);
         if (!reason) continue;
-        if (!first) j += ',';
-        first = false;
-        j += "\"" + String(pin) + "\":\"" + reason + "\"";
+        char key[12];
+        snprintf(key, sizeof(key), "%d", pin);
+        reserved[key] = reason;
     }
-    j += R"(},"fan_pins":[)";
     const auto &fans = fan_control_configs();
-    for (size_t i = 0; i < fans.count; ++i) {
-        if (i) j += ',';
-        j += String(fans.entries[i].pin);
-    }
-    j += ']';
-    j += R"(},"pcf":{"configured":)" + String(i2c_bus_configured() ? "true" : "false") +
-         ",\"sda\":" + String(PCF_SDA) + ",\"scl\":" + String(PCF_SCL) + ",\"pins\":";
-    io_config_append_pin_options(j, true);
-    j += R"(},"bus":{"rx":)" + String(BUS_RX) + ",\"tx\":" + String(BUS_TX) +
-         ",\"de\":" + String(BUS_DE) + ",\"pins\":";
-    io_config_append_pin_options(j, true);
-    j += "}}";
+    JsonArray fan_pins = io["fan_pins"].to<JsonArray>();
+    for (size_t i = 0; i < fans.count; ++i) fan_pins.add(fans.entries[i].pin);
+    JsonObject pcf = doc["pcf"].to<JsonObject>();
+    pcf["configured"] = i2c_bus_configured();
+    pcf["sda"] = PCF_SDA;
+    pcf["scl"] = PCF_SCL;
+    String pcf_pins;
+    io_config_append_pin_options(pcf_pins, true);
+    pcf["pins"] = serialized(pcf_pins.c_str());
+    JsonObject bus = doc["bus"].to<JsonObject>();
+    bus["rx"] = BUS_RX;
+    bus["tx"] = BUS_TX;
+    bus["de"] = BUS_DE;
+    String bus_pins;
+    io_config_append_pin_options(bus_pins, true);
+    bus["pins"] = serialized(bus_pins.c_str());
+    String j;
+    Json::write(doc, j);
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", j);
 }
@@ -3699,7 +3789,6 @@ static void handle_bus_save() {
 static void handle_rs485_test() {
     switch (BambuBus_start_rs485_test()) {
         case BambuBusRs485TestStart::accepted:
-            ws_status_dirty = true;
             server.send(202, "application/json", "{\"ok\":true}");
             return;
         case BambuBusRs485TestStart::unconfigured:
@@ -3773,21 +3862,26 @@ static bool persist_settings(const SettingsData &candidate, const bool wiring = 
 }
 
 /**
- * 向 JSON 追加一路风扇的可编辑配置
- * @param json 正在构建的响应
+ * 向 JSON 数组追加一路风扇的可编辑配置
+ * @param out 目标 JSON 数组
  * @param fan 当前风扇配置
  */
-static void append_fan_config(String &json, const FanConfig &fan) {
-    char fields[240];
-    snprintf(fields, sizeof(fields), "\",\"pin\":%u,\"enabled\":%u,\"drive\":%u,\"active_high\":%u,"
-             "\"print_duty\":%u,\"finish_minutes\":%u,\"finish_duty\":%u,\"sensor\":%u,"
-             "\"start_temp\":%d,\"stop_temp\":%d,\"full_temp\":%d,\"min_duty\":%u,\"fault_full\":%u}",
-             fan.pin, fan.enabled, static_cast<unsigned>(fan.drive), fan.active_high, fan.print_duty,
-             fan.finish_minutes, fan.finish_duty, static_cast<unsigned>(fan.sensor), fan.start_temp,
-             fan.stop_temp, fan.full_temp, fan.min_duty, fan.fault_full);
-    json += R"({"name":")";
-    json += Json::escape(fan.name);
-    json += fields;
+static void append_fan_config(JsonArray out, const FanConfig &fan) {
+    JsonObject item = out.add<JsonObject>();
+    item["name"] = fan.name;
+    item["pin"] = fan.pin;
+    item["enabled"] = fan.enabled;
+    item["drive"] = static_cast<unsigned>(fan.drive);
+    item["active_high"] = fan.active_high;
+    item["print_duty"] = fan.print_duty;
+    item["finish_minutes"] = fan.finish_minutes;
+    item["finish_duty"] = fan.finish_duty;
+    item["sensor"] = static_cast<unsigned>(fan.sensor);
+    item["start_temp"] = fan.start_temp;
+    item["stop_temp"] = fan.stop_temp;
+    item["full_temp"] = fan.full_temp;
+    item["min_duty"] = fan.min_duty;
+    item["fault_full"] = fan.fault_full;
 }
 
 /**
@@ -3796,24 +3890,22 @@ static void append_fan_config(String &json, const FanConfig &fan) {
  */
 static void handle_fans_get() {
     const auto &fans = fan_control_configs();
-    String json;
-    if (!json.reserve(1024 + fans.count * 240)) return reply_settings(503, "内存不足，请稍后重试");
-    json = "{\"revision\":" + String(fans_revision) + ",\"pwm_capacity\":" + String(hal_fan_pwm_capacity()) + ",\"fans\":[";
-    for (size_t i = 0; i < fans.count; ++i) {
-        if (i) json += ',';
-        append_fan_config(json, fans.entries[i]);
-    }
-    json += R"(],"pins":[)";
-    bool first = true;
+    JsonDocument doc;
+    doc["revision"] = fans_revision;
+    doc["pwm_capacity"] = hal_fan_pwm_capacity();
+    JsonArray list = doc["fans"].to<JsonArray>();
+    for (size_t i = 0; i < fans.count; ++i) append_fan_config(list, fans.entries[i]);
+    JsonArray pins = doc["pins"].to<JsonArray>();
     for (int pin = 0; pin < PCF8575_VIRTUAL_PIN_LIMIT; ++pin) {
         if (!fan_pin_available(pin, FanDrive::Switch, IO_CONFIG, active_channel_count())) continue;
-        if (!first) json += ',';
-        first = false;
-        json += "{\"id\":" + String(pin) + R"(,"label":")" + io_config_pin_label(pin) +
-                R"(","pwm":)" + (IS_PCF8575_VIRTUAL_PIN(pin) ? "false" : "true") +
-                R"(,"warning_text":")" + io_config_pin_warning_text(pin) + "\"}";
+        JsonObject item = pins.add<JsonObject>();
+        item["id"] = pin;
+        item["label"] = io_config_pin_label(pin);
+        item["pwm"] = !IS_PCF8575_VIRTUAL_PIN(pin);
+        item["warning_text"] = io_config_pin_warning_text(pin);
     }
-    json += "]}";
+    String json;
+    if (!Json::write(doc, json)) return reply_settings(503, "内存不足，请稍后重试");
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", json);
 }
@@ -3825,18 +3917,24 @@ static void handle_fans_get() {
 static void handle_fans_status() {
     const auto &fans = fan_control_configs();
     const bool ha = web_config_ha_fan_state().state != FanPrintState::Unavailable;
-    String json;
-    if (!json.reserve(64 + fans.count * 75)) return reply_settings(503, "内存不足，请稍后重试");
-    json = "{\"revision\":" + String(fans_revision) + ",\"ha\":" + (ha ? "true" : "false") + ",\"outputs\":[";
+    JsonDocument doc;
+    doc["revision"] = fans_revision;
+    doc["ha"] = ha;
+    JsonArray outputs = doc["outputs"].to<JsonArray>();
     for (size_t i = 0; i < fans.count; ++i) {
-        if (i) json += ',';
         const auto &fan = fans.entries[i];
         const auto status = fan_control_status(fan);
-        json += "{\"pin\":" + String(fan.pin) + ",\"duty\":" + (status.ready ? String(status.duty) : String("null")) +
-                ",\"reasons\":" + String(status.reasons) + ",\"remaining_s\":" + String(status.remaining_s) +
-                ",\"temp\":" + sensor_json_value(status.temperature_valid, status.temperature_c, 1) + '}';
+        JsonObject item = outputs.add<JsonObject>();
+        item["pin"] = fan.pin;
+        if (status.ready) item["duty"] = status.duty;
+        else item["duty"] = nullptr;
+        item["reasons"] = status.reasons;
+        item["remaining_s"] = status.remaining_s;
+        if (status.temperature_valid) item["temp"] = Json::round(status.temperature_c, 1);
+        else item["temp"] = nullptr;
     }
-    json += "]}";
+    String json;
+    if (!Json::write(doc, json)) return reply_settings(503, "内存不足，请稍后重试");
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", json);
 }
@@ -3851,9 +3949,9 @@ static void handle_fans_status() {
  * @return 字段存在且类型与范围正确时返回 true
  */
 template <typename T>
-static bool read_fan_number(const cJSON *row, const char *key, T &value, const int low, const int high) {
+static bool read_fan_number(const JsonVariantConst row, const char *key, T &value, const int low, const int high) {
     double number;
-    if (!Json::read_number(row, key, number, low, high)) return false;
+    if (!Json::number(row, key, number, low, high)) return false;
     value = static_cast<T>(number);
     return true;
 }
@@ -3867,14 +3965,15 @@ static bool read_fan_number(const cJSON *row, const char *key, T &value, const i
  */
 static bool parse_fan_config(const String &body, FanConfig &fan) {
     if (body.length() > 512) return false;
-    const auto doc = Json::parse(body.c_str(), body.length());
-    const cJSON *row = doc.get();
-    const cJSON *name = Json::item(row, "name");
-    if (!cJSON_IsString(name) || !name->valuestring || strlen(name->valuestring) >= sizeof(fan.name) ||
-        cJSON_GetArraySize(row) != 14) return false;
-    for (const auto *p = reinterpret_cast<const uint8_t *>(name->valuestring); *p; ++p)
-        if (*p < 0x20 || *p == 0x7f) return false;
-    copy_str(fan.name, sizeof(fan.name), name->valuestring);
+    JsonDocument doc;
+    if (!Json::parse(doc, body.c_str(), body.length())) return false;
+    const JsonVariantConst row = doc.as<JsonVariantConst>();
+    String name;
+    if (!Json::string(row, "name", name) || name.length() >= sizeof(fan.name) ||
+        doc.as<JsonObjectConst>().size() != 14) return false;
+    for (unsigned int i = 0; i < name.length(); ++i)
+        if (static_cast<uint8_t>(name[i]) < 0x20 || name[i] == 0x7f) return false;
+    copy_str(fan.name, sizeof(fan.name), name.c_str());
     return read_fan_number(row, "pin", fan.pin, 0, PCF8575_VIRTUAL_PIN_LIMIT - 1) &&
         read_fan_number(row, "enabled", fan.enabled, 0, 1) &&
         read_fan_number(row, "drive", fan.drive, 0, static_cast<int>(FanDrive::Pwm)) &&
@@ -4324,24 +4423,36 @@ static void handle_ha_channels() {
     const String ip_address = wifi_connected ? WiFi.localIP().toString() : String();
     const auto &env = env_sensor_status();
     const uint32_t uptime_s = static_cast<uint32_t>(esp_timer_get_time() / 1000000LL);
-    String body = R"({"id":")" + ha_device_id() + R"(","device":{"ip":")" +
-                  Json::escape(ip_address.c_str()) + R"(","uptime_s":)" + String(uptime_s) +
-                  R"(,"version":")" + Json::escape(FW_VERSION) + R"(","build":")" +
-                  Json::escape(FW_BUILD) + R"(","target":")" + Json::escape(FW_TARGET) +
-                  R"(","rssi":)" + (wifi_connected ? String(WiFi.RSSI()) : String("null")) +
-                  R"(,"env":{"aht20":)" + String(env.aht20_online ? "true" : "false") +
-                  R"(,"aht_temp":)" + sensor_json_value(env.aht20_online && env.aht20_valid, env.temperature_c, 2) +
-                  R"(,"humidity":)" + sensor_json_value(env.aht20_online && env.aht20_valid, env.humidity_pct, 2) +
-                  R"(,"bmp280":)" + String(env.bmp280_online ? "true" : "false") +
-                  R"(,"bmp_temp":)" + sensor_json_value(env.bmp280_online && env.bmp280_valid, env.bmp_temperature_c, 2) +
-                  R"(,"pressure":)" + sensor_json_value(env.bmp280_online && env.bmp280_valid, env.pressure_hpa, 2) +
-                  R"(}},"channels":[)";
+    JsonDocument doc;
+    doc["id"] = ha_device_id();
+    JsonObject device = doc["device"].to<JsonObject>();
+    device["ip"] = ip_address;
+    device["uptime_s"] = uptime_s;
+    device["version"] = FW_VERSION;
+    device["build"] = FW_BUILD;
+    device["target"] = FW_TARGET;
+    if (wifi_connected) device["rssi"] = WiFi.RSSI();
+    else device["rssi"] = nullptr;
+    JsonObject env_out = device["env"].to<JsonObject>();
+    env_out["aht20"] = env.aht20_online;
+    if (env.aht20_online && env.aht20_valid) env_out["aht_temp"] = Json::round(env.temperature_c, 2);
+    else env_out["aht_temp"] = nullptr;
+    if (env.aht20_online && env.aht20_valid) env_out["humidity"] = Json::round(env.humidity_pct, 2);
+    else env_out["humidity"] = nullptr;
+    env_out["bmp280"] = env.bmp280_online;
+    if (env.bmp280_online && env.bmp280_valid) env_out["bmp_temp"] = Json::round(env.bmp_temperature_c, 2);
+    else env_out["bmp_temp"] = nullptr;
+    if (env.bmp280_online && env.bmp280_valid) env_out["pressure"] = Json::round(env.pressure_hpa, 2);
+    else env_out["pressure"] = nullptr;
+    JsonArray channels = doc["channels"].to<JsonArray>();
     for (int ch = 0; ch < active_channel_count(); ++ch) {
-        if (ch) body += ',';
-        body += "{\"timeout\":" + String(PULLBACK_TIMEOUT[ch]) + ",\"ready\":" +
-                (BMCU_channel_motor_ready(ch) ? "true}" : "false}");
+        JsonObject item = channels.add<JsonObject>();
+        item["timeout"] = PULLBACK_TIMEOUT[ch];
+        item["ready"] = BMCU_channel_motor_ready(ch);
     }
-    server.send(200, "application/json", body + "]}");
+    String body;
+    Json::write(doc, body);
+    server.send(200, "application/json", body);
 }
 
 /**
@@ -4416,9 +4527,13 @@ static void handle_wifi_save() {
         save_wifi_creds(ssid.c_str(), pass.c_str());
         String ip = WiFi.localIP().toString();
         LOG_MAIN("[web] WiFi 连接成功，IP = %s，重启切换为 STA 模式", ip.c_str());
-        String body = R"({"ok":true,"ip":")" + ip + "\"";
-        append_sta_ipv6(body, true);
-        body += R"(,"msg":"配网成功，设备即将重启"})";
+        JsonDocument doc;
+        doc["ok"] = true;
+        doc["ip"] = ip;
+        append_sta_ipv6(doc.to<JsonObject>(), true);
+        doc["msg"] = "配网成功，设备即将重启";
+        String body;
+        Json::write(doc, body);
         server.send(200, "application/json", body);
         delay(1000);
         ESP.restart();
@@ -4460,7 +4575,6 @@ static void handle_wifi_led_save() {
     }
 
     wifi_indicator_run();
-    ws_status_dirty = true;
     server.send(200, "application/json", wifi_led_enabled
                 ? "{\"ok\":true,\"wifi_led_enabled\":true,\"msg\":\"WiFi 指示灯已开启\"}"
                 : "{\"ok\":true,\"wifi_led_enabled\":false,\"msg\":\"WiFi 指示灯已关闭\"}");
@@ -4488,8 +4602,13 @@ static void handle_project_name() {
             return;
         }
     }
+    JsonDocument doc;
+    doc["ok"] = true;
+    doc["project_name"] = project_name;
+    String body;
+    Json::write(doc, body);
     server.sendHeader("Cache-Control", "no-store");
-    server.send(200, "application/json", String(R"({"ok":true,"project_name":")") + Json::escape(project_name) + "\"}");
+    server.send(200, "application/json", body);
 }
 
 /**
@@ -4516,14 +4635,16 @@ static void handle_scan() {
         server.send(200, "application/json", "{\"scanning\":true}");
         return;
     }
-    String j = "[";
+    JsonDocument doc;
+    JsonArray list = doc.to<JsonArray>();
     for (int i = 0; i < n; i++) {
-        if (i) j += ',';
-        j += R"({"ssid":")" + Json::escape(WiFi.SSID(i).c_str()) + "\"";
-        j += ",\"rssi\":" + String(WiFi.RSSI(i));
-        j += ",\"enc\":" + String(WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? 0 : 1) + "}";
+        JsonObject item = list.add<JsonObject>();
+        item["ssid"] = WiFi.SSID(i);
+        item["rssi"] = WiFi.RSSI(i);
+        item["enc"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? 0 : 1;
     }
-    j += "]";
+    String j;
+    Json::write(doc, j);
     WiFi.scanDelete();
     server.send(200, "application/json", j);
 }

@@ -64,6 +64,11 @@ void loop() {
         }
 #endif
         hal_watchdog_feed(); // 看门狗
+        static uint32_t memory_logged_ms = 0;
+        if (const uint32_t memory_now = millis(); !memory_logged_ms || memory_now - memory_logged_ms >= 3000u) {
+            memory_logged_ms = memory_now;
+            hal_print_heap_info();
+        }
         BMCU_run();
 #if defined(BMCU_DIAG_STAGES)
         if (diag_due) LOG_MAIN("[diag] BMCU_run 返回");

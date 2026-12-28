@@ -13,7 +13,6 @@
 - [挤出机模型地址 https://makerworld.com.cn/zh/models/3120969](https://makerworld.com.cn/zh/models/3120969)
 - [github 仓库 https://github.com/tsimplez/bmcu-esp](https://github.com/tsimplez/bmcu-esp)
 - [gitee 仓库 https://gitee.com/tsimplez/bmcu-esp](https://gitee.com/tsimplez/bmcu-esp)
-- [Gitee Go 自动构建与发版说明](docs/gitee-go-release.md)
 
 团子 BMCU 是一套面向 3D 打印机的自动材料更换控制单元固件，实现了与 Bambu Lab 打印机的 BambuBus 通信协议
 
@@ -195,9 +194,15 @@ https://github.com/RobTillaart/PCF8575
 | 0x27 | VCC | VCC | VCC |
 
 #### DERV8833（黑色） 说明
+有时候电机不启动可能和背后【短接焊点】有关系
+
 - 支持3v~10v 背后短接焊点 EEP ULT都可以不接（板子上的灯似乎无法关闭）
 - EEP 默认高电平 低电平为睡眠模式(目前不知道 短接背后焊点 有什么用，默认是不短接的，让EEP低电平可以睡眠)
 - ULT 默认高电平 为保护输出(过热或电流过大输出低电平)
+
+#### 其他
+气动接头(PC4-M6 贯穿式)
+建模(直径6)选择 ISO 公制螺纹(细牙)
 
 ## 有关于市面上的 BMCU 项目
 - 【Top ams】【天枢TTC DMS】【Ams Lite Mini 485】 （价格便宜 手动制作难度低（以后不用了,零件还可以拿来做其他的））

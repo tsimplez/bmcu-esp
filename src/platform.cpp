@@ -11,6 +11,7 @@
 #endif
 
 #if defined(ARDUINO_ARCH_ESP32)
+#include <esp_heap_caps.h>
 #include <nvs.h>
 #include <driver/gpio.h>
 #include <driver/ledc.h>
@@ -515,6 +516,7 @@ const ProjectPreset &hal_default_project_preset() {
 }
 
 #if defined(ARDUINO_ARCH_RP2040)
+#include <malloc.h>
 #include <hardware/flash.h>
 #endif
 
@@ -538,6 +540,22 @@ uint64_t hal_get_device_id() {
     return value;
 #else
     return 0;
+#endif
+}
+
+/**
+ * 打印当前堆内存统计
+ * ESP32 使用 heap_caps_print_heap_info 输出内部堆摘要，RP2040 读取标准堆剩余空间
+ * 每 3 秒由主循环调用，ESP32 输出走控制台而非网页日志
+ */
+void hal_print_heap_info() {
+#if defined(ARDUINO_ARCH_ESP32)
+    heap_caps_print_heap_info(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#elif defined(ARDUINO_ARCH_RP2040)
+    const auto info = mallinfo();
+    LOG_MAIN("[system] 堆内存: free=%lu", static_cast<unsigned long>(info.fordblks));
+#else
+    LOG_MAIN("[system] 堆内存: 不可用");
 #endif
 }
 
