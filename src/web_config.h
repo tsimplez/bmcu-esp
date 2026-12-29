@@ -15,15 +15,19 @@ void web_config_init();
 // loop() 中调用
 void web_config_run();
 
-// HA 两项状态均有效且确认打印中时，允许当前使用通道执行霍尔停转和五通持续压下检测
-bool web_config_ha_printing();
-struct FanPrintSample;
-FanPrintSample web_config_ha_fan_state();
+// 检查设备是否允许维护，不允许时已向客户端回复 409
+bool web_config_maintenance_required();
+
+// 处理手动进料、退料或停止请求，供网页与 Home Assistant 共用
+void web_config_handle_manual_motor();
+
+// 保存单通道状态或退料超时，供网页与 Home Assistant 共用
+// timeout 为 true 时只处理退料超时，为 false 时只处理通道状态
+void web_config_save_channel_setting(bool timeout);
 
 #else
 
 static inline void web_config_init() {}
 static inline void web_config_run() {}
-static inline bool web_config_ha_printing() { return false; }
 
 #endif

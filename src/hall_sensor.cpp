@@ -4,7 +4,7 @@
 #include "PCF8575_PinMap.h"
 #include "log_bus.h"
 #include "BambuBus.h"
-#include "web_config.h"
+#include "home_assistant.h"
 #include <cstring>
 
 namespace {
@@ -100,7 +100,7 @@ namespace {
      * 进入停转超时时提交一次 BambuBus 暂停请求；持续超时不重复提交，检测恢复不自动恢复打印
      */
     void update_detector(const uint32_t now, const int sampled_channel, const bool valid, const uint16_t raw) {
-        const int channel = web_config_ha_printing() ? BambuBus_active_using_channel() : -1;
+        const int channel = home_assistant_printing() ? BambuBus_active_using_channel() : -1;
         if (channel < 0 || channel >= channel_count || runtime_pins[channel] == PIN_NONE ||
             !settings_hall_detection_valid(HALL_DETECTION[channel]) || !HALL_DETECTION[channel].timeout_s) {
             if (detector.channel >= 0)

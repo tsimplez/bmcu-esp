@@ -44,16 +44,29 @@
       body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,"Segoe UI",Roboto,"Microsoft YaHei",sans-serif}
       header{padding:14px 16px 0;background:var(--header);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
       h1{margin:0;font-size:17px;font-weight:600}
-      h1 small{color:var(--dim);font-weight:400;font-size:12px;margin-left:8px}
       #project-name{cursor:text;overflow-wrap:anywhere}
       #project-name-input{width:min(16rem,55vw);padding:4px 6px}
-      .header-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+      .header-top{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;margin-bottom:4px}
       .header-top h1{min-width:0;overflow-wrap:anywhere}
-      .header-actions{display:flex;gap:8px;flex:none;margin-left:auto}
+      #hdr{color:var(--dim);font-weight:400;font-size:12px;white-space:nowrap}
+      .header-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
+      .header-links a{padding:2px 8px;border:1px solid var(--button-line);border-radius:999px;background:var(--button);color:var(--dim);font-size:12px;line-height:1.5;text-decoration:none;white-space:nowrap}
+      .header-links a:hover{background:var(--hover);color:var(--fg)}
+      .header-actions{display:flex;gap:8px;flex:none}
       button.icon-button{display:grid;place-items:center;width:36px;height:36px;padding:0}
       .icon-button svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
       .icon-button .icon-moon,[data-theme="light"] .icon-button .icon-sun{display:none}
       [data-theme="light"] .icon-button .icon-moon{display:block}
+      @media(max-width:480px){
+        .header-top{flex-wrap:nowrap;gap:6px}
+        .header-top h1{flex:0 1 auto}
+        .header-links{flex:1 1 0;min-width:0;flex-wrap:nowrap;justify-content:flex-start;margin-left:0;overflow-x:auto;scrollbar-width:none}
+        .header-links::-webkit-scrollbar{display:none}
+        .header-links a{padding:0;border:0;background:none;color:var(--acc);font-size:11px}
+        .header-links a:hover{background:none;color:var(--fg);text-decoration:underline}
+        .header-actions{gap:4px}
+        .header-actions button.icon-button{width:32px;height:32px}
+      }
       .printer-summary{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
       button.data-summary{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px 4px;max-width:100%;min-height:28px;padding:2px 8px;border-radius:999px;color:var(--dim);font-size:inherit}
       #data-mode-label,#data-state{color:var(--fg)}
@@ -295,7 +308,13 @@
 <body>
 <header>
     <div class="header-top">
-        <h1><span id="project-name" title="双击修改项目名">团子 BMCU</span><input id="project-name-input" aria-label="项目名" maxlength="128" hidden><small id="hdr">-</small></h1>
+        <h1><span id="project-name" title="双击修改项目名">团子 BMCU</span><input id="project-name-input" aria-label="项目名" maxlength="128" hidden></h1>
+        <div class="header-links">
+            <a href="https://qm.qq.com/q/hrK8NNwo6Y" target="_blank" rel="noopener noreferrer">QQ 交流群</a>
+            <a href="https://github.com/tsimplez/bmcu-esp" target="_blank" rel="noopener noreferrer">GitHub</a>
+            <a href="https://b.242499.xyz/bmcu" target="_blank" rel="noopener noreferrer">文档</a>
+            <a href="https://gitee.com/tsimplez/bmcu-esp" target="_blank" rel="noopener noreferrer">Gitee</a>
+        </div>
         <div class="header-actions">
             <button type="button" id="theme-toggle" class="icon-button" aria-label="切换到深色" title="切换到深色">
                 <svg class="icon-sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
@@ -308,6 +327,7 @@
     </div>
     <div class="printer-summary hint">
         <span id="printer" role="status">正在读取打印机状态…</span>
+        <small id="hdr">-</small>
         <button type="button" id="open-data-preferences" class="data-summary" aria-haspopup="dialog" aria-controls="ui-preferences"
                 aria-live="polite" aria-atomic="true" title="打开网页通信设置">
             <span id="data-state-label"></span>

@@ -7,6 +7,8 @@ const UI_MESSAGES = {
   "HTTP 轮询": "HTTP polling",
   "网页连接：": "Web connection:",
   "打开网页通信设置": "Open web connection settings",
+  "QQ 交流群": "QQ group",
+  "文档": "Docs",
   "连接中": "Connecting",
   "正在读取打印机状态…": "Reading printer status…",
   "当前阶段：": "Current stage:",

@@ -23,13 +23,14 @@
 | `src/settings_storage.cpp` | 默认设置、历史迁移、快照回滚、Flash/NVS 保存与回读校验 |
 | `src/json_utils.cpp` | ESP32 JSON 转义、字段校验与 cJSON 解析树管理 |
 | `src/i2c_bus.cpp`、`src/PCF8575_PinMap.cpp`、`src/env_sensor.cpp`、`src/hall_sensor.cpp` | I2C、扩展引脚、环境传感器与霍尔采样 |
-| `src/web_config.cpp`、`web/index.html`、`src/log_bus.cpp` | WiFi、REST API、网页、OTA 与日志 |
+| `src/web_config.cpp`、`web/index.html`、`src/log_bus.cpp` | WiFi、REST API、网页与日志 |
+| `src/home_assistant.cpp`、`src/ota.cpp` | Home Assistant 状态读取与通道控制、OTA 在线检查与本地升级 |
 | `src/version.h`、`.github/workflows/release.yml` | 固件版本与板型 标签触发构建、Release 和 OTA 发布 |
 
 ## 编码约束
 
 - C/C++ 函数定义前只保留一份中文 Doxygen（`/** ... */`） 网页命名 JavaScript 函数使用同样的 JSDoc。首句说明职责，参数写 `@param`，非 `void` 返回值写 `@return`，无参数或返回值不写空标签。新增函数必须有说明 修改时更新原文档块，合并重复说明中的独有行为，保留函数体内必要注释
-- 平台差异放在 `src/platform.*` Web/OTA 放在 `src/web_config.*`，用 `#if defined(ARDUINO_ARCH_ESP32)` 隔离，禁止向 RP2040 引入 ESP32 专属实现或头文件。
+- 平台差异放在 `src/platform.*`，Web 放在 `src/web_config.*`，Home Assistant 与 OTA 分别放在 `src/home_assistant.*`、`src/ota.*`，用 `#if defined(ARDUINO_ARCH_ESP32)` 隔离，禁止向 RP2040 引入 ESP32 专属实现或头文件。
 - 引脚使用 `IO_CONFIG` 和 `PIN_NONE` 禁止在 `BMCU.cpp` / `BambuBus.cpp` 硬编码 GPIO。物理和扩展引脚统一走 `pinMode_PCF8575()`、`digitalWrite_PCF8575()`、`digitalRead_PCF8575()` 不得放宽冲突检查或未配置电机的通道保护
 - 通道数使用 `active_channel_count()`（`AMS_COUNT * 4`），电机命令走 `motorCmd()` ISR、UART 和 Web 回调只提交运动请求，由主循环执行，禁止直接启停电机
 - 设置结构变更同步处理默认值、范围校验、CRC、格式标识、历史迁移和网页字段 兼容已发布的历史记录格式，按原格式校验后迁移，保留用户已保存且仍有效的参数，仅为新增字段或无法继续使用的字段补充默认值 禁止仅因固件升级或记录格式变化就将整份设置恢复默认值 迁移失败时保留原始记录，不覆盖为默认值 保留保存失败回滚及写入后的回读校验

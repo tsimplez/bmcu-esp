@@ -20,7 +20,7 @@
 #include "i2c_bus.h"
 #include "BambuBus.h"
 #include "lan_ams.h"
-#include "web_config.h"
+#include "home_assistant.h"
 
 namespace {
 constexpr uint32_t CHANNEL_SWITCH_DELAY_MS = 100; // 通道切换后的运动稳定期
@@ -1346,7 +1346,7 @@ static void try_total_switch_feed(const int channel) {
  */
 static void update_total_switch_pause(const uint32_t now) {
     auto &pause = total_switch_pause;
-    if (BMCU_total_switch_state() != 1 || !web_config_ha_printing() || BambuBus_active_using_channel() < 0) {
+    if (BMCU_total_switch_state() != 1 || !home_assistant_printing() || BambuBus_active_using_channel() < 0) {
         pause = {};
         return;
     }

@@ -5,7 +5,7 @@
 #include "env_sensor.h"
 #include "log_bus.h"
 #include "settings_storage.h"
-#include "web_config.h"
+#include "home_assistant.h"
 #include <cstring>
 #include <utility>
 
@@ -305,7 +305,7 @@ void fan_control_run() {
     const uint32_t now = millis();
     if (!current.count || now - last_update_ms < UPDATE_INTERVAL_MS) return;
     last_update_ms = now;
-    update_print(web_config_ha_fan_state(), now);
+    update_print(home_assistant_fan_state(), now);
     aht20.valid = env_sensor_get_aht20(&aht20.celsius, nullptr);
     bmp280.valid = env_sensor_get_bmp280(&bmp280.celsius, nullptr);
     for (size_t i = 0; i < current.count; ++i) {
