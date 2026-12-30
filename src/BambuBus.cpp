@@ -140,7 +140,7 @@ namespace {
         _filament filament[4][4];
         // 当前装在打印头上的全局通道号；0-15，0xFF 表示无
         int BambuBus_now_filament_num = 0xFF;
-        // 最近由打印机确认的唯一使用通道；重启仅作为待确认记录，不恢复运动
+        // 最近由打印机确认的唯一使用通道；启动时清除上次运行记录，不恢复电机动作
         int using_filament_num = 0xFF;
         // Flash 记录有效标志
         uint32_t check = 0x40614061;
@@ -579,7 +579,7 @@ static uint8_t get_loaded_filament(const uint8_t ams_num) {
  * @return true 表示请求范围有效，可继续生成回复
  * 计时和历史按 AMS、通道隔离；无通道请求只操作本 AMS，未知组合保持原状态
  * 对齐 BMCU-U 的 09/7F、09/A5 和 15 秒送出等待；动作与反馈分开，零毫秒与回绕均有效
- * 重启后的使用记录不被普通无通道轮询清除；明确的停止或退料请求仍可结束待确认状态
+ * 运行期间的使用记录不被普通无通道轮询清除；启动时清除上次运行记录，明确的停止或退料请求仍可结束待确认状态
  * 向运动层通知已接受的本通道请求，推进网页停止后的恢复条件；轮询、未知组合和其他通道的状态清理不解除限制
  */
 static bool process_motion_state_machine(
@@ -959,11 +959,12 @@ static void BambuBUS_UART_Init(const uint32_t baud) {
 /**
  * 初始化 BambuBus 协议层
  * 加载并约束唯一使用通道，复位运动、暂停保护与注册状态、生成身份；有线接线完整时以 1.25Mbps 启动接收回调
- * 使用通道仅恢复为待确认记录，不恢复电机动作；仅在启动时调用
+ * 清除上次运行的使用通道待确认记录，不恢复电机动作；仅在启动时调用
  */
 void BambuBus_init() {
     pause_protection = {};
     const bool _init_ready = BambuBus_read();
+    store_using_channel(0xFF);
     if (io_config_bus_enabled() && RS485_MODE == RS485_MODE_DE) {
         digitalWrite_PCF8575(BUS_DE, LOW);
         pinMode_PCF8575(BUS_DE, OUTPUT);
@@ -2113,7 +2114,7 @@ uint32_t BambuBus_last_valid_packet_age_ms() {
 /**
  * 读取网页展示的当前打印机通道及动作
  * @return 有效全局通道和动作名；使用记录等待新报文确认时返回 pending，无有效选择时返回 -1 与 none
- * 同时检查通信和本通道运动时间，准备完成不算正在使用；重启或断线保留待确认显示，不驱动电机或改变协议反馈
+ * 同时检查通信和本通道运动时间，准备完成不算正在使用；仅本次运行中的通信中断保留待确认显示，启动后不显示旧记录，不驱动电机或改变协议反馈
  * 局域网模式显示会话实际电机方向或已确认装料通道，不读取有线协议残留状态
  */
 BambuBusCurrentChannelStatus BambuBus_current_channel_status() {
@@ -2122,16 +2123,14 @@ BambuBusCurrentChannelStatus BambuBus_current_channel_status() {
         const auto status = lan_ams_status();
         if (status.busy) {
             for (int ch = 0; ch < active_channel_count(); ++ch) {
-                const auto motor = BMCU_motor_status(ch);
-                if (motor.source == MOTOR_LAN && motor.direction)
-                    return {ch, motor.direction > 0 ? "feeding" : "retracting"};
+                if (const auto motor = BMCU_motor_status(ch); motor.source == MOTOR_LAN && motor.direction)
+                    return {.channel = ch, .state = motor.direction > 0 ? "feeding" : "retracting"};
             }
-            if (current_channel_enabled(status.target_channel)) return {status.target_channel, "selected"};
+            if (current_channel_enabled(status.target_channel)) return {.channel = status.target_channel, .state = "selected"};
         }
-        const int active = lan_ams_active_channel();
-        if (current_channel_enabled(active)) return {active, "using"};
+        if (const int active = lan_ams_active_channel(); current_channel_enabled(active)) return {.channel = active, .state = "using"};
         return current_channel_enabled(status.current_channel)
-            ? BambuBusCurrentChannelStatus{status.current_channel, status.paired ? "selected" : "pending"} : none;
+            ? BambuBusCurrentChannelStatus{.channel = status.current_channel, .state = status.paired ? "selected" : "pending"} : none;
     }
     const int remembered = data_save.using_filament_num;
     const BambuBusCurrentChannelStatus pending = current_channel_enabled(remembered) &&
@@ -2152,7 +2151,7 @@ BambuBusCurrentChannelStatus BambuBus_current_channel_status() {
         case filament_motion_internal::pull_back: return {.channel = channel, .state = "retracting"};
         case filament_motion_internal::before_on_use:
         case filament_motion_internal::stop_on_use: return {.channel = channel, .state = "selected"};
-        default: return pending;
+        default: return none;
     }
 }
 

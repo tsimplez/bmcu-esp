@@ -588,7 +588,7 @@ static void handle_hall_detection_save() {
  * 每次最多返回 50 个时间桶，more 提示继续读取；纪元变化或游标失效时从现存最早数据重新分页
  * 只读取主循环缓存，不在 HTTP 回调中采样；传输年龄相对 now_ms，毫秒和游标回绕均按无符号差值处理
  */
-static void hall_json(JsonObject out, const bool has_cursor, const uint32_t requested_epoch,
+static void hall_json(const JsonObject out, const bool has_cursor, const uint32_t requested_epoch,
                       const uint32_t requested_cursor, uint32_t &epoch, uint32_t &delivered, bool &more) {
     const HallHistoryInfo info = hall_sensor_history_info();
     const HallDetectionStatus detection = hall_sensor_detection_status();
@@ -608,11 +608,11 @@ static void hall_json(JsonObject out, const bool has_cursor, const uint32_t requ
     out["more"] = more;
     out["interval_ms"] = HALL_HISTORY_INTERVAL_MS;
     out["now_ms"] = info.now_ms;
-    JsonObject ev = out["event"].to<JsonObject>();
+    const JsonObject ev = out["event"].to<JsonObject>();
     ev["sequence"] = event.sequence;
     ev["channel"] = event.channel;
     ev["type"] = event.type;
-    JsonArray list = out["channels"].to<JsonArray>();
+    const JsonArray list = out["channels"].to<JsonArray>();
     for (int channel = 0; channel < info.channels; ++channel) {
         const HallChannelStatus status = hall_sensor_status(channel);
         JsonObject item = list.add<JsonObject>();
@@ -624,14 +624,14 @@ static void hall_json(JsonObject out, const bool has_cursor, const uint32_t requ
         set_hall_value(item, "avg", status.statistics_valid, status.average);
         set_hall_value(item, "avg_1s", status.average_1s != HALL_INVALID_VALUE, status.average_1s);
         set_hall_value(item, "avg_5s", status.average_5s != HALL_INVALID_VALUE, status.average_5s);
-        JsonObject det = item["detection"].to<JsonObject>();
+        auto det = item["detection"].to<JsonObject>();
         write_hall_detection(det, HALL_DETECTION[channel]);
         const bool monitored = detection.channel == channel;
         const char *state = monitored ? detection.state :
             current.channel == channel && strcmp(current.state, "pending") == 0 ? "pending" : "inactive";
         det["state"] = state;
         det["idle_ms"] = monitored ? detection.idle_ms : 0u;
-        JsonArray points = item["points"].to<JsonArray>();
+        auto points = item["points"].to<JsonArray>();
         if (status.configured) {
             for (uint32_t offset = 0; offset < count; ++offset) {
                 const uint32_t cursor = first + offset;
@@ -752,24 +752,24 @@ static void status_json(JsonObject out) {
     out["project"] = project_preset_match(settings_snapshot());
     out["rs485"] = RS485_MODE;
     const auto [test_state, test_sent, test_total] = BambuBus_rs485_test_status();
-    JsonObject bus = out["bus"].to<JsonObject>();
+    auto bus = out["bus"].to<JsonObject>();
     bus["rx"] = BUS_RX;
     bus["tx"] = BUS_TX;
     bus["de"] = BUS_DE;
     bus["paused"] = BambuBus_manual_paused();
-    JsonObject test = bus["test"].to<JsonObject>();
+    auto test = bus["test"].to<JsonObject>();
     test["state"] = test_state;
     test["sent"] = test_sent;
     test["total"] = test_total;
     out["buslog"] = BUS_LOG_ENABLE;
     out["channels"] = BMCU_motor_count();
-    JsonArray cm = out["cm"].to<JsonArray>();
+    auto cm = out["cm"].to<JsonArray>();
     for (int i = 0; i < BMCU_motor_count(); i++) cm.add(CHANNEL_MODE[i]);
     out["printer"] = BambuBus_printer_status();
     home_assistant_append_status(out);
     const LanAmsStatus lan = lan_ams_status();
     const bool lan_enabled = lan_ams_enabled();
-    JsonObject lan_out = out["lan_ams"].to<JsonObject>();
+    auto lan_out = out["lan_ams"].to<JsonObject>();
     lan_out["enabled"] = lan_enabled;
     if (lan_enabled) {
         lan_out["connected"] = lan.connected;
@@ -787,17 +787,17 @@ static void status_json(JsonObject out) {
     out["motor_limit"] = BMCU_motor_limit();
     out["motor_running"] = BMCU_running_count();
     const auto [elapsed_s, timeout_s] = BMCU_total_switch_pause_status();
-    JsonObject total_switch = out["total_switch"].to<JsonObject>();
+    auto total_switch = out["total_switch"].to<JsonObject>();
     total_switch["pin"] = IO_CONFIG.switch_pin;
     total_switch["active_level"] = TOTAL_SWITCH_ACTIVE_LEVEL;
     total_switch["pressed"] = BMCU_total_switch_state();
     total_switch["pressed_elapsed_s"] = BMCU_total_switch_pressed_elapsed_s();
     total_switch["pause_elapsed_s"] = elapsed_s;
     total_switch["pause_timeout_s"] = timeout_s;
-    JsonArray motors = out["motors"].to<JsonArray>();
+    auto motors = out["motors"].to<JsonArray>();
     for (int i = 0; i < BMCU_motor_count(); i++) {
         const auto [direction, source, remaining_ms, queue_position, queued_direction, queued_source] = BMCU_motor_status(i);
-        JsonObject motor = motors.add<JsonObject>();
+        auto motor = motors.add<JsonObject>();
         if (direction) {
             motor["dir"] = direction;
             motor["source"] = static_cast<int>(source);
@@ -810,21 +810,21 @@ static void status_json(JsonObject out) {
         }
     }
     // 每个通道的微动开关状态：1=有料 0=无料 -1=该通道没有微动开关
-    JsonArray fl = out["fl"].to<JsonArray>();
+    auto fl = out["fl"].to<JsonArray>();
     for (int i = 0; i < BMCU_motor_count(); i++) fl.add(BMCU_channel_filament_state(i));
-    JsonArray buffer_switch = out["buffer_switch"].to<JsonArray>();
+    auto buffer_switch = out["buffer_switch"].to<JsonArray>();
     for (int i = 0; i < BMCU_motor_count(); i++)
         buffer_switch.add(IO_CONFIG.buffer_switch[i] == PIN_NONE ? -2 : BMCU_buffer_switch_state(i));
-    JsonArray buffer_timeout = out["buffer_timeout"].to<JsonArray>();
+    auto buffer_timeout = out["buffer_timeout"].to<JsonArray>();
     for (int i = 0; i < BMCU_motor_count(); i++) buffer_timeout.add(BMCU_buffer_switch_timeout(i));
-    JsonArray filament_colors = out["filament_colors"].to<JsonArray>();
+    auto filament_colors = out["filament_colors"].to<JsonArray>();
     for (int i = 0; i < active_channel_count(); i++) {
         char color[8];
         snprintf(color, sizeof(color), "#%02X%02X%02X",
                  get_filament_color_R(i), get_filament_color_G(i), get_filament_color_B(i));
         filament_colors.add(color);
     }
-    JsonArray filament_alpha = out["filament_alpha"].to<JsonArray>();
+    auto filament_alpha = out["filament_alpha"].to<JsonArray>();
     for (int i = 0; i < active_channel_count(); i++) filament_alpha.add(get_filament_color_A(i));
     out["maintenance"] = BMCU_can_maintain();
     out["cli"] = WiFi.softAPgetStationNum();
@@ -835,20 +835,20 @@ static void status_json(JsonObject out) {
     out["otanotify"] = OTA_NOTIFY;
     const bool i2c_configured = i2c_bus_configured();
     const auto &[aht20_online, aht20_valid, bmp280_online, bmp280_valid, temperature_c, humidity_pct, bmp_temperature_c, pressure_hpa] = env_sensor_status();
-    JsonObject i2c = out["i2c"].to<JsonObject>();
+    auto i2c = out["i2c"].to<JsonObject>();
     i2c["configured"] = i2c_configured;
     if (i2c_configured) {
         i2c["pcf"] = PCF8575_is_online();
-        JsonArray pcf_devices = i2c["pcf_devices"].to<JsonArray>();
+        auto pcf_devices = i2c["pcf_devices"].to<JsonArray>();
         for (uint8_t device = 0; device < PCF8575_DEVICE_COUNT; ++device) {
-            JsonObject entry = pcf_devices.add<JsonObject>();
+            auto entry = pcf_devices.add<JsonObject>();
             entry["address"] = PCF8575_ADDR + device;
             entry["online"] = PCF8575_is_online(device);
         }
         i2c["aht20"] = aht20_online;
         i2c["bmp280"] = bmp280_online;
     }
-    JsonObject env = out["env"].to<JsonObject>();
+    auto env = out["env"].to<JsonObject>();
     add_sensor_json(env, "aht_temp", aht20_online && aht20_valid, temperature_c);
     add_sensor_json(env, "humidity", aht20_online && aht20_valid, humidity_pct);
     add_sensor_json(env, "bmp_temp", bmp280_online && bmp280_valid, bmp_temperature_c);
@@ -1263,12 +1263,12 @@ static void websocket_init() {
 static void handle_projects_get() {
     JsonDocument doc;
     doc["current"] = project_preset_match(settings_snapshot());
-    JsonArray projects = doc["projects"].to<JsonArray>();
+    const auto projects = doc["projects"].to<JsonArray>();
     for (const auto &preset : PROJECT_PRESETS) {
         if (strcmp(preset.target, hal_project_target()) != 0) continue;
         String error;
         const bool available = project_preset_validate(preset, &error);
-        JsonObject item = projects.add<JsonObject>();
+        auto item = projects.add<JsonObject>();
         item["id"] = preset.id;
         item["name"] = preset.name;
         item["available"] = available;
@@ -1286,7 +1286,7 @@ static void handle_projects_get() {
         const int channels = preset.ams >= 1 && preset.ams <= IO_CONFIG_MAX_CHANNELS / 4 ? preset.ams * 4 : 0;
         JsonArray pins = item["pins"].to<JsonArray>();
         for (int ch = 0; ch < channels; ++ch) {
-            JsonArray row = pins.add<JsonArray>();
+            auto row = pins.add<JsonArray>();
             row.add(io.motor[ch][0]);
             row.add(io.motor[ch][1]);
             row.add(io.microswitch[ch]);
@@ -1377,8 +1377,8 @@ static void handle_status() {
  * @param key 字段名
  * @param pins 按通道排列的引脚，包含停用通道
  */
-static void write_channel_pins(JsonObject out, const char *key, const int32_t *pins) {
-    JsonArray array = out[key].to<JsonArray>();
+static void write_channel_pins(const JsonObject out, const char *key, const int32_t *pins) {
+    const auto array = out[key].to<JsonArray>();
     for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; ++i) array.add(pins[i]);
 }
 
@@ -1412,7 +1412,7 @@ static void handle_settings_get() {
         char version[20];
         snprintf(version, sizeof(version), "%d.%d.%d.%d", AMS_VERSION[ams][0], AMS_VERSION[ams][1],
                  AMS_VERSION[ams][2], AMS_VERSION[ams][3]);
-        JsonObject item = ams_identity.add<JsonObject>();
+        auto item = ams_identity.add<JsonObject>();
         item["index"] = ams;
         item["serial"] = CUSTOM_SERIAL[ams];
         item["effective_serial"] = serial;
@@ -1428,18 +1428,18 @@ static void handle_settings_get() {
         write_hall_detection(hall_detection.add<JsonObject>(), HALL_DETECTION[i]);
     doc["otaurl"] = OTA_URL;
     doc["otanotify"] = OTA_NOTIFY;
-    JsonObject lan = doc["lan_ams"].to<JsonObject>();
+    auto lan = doc["lan_ams"].to<JsonObject>();
     lan["printer_ip"] = LAN_AMS_CONFIG.printer_ip;
     lan["serial"] = LAN_AMS_CONFIG.serial;
     lan["access_code"] = LAN_AMS_CONFIG.access_code;
     lan["feed_ms"] = LAN_AMS_CONFIG.feed_ms;
     lan["nozzle_temp"] = LAN_AMS_CONFIG.nozzle_temp;
-    JsonObject io = doc["io"].to<JsonObject>();
-    JsonArray motor = io["motor"].to<JsonArray>();
-    for (int i = 0; i < IO_CONFIG_MAX_CHANNELS; i++) {
+    auto io = doc["io"].to<JsonObject>();
+    auto motor = io["motor"].to<JsonArray>();
+    for (auto & i : IO_CONFIG.motor) {
         JsonArray row = motor.add<JsonArray>();
-        row.add(IO_CONFIG.motor[i][0]);
-        row.add(IO_CONFIG.motor[i][1]);
+        row.add(i[0]);
+        row.add(i[1]);
     }
     io["clutch_enabled"] = IO_CONFIG.clutch_enabled;
     JsonArray shared_motor = io["shared_motor"].to<JsonArray>();
@@ -1460,7 +1460,7 @@ static void handle_settings_get() {
     io["hall_pins"] = serialized(hall_pins.c_str());
     io["switch_pin"] = IO_CONFIG.switch_pin;
     io["pins"] = serialized(pins.c_str());
-    JsonObject reserved = io["reserved_pins"].to<JsonObject>();
+    auto reserved = io["reserved_pins"].to<JsonObject>();
     for (int pin = 0; pin < PCF8575_VIRTUAL_PIN_BASE; ++pin) {
         const char *reason = hal_gpio_reserved_reason(pin);
         if (!reason) continue;
@@ -1468,17 +1468,17 @@ static void handle_settings_get() {
         snprintf(key, sizeof(key), "%d", pin);
         reserved[key] = reason;
     }
-    const auto &fans = fan_control_configs();
-    JsonArray fan_pins = io["fan_pins"].to<JsonArray>();
-    for (size_t i = 0; i < fans.count; ++i) fan_pins.add(fans.entries[i].pin);
-    JsonObject pcf = doc["pcf"].to<JsonObject>();
+    const auto &[entries, count] = fan_control_configs();
+    auto fan_pins = io["fan_pins"].to<JsonArray>();
+    for (size_t i = 0; i < count; ++i) fan_pins.add(entries[i].pin);
+    auto pcf = doc["pcf"].to<JsonObject>();
     pcf["configured"] = i2c_bus_configured();
     pcf["sda"] = PCF_SDA;
     pcf["scl"] = PCF_SCL;
     String pcf_pins;
     io_config_append_pin_options(pcf_pins, true);
     pcf["pins"] = serialized(pcf_pins.c_str());
-    JsonObject bus = doc["bus"].to<JsonObject>();
+    auto bus = doc["bus"].to<JsonObject>();
     bus["rx"] = BUS_RX;
     bus["tx"] = BUS_TX;
     bus["de"] = BUS_DE;
@@ -1794,8 +1794,8 @@ static bool persist_settings(const SettingsData &candidate, const bool wiring = 
  * @param out 目标 JSON 数组
  * @param fan 当前风扇配置
  */
-static void append_fan_config(JsonArray out, const FanConfig &fan) {
-    JsonObject item = out.add<JsonObject>();
+static void append_fan_config(const JsonArray out, const FanConfig &fan) {
+    const auto item = out.add<JsonObject>();
     item["name"] = fan.name;
     item["pin"] = fan.pin;
     item["enabled"] = fan.enabled;
@@ -1821,12 +1821,12 @@ static void handle_fans_get() {
     JsonDocument doc;
     doc["revision"] = fans_revision;
     doc["pwm_capacity"] = hal_fan_pwm_capacity();
-    JsonArray list = doc["fans"].to<JsonArray>();
+    const auto list = doc["fans"].to<JsonArray>();
     for (size_t i = 0; i < fans.count; ++i) append_fan_config(list, fans.entries[i]);
-    JsonArray pins = doc["pins"].to<JsonArray>();
+    const auto pins = doc["pins"].to<JsonArray>();
     for (int pin = 0; pin < PCF8575_VIRTUAL_PIN_LIMIT; ++pin) {
         if (!fan_pin_available(pin, FanDrive::Switch, IO_CONFIG, active_channel_count())) continue;
-        JsonObject item = pins.add<JsonObject>();
+        auto item = pins.add<JsonObject>();
         item["id"] = pin;
         item["label"] = io_config_pin_label(pin);
         item["pwm"] = !IS_PCF8575_VIRTUAL_PIN(pin);
@@ -1848,17 +1848,17 @@ static void handle_fans_status() {
     JsonDocument doc;
     doc["revision"] = fans_revision;
     doc["ha"] = ha;
-    JsonArray outputs = doc["outputs"].to<JsonArray>();
+    const auto outputs = doc["outputs"].to<JsonArray>();
     for (size_t i = 0; i < fans.count; ++i) {
         const auto &fan = fans.entries[i];
-        const auto status = fan_control_status(fan);
-        JsonObject item = outputs.add<JsonObject>();
+        const auto [temperature_c, remaining_s, duty, reasons, ready, temperature_valid] = fan_control_status(fan);
+        auto item = outputs.add<JsonObject>();
         item["pin"] = fan.pin;
-        if (status.ready) item["duty"] = status.duty;
+        if (ready) item["duty"] = duty;
         else item["duty"] = nullptr;
-        item["reasons"] = status.reasons;
-        item["remaining_s"] = status.remaining_s;
-        if (status.temperature_valid) item["temp"] = Json::round(status.temperature_c, 1);
+        item["reasons"] = reasons;
+        item["remaining_s"] = remaining_s;
+        if (temperature_valid) item["temp"] = Json::round(temperature_c, 1);
         else item["temp"] = nullptr;
     }
     String json;
@@ -1895,7 +1895,7 @@ static bool parse_fan_config(const String &body, FanConfig &fan) {
     if (body.length() > 512) return false;
     JsonDocument doc;
     if (!Json::parse(doc, body.c_str(), body.length())) return false;
-    const JsonVariantConst row = doc.as<JsonVariantConst>();
+    const auto row = doc.as<JsonVariantConst>();
     String name;
     if (!Json::string(row, "name", name) || name.length() >= sizeof(fan.name) ||
         doc.as<JsonObjectConst>().size() != 14) return false;
@@ -1957,11 +1957,13 @@ static void handle_fans_save() {
     server.send(200, "application/json", json);
 }
 
-struct SettingsNumber {
-    const char *key;
-    int32_t &value;
-    int low, high;
-};
+namespace {
+    struct SettingsNumber {
+        const char *key;
+        int32_t &value;
+        int low, high;
+    };
+}
 
 /**
  * 解析本卡片的整数参数到候选快照，并记录已识别的字段数
@@ -1970,7 +1972,7 @@ struct SettingsNumber {
  * @param required 是否要求所有列出的字段都存在
  * @return 所有存在或必填的字段均有效时返回 true
  */
-static bool parse_settings_numbers(std::initializer_list<SettingsNumber> fields, int &remaining, const bool required = true) {
+static bool parse_settings_numbers(const std::initializer_list<SettingsNumber> fields, int &remaining, const bool required = true) {
     for (const auto &field : fields) {
         if (!server.hasArg(field.key)) {
             if (required) return false;
@@ -1995,8 +1997,7 @@ void web_config_save_channel_setting(const bool timeout) {
             int32_t value;
             if (!parse_setting_number(server.arg(0), timeout ? MIN_PULLBACK_TIMEOUT_S : CHANNEL_MODE_OFFLINE,
                                       timeout ? MAX_PULLBACK_TIMEOUT_S : CHANNEL_MODE_AUTO, value)) break;
-            auto &current = timeout ? PULLBACK_TIMEOUT[ch] : CHANNEL_MODE[ch];
-            if (value != current) {
+            if (auto &current = timeout ? PULLBACK_TIMEOUT[ch] : CHANNEL_MODE[ch]; value != current) {
                 SettingsData candidate = settings_snapshot();
                 (timeout ? candidate.pullback_timeout[ch] : candidate.channel_mode[ch]) = value;
                 const int previous = current;
@@ -2121,11 +2122,11 @@ static bool parse_channel_wiring(IoConfig &io, const int channels, int &remainin
         --remaining;
     }
     enum PinField { forward, reverse, clutch, feed_switch, buffer_switch, hall };
-    const char *const keys[] = {"io_mf", "io_mb", "io_clutch", "io_sw", "io_buffer", "io_h"};
     for (int ch = 0; ch < channels; ++ch) {
         int32_t *const pins[] = {&io.motor[ch][0], &io.motor[ch][1], &io.clutch[ch], &io.microswitch[ch],
                                  &io.buffer_switch[ch], &io.hall[ch]};
         for (int field = forward; field <= hall; ++field) {
+            constexpr char *const keys[] = {"io_mf", "io_mb", "io_clutch", "io_sw", "io_buffer", "io_h"};
             char key[16];
             snprintf(key, sizeof(key), "%s%d", keys[field], ch);
             const bool driven = field == clutch ? io.clutch_enabled : !io.clutch_enabled;
@@ -2244,8 +2245,7 @@ static void handle_ams_identity_save() {
 static void handle_bus_log_save() {
     const String value = server.arg("buslog");
     if (server.args() != 1 || (value != "0" && value != "1")) return reply_settings(400, "日志开关须为 0 或 1");
-    const int enabled = value == "1";
-    if (enabled != BUS_LOG_ENABLE) {
+    if (const int enabled = value == "1"; enabled != BUS_LOG_ENABLE) {
         SettingsData candidate = settings_snapshot();
         candidate.bus_log_enable = enabled;
         if (!persist_settings(candidate)) return;
@@ -2492,16 +2492,16 @@ static void handle_wifi_forget() {
  * 异步启动扫描；扫描未完成时返回 scanning，完成后返回 SSID、信号强度和加密状态列表
  */
 static void handle_scan() {
-    int n = WiFi.scanComplete();
+    const int n = WiFi.scanComplete();
     if (n < 0) {
         if (n == WIFI_SCAN_FAILED) WiFi.scanNetworks(true);
         server.send(200, "application/json", "{\"scanning\":true}");
         return;
     }
     JsonDocument doc;
-    JsonArray list = doc.to<JsonArray>();
+    const auto list = doc.to<JsonArray>();
     for (int i = 0; i < n; i++) {
-        JsonObject item = list.add<JsonObject>();
+        auto item = list.add<JsonObject>();
         item["ssid"] = WiFi.SSID(i);
         item["rssi"] = WiFi.RSSI(i);
         item["enc"] = WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? 0 : 1;

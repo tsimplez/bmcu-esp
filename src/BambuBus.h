@@ -92,7 +92,7 @@ extern uint32_t BambuBus_rx_dropped_count();
 
 extern uint32_t BambuBus_last_valid_packet_age_ms();
 
-// 网页通道快照；有线保存的通道等待新报文时为 pending，局域网需人工确认，无有效选择为 -1
+// 网页通道快照；有线仅本次运行保存的通道等待新报文时为 pending，局域网需人工确认，无有效选择为 -1
 struct BambuBusCurrentChannelStatus {
     int channel;
     const char *state;
