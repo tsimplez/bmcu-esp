@@ -208,6 +208,10 @@
       .io-config .tbl{margin-top:8px}
       .io-config select{min-width:92px}
       .io-config select.bad{border-color:var(--danger)}
+      .parameter-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px 14px}
+      .parameter-field{display:flex;align-items:center;gap:8px;min-width:0}
+      .parameter-field label{flex:none;white-space:nowrap}
+      .parameter-field select{flex:1;min-width:0}
       .ams-identities{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
       .ams-identity{min-width:0;border:1px solid var(--line);border-radius:8px;padding:12px}
       .ams-identity h3{margin:0;font-size:14px;font-weight:500}
@@ -556,40 +560,6 @@
                 <div class="hint">五通微动与通道接线独立保存，按另一张卡片已保存的接线校验冲突</div>
             </div>
         </div>
-        <div class="card io-config" id="parameter-config">
-            <h2>参数配置</h2>
-            <div class="row">
-                <label for="auto-ms">微动辅助进料</label>
-                <select id="auto-ms" name="auto_ms" disabled onchange="PARAM_DIRTY = true">
-                    <option value="0">关闭</option>
-                    <option value="1000">1s</option>
-                    <option value="3000">3s</option>
-                    <option value="5000">5s</option>
-                    <option value="8000">8s</option>
-                    <option value="10000">10s</option>
-                </select>
-            </div>
-            <div class="row" style="margin-top:10px">
-                <label for="parameter-feed-switch-level">进料微动触发电平</label>
-                <select id="parameter-feed-switch-level" disabled onchange="PARAM_DIRTY = true">
-                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
-                </select>
-            </div>
-            <div class="row" style="margin-top:10px">
-                <label for="buffer-switch-delay-ms">缓冲微动延迟（毫秒）</label>
-                <input id="buffer-switch-delay-ms" type="number" min="0" max="29999" step="1" value="500" required disabled oninput="PARAM_DIRTY = true">
-                <label for="parameter-buffer-switch-level">缓冲微动触发电平</label>
-                <select id="parameter-buffer-switch-level" disabled onchange="PARAM_DIRTY = true">
-                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
-                </select>
-            </div>
-            <div class="hint">微动辅助进料仅在自动模式下由无料变有料时触发；缓冲微动稳定触发后等待设定延迟再补料，设为 0 毫秒表示立即补料</div>
-            <div class="hint">两个触发电平分别对全部通道生效；缓冲微动选“无”时不补料，仅当前使用通道在在线或自动模式检测到有料时才会补料，选择高电平触发时请确认空闲输入可靠拉低</div>
-            <div class="row" style="margin-top:10px">
-                <button id="save-parameters" class="primary" onclick="saveParameterConfig()" disabled>保存参数配置</button>
-                <span id="parameter-state" class="hint" role="status">参数未加载</span>
-            </div>
-        </div>
         <div class="card io-config" id="io-config-box">
             <h2>通道配置</h2>
             <div class="row">
@@ -646,6 +616,42 @@
             </div>
         </div>
         <div class="card-stack">
+            <div class="card io-config" id="parameter-config">
+                <h2>参数配置</h2>
+                <div class="parameter-fields">
+                    <div class="parameter-field">
+                        <label for="auto-ms">微动辅助进料</label>
+                        <select id="auto-ms" name="auto_ms" disabled onchange="PARAM_DIRTY = true">
+                            <option value="0">关闭</option>
+                            <option value="1000">1s</option>
+                            <option value="3000">3s</option>
+                            <option value="5000">5s</option>
+                            <option value="8000">8s</option>
+                            <option value="10000">10s</option>
+                        </select>
+                    </div>
+                    <div class="parameter-field">
+                        <label for="parameter-feed-switch-level">进料微动触发电平</label>
+                        <select id="parameter-feed-switch-level" disabled onchange="PARAM_DIRTY = true">
+                            <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="row" style="margin-top:10px">
+                    <label for="buffer-switch-delay-ms">缓冲微动延迟（毫秒）</label>
+                    <input id="buffer-switch-delay-ms" type="number" min="0" max="29999" step="1" value="500" required disabled oninput="PARAM_DIRTY = true">
+                    <label for="parameter-buffer-switch-level">缓冲微动触发电平</label>
+                    <select id="parameter-buffer-switch-level" disabled onchange="PARAM_DIRTY = true">
+                        <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
+                    </select>
+                </div>
+                <div class="hint">微动辅助进料仅在自动模式下由无料变有料时触发；缓冲微动稳定触发后等待设定延迟再补料，设为 0 毫秒表示立即补料</div>
+                <div class="hint">两个触发电平分别对全部通道生效；缓冲微动选“无”时不补料，仅当前使用通道在在线或自动模式检测到有料时才会补料，选择高电平触发时请确认空闲输入可靠拉低</div>
+                <div class="row" style="margin-top:10px">
+                    <button id="save-parameters" class="primary" onclick="saveParameterConfig()" disabled>保存参数配置</button>
+                    <span id="parameter-state" class="hint" role="status">参数未加载</span>
+                </div>
+            </div>
             <div class="card">
                 <h2>AMS 序列号与版本</h2>
                 <div class="hint">AMS 1～4 对应协议编号 0～3。完整序列号为 0EA + 编号 + 12 位后缀；留空时使用芯片 ID

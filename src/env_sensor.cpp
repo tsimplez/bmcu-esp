@@ -139,12 +139,12 @@ static bool aht20_start_measure() {
  */
 static bool aht20_read_measurement() {
     if (!i2c_bus_ready()) return false;
-    if (Wire.requestFrom(static_cast<int>(AHT20_ADDR), 7) != 7) return false;
+    if (Wire.requestFrom(AHT20_ADDR, 7) != 7) return false;
 
     uint8_t data[7] = {};
-    for (uint8_t i = 0; i < sizeof(data); i++) {
+    for (unsigned char & i : data) {
         if (!Wire.available()) return false;
-        data[i] = static_cast<uint8_t>(Wire.read());
+        i = static_cast<uint8_t>(Wire.read());
     }
     if (data[0] & 0x80) return false;  // 仍在转换中
 
