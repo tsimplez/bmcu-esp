@@ -9,7 +9,7 @@ struct FanPrintSample;
 
 // 读取独立存储的 HA 配置，在建立网络连接前调用
 void home_assistant_init();
-// 启动 HA 后台网络任务
+// 按 HA 配置和状态来源按需启动后台任务，停用或推送模式不保留常驻任务
 void home_assistant_start();
 // 注册 HA 配置、实体发现与通道控制路由
 void home_assistant_register_routes(WebServer &server);

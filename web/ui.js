@@ -15,21 +15,22 @@ const UI = (() => {
   let dictionary = new Map(), patterns = [], language
 
   /**
-   * 读取浏览器偏好，存储不可用或值非法时使用自动模式
+   * 读取浏览器偏好，存储不可用或值非法时使用指定默认模式
    * @param {string} key 存储键
    * @param {string[]} modes 允许的选项
-   * @return {string} 已保存的选项或 auto
+   * @param {string} fallback 存储不可用或值非法时的默认模式
+   * @return {string} 已保存的选项或默认模式
    */
-  const readMode = (key, modes) => {
+  const readMode = (key, modes, fallback = 'auto') => {
     try {
       const value = localStorage.getItem(key)
       if (modes.includes(value)) return value
     } catch (error) {
       // 禁用浏览器存储时仍可在本页切换
     }
-    return 'auto'
+    return fallback
   }
-  let themeMode = readMode(themeKey, themeModes), languageMode = readMode(langKey, langModes)
+  let themeMode = readMode(themeKey, themeModes), languageMode = readMode(langKey, langModes, 'zh-CN')
   let layoutMode = readMode(layoutKey, layoutModes)
 
   /**

@@ -7,6 +7,8 @@ from aiohttp import ClientError
 
 DOMAIN = "bmcu_esp"
 PATH = "/api/home-assistant/channels"
+CONFIG_PATH = "/api/home-assistant"
+STATE_PATH = "/api/home-assistant/state"
 
 
 class DeviceError(Exception):
@@ -69,3 +71,41 @@ async def snapshot(session, host, expected_id=None):
         },
     }
     return uid, channels, device
+
+
+async def ha_settings(session, host, expected_id=None):
+    """Read selected printer entities and state source from the paired BMCU."""
+    try:
+        body = await request(session, host, CONFIG_PATH)
+    except DeviceError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    uid = body.get("id")
+    if uid is not None and (not isinstance(uid, str) or (expected_id and uid != expected_id)):
+        return None
+
+    def entity(value, domain):
+        if isinstance(value, str) and re.fullmatch(rf"{domain}\.[a-z0-9_]+", value):
+            return value
+        return ""
+
+    source = body.get("source") if body.get("source") in ("poll", "push") else "poll"
+    return {
+        "enabled": body.get("enabled") is True,
+        "selected": body.get("selected") is True,
+        "source": source,
+        "stage_entity": entity(body.get("stage_entity"), "sensor"),
+        "status_entity": entity(body.get("status_entity"), "sensor"),
+        "filament_entity": entity(body.get("filament_entity"), "binary_sensor"),
+    }
+
+
+async def push_state(session, host, device_id, stage, print_status, filament):
+    """Push one bounded printer state snapshot to the paired BMCU."""
+    await request(session, host, STATE_PATH, {
+        "id": device_id,
+        "stage": stage,
+        "print_status": print_status,
+        "filament": filament,
+    })

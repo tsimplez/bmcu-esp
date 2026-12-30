@@ -110,7 +110,7 @@ BMCU先不和打印机连接, 先设置打印机
 ### tt挤出机 tpu问题(不再使用tpu)
 以下两种方案来自群内大佬【Ethan QQ: 12204597】
 1. 压脉带(医院打针前 绑大手臂那个)替换 规格【内径4 外径8】(直接替换tpu, 推荐~ 相对简单)
-2. 滚花螺母(先中间剪开,然后中间接触耗材处需要打磨一下)替换
+2. 滚花螺母(中间光滑，两边像齿轮那种)(先中间剪开,然后中间接触耗材处需要打磨一下)替换
 
 - [群里有图片和教程 qq群: 1093447641](https://qm.qq.com/q/hrK8NNwo6Y)
 - 两边必须是齿轮那种
@@ -119,8 +119,8 @@ BMCU先不和打印机连接, 先设置打印机
 - 推荐12【6的有点不好剪】
 
 ### 进料问题
-- [到五通不进料  https://b23.tv/3ujCycz](https://b23.tv/3ujCycz)
-- 离合型tt挤出力比较小
+- [打印机一直显示【送入新耗材丝】发现料到五通了,但是电机还是一直进料  https://b23.tv/3ujCycz](https://b23.tv/3ujCycz)
+- 离合型tt挤出力比较小(主要是咬合耗材那会打滑)
 
 ## BOM清单
 也可以看这个清单 https://b.242499.xyz/bmcu
@@ -258,6 +258,7 @@ n20电机声音比tt(130)电机小一点，所以力也小一点（不推荐）
 ### ap-ams
 - 功能: 【打印机中齿轮不咬合，需要两个电机实现】【tt电机】
 - [仓库: https://github.com/applenana/AP-AMS](https://github.com/applenana/AP-AMS)
+- [文档 https://docs.qq.com/doc/DVUp3dFFXRWZjTHJU](https://docs.qq.com/doc/DVUp3dFFXRWZjTHJU)
 - [组装教程 https://b23.tv/9hSzVES](https://b23.tv/9hSzVES)
 - [模型地址 https://makerworld.com.cn/models/166504](https://makerworld.com.cn/models/166504)
 
@@ -269,7 +270,7 @@ n20电机声音比tt(130)电机小一点，所以力也小一点（不推荐）
 然后 天枢TTC 似乎是基于 BMCU-C-PJARCZAK 的 V9 PJarczak 2026/2/24 07:04 修改而来
 
 ### 其他
-ai aim wifi和屏幕使用的是esp32s3r8
+ai aiMini 使用的是esp32s3r8
 
 #### 最新版本支持（第一次打印有效）
 https://github.com/Le-Maxime/BMCU-U

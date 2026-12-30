@@ -34,11 +34,16 @@
 
 // HA 配置独立存放，避免增加网络凭据时改变电机和接线记录格式
 static constexpr uint32_t HA_RECORD_MAGIC_V2 = 0x48413032;
-static constexpr uint32_t HA_RECORD_MAGIC = 0x48413033;
-static constexpr uint32_t HA_FRESH_MS = 6000;
+static constexpr uint32_t HA_RECORD_MAGIC_V3 = 0x48413033;
+static constexpr uint32_t HA_RECORD_MAGIC = 0x48413034;
+static constexpr uint8_t HA_SOURCE_POLL = 0;
+static constexpr uint8_t HA_SOURCE_PUSH = 1;
+static constexpr uint32_t HA_IDLE_POLL_MS = 10000;
+static constexpr uint32_t HA_PRINTING_POLL_MS = 3000;
+static constexpr uint32_t HA_IDLE_FRESH_MS = 30000;
+static constexpr uint32_t HA_PRINTING_FRESH_MS = 12000;
 static constexpr uint32_t HA_REQUEST_MS = 4000;
 static constexpr uint32_t HA_FILAMENT_REQUEST_MS = 500;
-static constexpr uint32_t HA_FILAMENT_POLL_MS = 2000;
 static constexpr size_t HA_BODY_LIMIT = 8192;
 static constexpr time_t HA_MIN_TIME = 1704067200; // 2024-01-01 UTC，排除上电后尚未校时的时钟
 namespace {
@@ -48,6 +53,7 @@ namespace {
         char stage_entity[128] = {};
         char status_entity[128] = {};
         uint8_t enabled = 0;
+        // 新格式 reserved[0] 为状态来源；旧格式要求三字节全部为 0
         uint8_t reserved[3] = {};
     };
     struct HaConfig : HaConfigV2 {
@@ -249,6 +255,7 @@ static uint32_t ha_generation = 1;
 static uint32_t ha_connection_generation = 1;
 static portMUX_TYPE ha_lock = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t ha_task = nullptr;
+static bool ha_worker_stop = false;
 static HaEntityPage ha_entity_page;
 static SemaphoreHandle_t ha_entity_mutex = nullptr;
 
@@ -360,6 +367,24 @@ static bool ha_configured(const HaConfigV2 &config) {
 }
 
 /**
+ * 判断配置是否使用 HA 推送作为状态来源
+ * @param config 已校验的配置
+ * @return 配置来源为推送到 BMCU 时返回 true
+ */
+static bool ha_source_is_push(const HaConfigV2 &config) {
+    return config.reserved[0] == HA_SOURCE_PUSH;
+}
+
+/**
+ * 返回 HA 状态来源的接口名称
+ * @param config 已校验的配置
+ * @return 主动轮询返回 poll，HA 推送返回 push
+ */
+static const char *ha_source_name(const HaConfigV2 &config) {
+    return ha_source_is_push(config) ? "push" : "poll";
+}
+
+/**
  * 判断是否允许局域网 HA 集成操作通道，无需先选择打印机状态实体
  * @return 已联网且已保存并启用 HA 连接时返回 true
  */
@@ -411,13 +436,15 @@ static bool ha_entities_selected(const HaConfig &config) {
 /**
  * 校验已发布 HA02 格式和新格式共用的字段
  * @param config 待检查的配置
+ * @param allow_source 是否允许配置中保存状态来源
  * @return 字符串有界、格式有效且启用时连接信息完整则返回 true；实体允许稍后选择
  */
-static bool ha_base_config_valid(const HaConfigV2 &config) {
+static bool ha_base_config_valid(const HaConfigV2 &config, const bool allow_source = false) {
     if (!memchr(config.url, 0, sizeof(config.url)) || !memchr(config.token, 0, sizeof(config.token)) ||
         !memchr(config.stage_entity, 0, sizeof(config.stage_entity)) ||
         !memchr(config.status_entity, 0, sizeof(config.status_entity)) || config.enabled > 1 ||
-        config.reserved[0] || config.reserved[1] || config.reserved[2]) return false;
+        config.reserved[1] || config.reserved[2] ||
+        (allow_source ? config.reserved[0] > HA_SOURCE_PUSH : config.reserved[0] != HA_SOURCE_POLL)) return false;
     for (const char *p = config.token; *p; ++p)
         if (static_cast<uint8_t>(*p) < 33 || static_cast<uint8_t>(*p) > 126) return false;
     return ha_url_valid(config.url) && ha_entity_valid(config.stage_entity, "sensor.") &&
@@ -454,17 +481,19 @@ static uint32_t ha_record_crc(const void *record, const size_t length) {
 /**
  * 检查 HA 存储记录的格式、配置及 CRC
  * @param record 已按当前长度读取的记录
+ * @param allow_source 是否允许当前格式携带状态来源
  * @return 当前格式且内容完整时返回 true
  */
-static bool ha_record_valid(const HaRecord &record) {
-    return record.magic == HA_RECORD_MAGIC && ha_base_config_valid(record.config) &&
+static bool ha_record_valid(const HaRecord &record, const bool allow_source) {
+    return record.magic == (allow_source ? HA_RECORD_MAGIC : HA_RECORD_MAGIC_V3) &&
+           ha_base_config_valid(record.config, allow_source) &&
            ha_filament_entity_valid(record.filament_entity) &&
            record.checksum == ha_record_crc(&record, offsetof(HaRecord, checksum));
 }
 
 /**
  * 加载独立 HA 配置
- * 按原格式验证 HA02 后只在内存迁移，耗材实体留空；缺失、损坏或未知格式不写回
+ * 按原格式验证 HA02 和旧耗材格式后只在内存迁移，新格式读取状态来源；缺失、损坏或未知格式不写回
  */
 static void ha_load_config() {
     ha_connection_generation = esp_random();
@@ -474,14 +503,17 @@ static void ha_load_config() {
     const size_t length = prefs.getBytesLength("config");
     if (length == sizeof(HaRecord)) {
         HaRecord record;
-        if (prefs.getBytes("config", &record, sizeof(record)) == sizeof(record) && ha_record_valid(record)) {
-            static_cast<HaConfigV2 &>(ha_config) = record.config;
-            memcpy(ha_config.filament_entity, record.filament_entity, sizeof(record.filament_entity));
+        if (prefs.getBytes("config", &record, sizeof(record)) == sizeof(record)) {
+            if (ha_record_valid(record, true) || ha_record_valid(record, false)) {
+                static_cast<HaConfigV2 &>(ha_config) = record.config;
+                memcpy(ha_config.filament_entity, record.filament_entity, sizeof(record.filament_entity));
+            }
         }
     } else if (length == sizeof(HaRecordV2)) {
         HaRecordV2 record;
         if (prefs.getBytes("config", &record, sizeof(record)) == sizeof(record) && record.magic == HA_RECORD_MAGIC_V2 &&
-            ha_base_config_valid(record.config) && record.checksum == ha_record_crc(&record, offsetof(HaRecordV2, checksum))) {
+            ha_base_config_valid(record.config, false) &&
+            record.checksum == ha_record_crc(&record, offsetof(HaRecordV2, checksum))) {
             static_cast<HaConfigV2 &>(ha_config) = record.config;
             memset(ha_config.filament_entity, 0, sizeof(ha_config.filament_entity));
         }
@@ -512,7 +544,7 @@ static bool ha_save_config(const HaConfig &config) {
     candidate.config = config;
     memcpy(candidate.filament_entity, config.filament_entity, sizeof(candidate.filament_entity));
     candidate.checksum = ha_record_crc(&candidate, offsetof(HaRecord, checksum));
-    if (!ha_record_valid(candidate)) return false;
+    if (!ha_record_valid(candidate, true)) return false;
     Preferences prefs;
     if (!prefs.begin("home_assistant", false)) return false;
     const size_t previous_size = prefs.getBytesLength("config");
@@ -632,7 +664,27 @@ static bool ha_read_entity(HaSession &session, const char *entity, char *state, 
 }
 
 /**
- * 提交当前代次的必选实体结果；读取成功时保留独立的耗材样本，断线或失败时清除
+ * 判断 HA 当前阶段和打印状态是否均确认打印中
+ * @param stage 当前阶段
+ * @param print_status 打印状态
+ * @return 阶段为 printing 且打印状态为 running 时返回 true
+ */
+static bool ha_printing_state(const char *stage, const char *print_status) {
+    return stage && print_status && !strcmp(stage, "printing") && !strcmp(print_status, "running");
+}
+
+/**
+ * 获取当前 HA 状态对应的过期时限
+ * @param stage 当前阶段
+ * @param print_status 打印状态
+ * @return 打印中返回打印中过期时限，其他状态返回空闲时限
+ */
+static uint32_t ha_fresh_ms(const char *stage, const char *print_status) {
+    return ha_printing_state(stage, print_status) ? HA_PRINTING_FRESH_MS : HA_IDLE_FRESH_MS;
+}
+
+/**
+ * 提交当前代次的实体快照
  * @param generation 请求使用的配置代次
  * @param status 新的实体快照
  * @return 配置仍一致且快照已发布时返回 true
@@ -641,11 +693,7 @@ static bool ha_read_entity(HaSession &session, const char *entity, char *state, 
 static bool ha_publish_status(const uint32_t generation, const HaStatus &status) {
     portENTER_CRITICAL(&ha_lock);
     const bool current = generation == ha_generation;
-    if (current) {
-        const HaFilamentSample filament = ha_status.filament;
-        ha_status = status;
-        if (status.sampled) ha_status.filament = filament;
-    }
+    if (current) ha_status = status;
     portEXIT_CRITICAL(&ha_lock);
     return current;
 }
@@ -665,16 +713,15 @@ static FanPrintState ha_fan_print_state(const char *state) {
 }
 
 /**
- * 在同一轮 HA 会话中读取当前阶段和打印状态
+ * 在同一轮 HA 会话中读取当前阶段、打印状态和可选挤出机耗材状态
  * @param session 本轮配置及网络连接
  * @param generation 配置代次
  * @param status 输出实体快照
- * @return 两个实体读取成功且配置代次未改变时返回 true
- * 打印状态的成功样本单独供风扇使用，霍尔与五通仍检查两个实体
+ * @return 当前阶段和打印状态读取成功且配置代次未改变时返回 true
+ * 耗材实体可选，读取失败只影响耗材显示，不影响两项打印状态
  */
 static bool ha_poll(HaSession &session, const uint32_t generation, HaStatus &status) {
     const auto &config = session.config;
-    const uint32_t started = millis();
     String error;
     status = HaStatus();
     const bool stage_valid = ha_read_entity(session, config.stage_entity, status.stage, sizeof(status.stage), error);
@@ -688,34 +735,23 @@ static bool ha_poll(HaSession &session, const uint32_t generation, HaStatus &sta
     }
     const bool valid = stage_valid && print_valid;
     if (valid) {
+        if (config.filament_entity[0]) {
+            status.filament.received = millis();
+            String filament_error;
+            char state[16] = {};
+            if (ha_read_entity(session, config.filament_entity, state, sizeof(state), filament_error,
+                               HA_FILAMENT_REQUEST_MS)) {
+                if (!strcmp(state, "on")) status.filament.value = HaFilament::Present;
+                else if (!strcmp(state, "off")) status.filament.value = HaFilament::Absent;
+            }
+        }
         status.connected = status.sampled = true;
-        status.received = started;
+        status.received = millis();
     } else {
         status.stage[0] = status.print_status[0] = 0;
         copy_str(status.error, sizeof(status.error), (stage_valid ? print_error : error).c_str());
     }
     return ha_publish_status(generation, status) && valid;
-}
-
-/**
- * 读取用户已选的耗材二元传感器，不影响两项打印状态的有效性
- * @param session 与必选打印状态共用的本轮会话
- * @param generation 配置代次，读取期间修改选择时丢弃结果
- */
-static void ha_poll_filament(HaSession &session, const uint32_t generation) {
-    const auto &config = session.config;
-    if (!config.filament_entity[0]) return;
-    HaFilamentSample sample;
-    sample.received = millis();
-    String error;
-    char state[16] = {};
-    if (ha_read_entity(session, config.filament_entity, state, sizeof(state), error, HA_FILAMENT_REQUEST_MS)) {
-        if (!strcmp(state, "on")) sample.value = HaFilament::Present;
-        else if (!strcmp(state, "off")) sample.value = HaFilament::Absent;
-    }
-    portENTER_CRITICAL(&ha_lock);
-    if (generation == ha_generation) ha_status.filament = sample;
-    portEXIT_CRITICAL(&ha_lock);
 }
 
 /**
@@ -850,23 +886,96 @@ static void ha_discover_entities(const HaConfig &config, const uint32_t generati
 }
 
 /**
- * 在后台持续读取 HA 当前阶段和打印状态，有用户选择时再读取挤出机耗材状态
+ * 按需创建实体列表互斥锁
+ * @return 互斥锁可用时返回 true
+ */
+static bool ha_ensure_entity_mutex() {
+    if (ha_entity_mutex) return true;
+    ha_entity_mutex = xSemaphoreCreateMutex();
+    return ha_entity_mutex != nullptr;
+}
+
+/**
+ * 判断实体列表是否还有等待处理的发现请求
+ * @return 有未完成请求或刚完成等待取走的页面时返回 true
+ * 网络锁被其他任务占用时保持任务继续运行，避免误退出
+ */
+static bool ha_discovery_pending() {
+    if (!ha_entity_mutex) return false;
+    uint32_t connection_generation;
+    portENTER_CRITICAL(&ha_lock);
+    connection_generation = ha_connection_generation;
+    portEXIT_CRITICAL(&ha_lock);
+    if (xSemaphoreTake(ha_entity_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return true;
+    const bool pending = ha_entity_page.generation == connection_generation &&
+                         (ha_entity_page.requested || ha_entity_page.loading ||
+                         (!ha_entity_page.delivered && (ha_entity_page.ready || ha_entity_page.error[0]) &&
+                          millis() - ha_entity_page.completed < 5000u));
+    xSemaphoreGive(ha_entity_mutex);
+    return pending;
+}
+
+/**
+ * 释放实体列表缓存，避免页面未取走时长期占用响应缓冲
+ */
+static void ha_release_entity_page() {
+    if (!ha_entity_mutex || xSemaphoreTake(ha_entity_mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+    if (!ha_entity_page.loading) {
+        ha_entity_page.ready = false;
+        ha_entity_page.body = String();
+    }
+    xSemaphoreGive(ha_entity_mutex);
+}
+
+/**
+ * 判断 HA 后台任务是否仍有工作需要执行
+ * @return HA 已启用且处于主动轮询模式并已选择实体，或存在待处理实体发现请求时返回 true
+ */
+static bool ha_worker_wanted() {
+    HaConfig config;
+    portENTER_CRITICAL(&ha_lock);
+    config = ha_config;
+    portEXIT_CRITICAL(&ha_lock);
+    if (!config.enabled || !ha_configured(config)) return false;
+    if (!ha_source_is_push(config) && ha_entities_selected(config)) return true;
+    return ha_discovery_pending();
+}
+
+/**
+ * 在后台按需读取 HA 状态或处理实体列表发现请求
  * @param arg 未使用的任务参数
- * HTTPS 首次联网时异步校时，按需分页发现实体，选择齐全后轮询打印状态；代次改变后丢弃旧响应
+ * HA 主动轮询未打印时每 10 秒、打印中每 3 秒读取三个状态；停用时不保留任务，推送模式只在实体发现期间临时运行
  */
 static void ha_worker(void *arg) {
     (void)arg;
-    uint32_t seen_generation = 0, next_poll = 0, next_filament = 0;
+    uint32_t seen_generation = 0, next_poll = 0, poll_ms = HA_IDLE_POLL_MS;
     uint32_t ntp_started = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(100));
+        bool stop;
+        portENTER_CRITICAL(&ha_lock);
+        stop = ha_worker_stop;
+        portEXIT_CRITICAL(&ha_lock);
+        if (stop || !ha_worker_wanted()) {
+            ha_release_entity_page();
+            portENTER_CRITICAL(&ha_lock);
+            ha_task = nullptr;
+            ha_worker_stop = false;
+            portEXIT_CRITICAL(&ha_lock);
+            vTaskDelete(nullptr);
+            return;
+        }
         HaConfig config;
         portENTER_CRITICAL(&ha_lock);
         config = ha_config;
         const uint32_t generation = ha_generation;
         const uint32_t connection_generation = ha_connection_generation;
         portEXIT_CRITICAL(&ha_lock);
-        if (seen_generation != generation) { seen_generation = generation; next_poll = next_filament = 0; }
+        if (seen_generation != generation) {
+            seen_generation = generation;
+            next_poll = 0;
+            poll_ms = HA_IDLE_POLL_MS;
+        }
         if (!ha_configured(config)) continue;
         if (ha_uses_tls(config.url) && WiFi.status() == WL_CONNECTED) {
             if (!ntp_started) {
@@ -880,9 +989,9 @@ static void ha_worker(void *arg) {
         portENTER_CRITICAL(&ha_lock);
         const bool changed = generation != ha_generation;
         portEXIT_CRITICAL(&ha_lock);
-        if (changed || !config.enabled || !ha_entities_selected(config)) continue;
+        if (changed || !config.enabled || ha_source_is_push(config) || !ha_entities_selected(config)) continue;
         if (WiFi.status() != WL_CONNECTED) {
-            next_filament = 0;
+            next_poll = 0;
             HaStatus offline;
             copy_str(offline.error, sizeof(offline.error), "WiFi 未连接，等待恢复");
             ha_publish_status(generation, offline);
@@ -892,31 +1001,51 @@ static void ha_worker(void *arg) {
         HaSession session{config};
         HaStatus status;
         const bool valid = ha_poll(session, generation, status);
-        const uint32_t now = millis();
-        next_poll = now + 1000u;
-        if (!valid) next_filament = 0;
-        else if (config.filament_entity[0] && (!next_filament || static_cast<int32_t>(now - next_filament) >= 0)) {
-            next_filament = now + HA_FILAMENT_POLL_MS;
-            ha_poll_filament(session, generation);
-        }
+        if (valid) poll_ms = ha_printing_state(status.stage, status.print_status) ? HA_PRINTING_POLL_MS : HA_IDLE_POLL_MS;
+        next_poll = millis() + poll_ms;
     }
 }
 
 /**
  * 按需启动 HA 后台网络任务
- * 任务栈预留 TLS 握手空间，允许运行时切换协议；启用并选好实体后持续轮询，创建失败时在状态接口显示原因
+ * 只有 HA 启用且存在主动轮询或实体发现工作才创建任务，停用或推送模式下不保留常驻任务
  */
 static void ha_start_worker() {
-    if (!ha_configured(ha_config) || ha_task) return;
-    if (!ha_entity_mutex) ha_entity_mutex = xSemaphoreCreateMutex();
-    if (!ha_entity_mutex) {
+    if (ha_task) return;
+    HaConfig config;
+    portENTER_CRITICAL(&ha_lock);
+    config = ha_config;
+    portEXIT_CRITICAL(&ha_lock);
+    if (!config.enabled || !ha_configured(config)) return;
+    if (!ha_ensure_entity_mutex()) {
         copy_str(ha_status.error, sizeof(ha_status.error), "内存不足，无法准备实体列表，请稍后重新保存");
         return;
     }
+    if (!ha_worker_wanted()) return;
+    portENTER_CRITICAL(&ha_lock);
+    ha_worker_stop = false;
+    portEXIT_CRITICAL(&ha_lock);
     if (xTaskCreate(ha_worker, "ha_network", 12u * 1024u, nullptr, 1, &ha_task) != pdPASS) {
         ha_task = nullptr;
         portENTER_CRITICAL(&ha_lock);
         copy_str(ha_status.error, sizeof(ha_status.error), "内存不足，无法启动 HA 读取，请稍后重新保存");
+        portEXIT_CRITICAL(&ha_lock);
+    }
+}
+
+/**
+ * 根据当前配置和实体发现状态同步 HA 后台任务
+ * 无工作需要时请求任务退出，释放常驻任务栈
+ */
+static void ha_sync_worker() {
+    if (ha_worker_wanted()) {
+        portENTER_CRITICAL(&ha_lock);
+        ha_worker_stop = false;
+        portEXIT_CRITICAL(&ha_lock);
+        ha_start_worker();
+    } else {
+        portENTER_CRITICAL(&ha_lock);
+        ha_worker_stop = true;
         portEXIT_CRITICAL(&ha_lock);
     }
 }
@@ -928,10 +1057,12 @@ static void ha_start_worker() {
  */
 static void handle_ha_get(WebServer &server) {
     JsonDocument doc;
+    doc["id"] = ha_device_id();
     doc["enabled"] = ha_config.enabled != 0;
     doc["configured"] = ha_configured(ha_config);
     doc["selected"] = ha_entities_selected(ha_config);
     doc["generation"] = ha_connection_generation;
+    doc["source"] = ha_source_name(ha_config);
     doc["url"] = ha_config.url;
     doc["stage_entity"] = ha_config.stage_entity;
     doc["status_entity"] = ha_config.status_entity;
@@ -984,6 +1115,73 @@ static bool ha_argument_uint(WebServer &server, const char *key, uint32_t &value
 }
 
 /**
+ * 检查 HA 推送的状态文本长度和控制字符
+ * @param value 状态文本
+ * @param capacity 目标缓冲区容量
+ * @return 允许为空且不超出目标容量、不含控制字符时返回 true
+ */
+static bool ha_push_text_allowed(const String &value, const size_t capacity) {
+    if (value.length() >= capacity) return false;
+    for (size_t i = 0; i < value.length(); ++i)
+        if (static_cast<uint8_t>(value[i]) < 32) return false;
+    return true;
+}
+
+/**
+ * 接收 HA 集成推送的当前阶段、打印状态和可选挤出机耗材状态
+ * @param server Web 服务对象
+ * 仅在 HA 启用且状态来源为推送时接受，校验设备 ID、字段名和状态范围
+ */
+static void handle_ha_state(WebServer &server) {
+    const char *keys[] = {"id", "stage", "print_status", "filament"};
+    const bool fields_ok = ha_fields_valid(server, keys, 4);
+    if (!ha_config.enabled || !ha_configured(ha_config) || !ha_source_is_push(ha_config)) {
+        server.send(403, "application/json", "{\"ok\":false,\"msg\":\"未启用 HA 状态推送\"}");
+        return;
+    }
+    const bool has_states = server.hasArg("stage") && server.hasArg("print_status");
+    if (!fields_ok || !server.hasArg("id") || !has_states) {
+        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"HA 推送字段不完整\"}");
+        return;
+    }
+    const String id = server.arg("id");
+    if (id.length() != 16 || id != ha_device_id()) {
+        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"HA 推送设备标识不匹配\"}");
+        return;
+    }
+    const String stage = server.arg("stage"), print_status = server.arg("print_status");
+    const bool has_filament = server.hasArg("filament");
+    const String filament = has_filament ? server.arg("filament") : String();
+    if (!ha_push_text_allowed(stage, sizeof(HaStatus::stage)) ||
+        !ha_push_text_allowed(print_status, sizeof(HaStatus::print_status)) ||
+        (has_filament && !filament.isEmpty() && filament != "on" && filament != "off")) {
+        server.send(400, "application/json", "{\"ok\":false,\"msg\":\"HA 推送状态格式无效\"}");
+        return;
+    }
+
+    HaStatus status;
+    if (!stage.isEmpty() && !print_status.isEmpty()) {
+        status.connected = status.sampled = true;
+        status.received = millis();
+        copy_str(status.stage, sizeof(status.stage), stage.c_str());
+        copy_str(status.print_status, sizeof(status.print_status), print_status.c_str());
+        status.fan_print = ha_fan_print_state(status.print_status);
+        status.fan_print_received = status.received;
+        status.filament.received = status.received;
+        if (filament == "on") status.filament.value = HaFilament::Present;
+        else if (filament == "off") status.filament.value = HaFilament::Absent;
+    } else {
+        copy_str(status.error, sizeof(status.error), "HA 推送状态不可用");
+    }
+    uint32_t generation;
+    portENTER_CRITICAL(&ha_lock);
+    generation = ha_generation;
+    portEXIT_CRITICAL(&ha_lock);
+    ha_publish_status(generation, status);
+    server.send(200, "application/json", "{\"ok\":true}");
+}
+
+/**
  * 持久化并应用 HA 候选配置
  * @param server Web 服务对象
  * @param candidate 已完成范围校验的配置
@@ -1003,7 +1201,7 @@ static bool ha_apply_config(WebServer &server, const HaConfig &candidate, const 
     if (new_connection && ++ha_connection_generation == 0) ++ha_connection_generation;
     ha_status = HaStatus();
     portEXIT_CRITICAL(&ha_lock);
-    ha_start_worker();
+    ha_sync_worker();
     return true;
 }
 
@@ -1013,8 +1211,8 @@ static bool ha_apply_config(WebServer &server, const HaConfig &candidate, const 
  * 地址和令牌可先独立保存，空令牌保留原值；更换地址时清除旧实体选择，避免关联到另一台设备
  */
 static void handle_ha_save(WebServer &server) {
-    const char *keys[] = {"enabled", "url", "token"};
-    bool valid = ha_fields_valid(server, keys, 3) && server.hasArg("url") &&
+    const char *keys[] = {"enabled", "url", "token", "source"};
+    bool valid = ha_fields_valid(server, keys, 4) && server.hasArg("url") &&
                  (!server.hasArg("enabled") || server.arg("enabled") == "0" || server.arg("enabled") == "1");
     HaConfig candidate = ha_config;
     String url = server.arg("url"), token = server.arg("token");
@@ -1035,13 +1233,20 @@ static void handle_ha_save(WebServer &server) {
             copy_str(candidate.token, sizeof(candidate.token), token.c_str());
         }
         candidate.enabled = !server.hasArg("enabled") || server.arg("enabled") == "1";
+        if (server.hasArg("source")) {
+            const String source = server.arg("source");
+            if (source == "poll") candidate.reserved[0] = HA_SOURCE_POLL;
+            else if (source == "push") candidate.reserved[0] = HA_SOURCE_PUSH;
+            else valid = false;
+        }
     }
-    if (!valid || !ha_configured(candidate) || !ha_base_config_valid(candidate)) {
+    if (!valid || !ha_configured(candidate) || !ha_base_config_valid(candidate, true)) {
         server.send(400, "application/json", "{\"ok\":false,\"msg\":\"请填写有效的 HTTP 或 HTTPS 地址和令牌，实体可在连接后选择\"}");
         return;
     }
     if (!ha_apply_config(server, candidate, true)) return;
-    ha_queue_entity_page(ha_connection_generation, 0, true);
+    if (candidate.enabled && ha_ensure_entity_mutex() && ha_queue_entity_page(ha_connection_generation, 0, true))
+        ha_sync_worker();
     LOG_MAIN("[ha] 连接信息已保存，正在验证连接和发现实体");
     server.send(200, "application/json", String(R"({"ok":true,"generation":)") + String(ha_connection_generation) +
                 ",\"msg\":\"连接信息已保存，正在加载实体列表\"}");
@@ -1069,7 +1274,7 @@ static void handle_ha_selection(WebServer &server) {
         memset(destinations[i], 0, sizeof(candidate.stage_entity));
         copy_str(destinations[i], sizeof(candidate.stage_entity), value.c_str());
     }
-    if (!valid || !ha_base_config_valid(candidate) || !ha_entities_selected(candidate) ||
+    if (!valid || !ha_base_config_valid(candidate, true) || !ha_entities_selected(candidate) ||
         !strcmp(candidate.stage_entity, candidate.status_entity)) {
         server.send(400, "application/json", "{\"ok\":false,\"msg\":\"请选择不同的当前阶段和打印状态传感器\"}");
         return;
@@ -1108,13 +1313,20 @@ static void handle_ha_entities(WebServer &server) {
         server.send(409, "application/json", "{\"ok\":false,\"msg\":\"HA 连接配置已改变，请重新读取配置\"}");
         return;
     }
+    if (!ha_config.enabled) {
+        server.send(409, "application/json", "{\"ok\":false,\"msg\":\"请先启用 Home Assistant\"}");
+        return;
+    }
     if (!ha_configured(ha_config)) {
         server.send(409, "application/json", "{\"ok\":false,\"msg\":\"请先保存 HA 地址和令牌\"}");
         return;
     }
-    ha_start_worker();
-    if (!ha_task || !ha_queue_entity_page(generation, offset, server.hasArg("refresh")) ||
-        xSemaphoreTake(ha_entity_mutex, 0) != pdTRUE) {
+    if (!ha_ensure_entity_mutex() || !ha_queue_entity_page(generation, offset, server.hasArg("refresh"))) {
+        server.send(503, "application/json", "{\"ok\":false,\"msg\":\"实体列表暂时忙或内存不足，请稍后刷新\"}");
+        return;
+    }
+    ha_sync_worker();
+    if (!ha_task || xSemaphoreTake(ha_entity_mutex, 0) != pdTRUE) {
         server.send(503, "application/json", "{\"ok\":false,\"msg\":\"实体列表暂时忙或内存不足，请稍后刷新\"}");
         return;
     }
@@ -1133,8 +1345,15 @@ static void handle_ha_entities(WebServer &server) {
         doc["next_offset"] = nullptr;
         doc["entities"].to<JsonArray>();
     }
-    if (matching && !ha_entity_page.loading) ha_entity_page.delivered = true;
+    if (matching && !ha_entity_page.loading) {
+        ha_entity_page.delivered = true;
+        if (ha_entity_page.ready) {
+            ha_entity_page.ready = false;
+            ha_entity_page.body = String();
+        }
+    }
     xSemaphoreGive(ha_entity_mutex);
+    ha_sync_worker();
     String json;
     Json::write(doc, json);
     server.send(200, "application/json", json);
@@ -1152,8 +1371,8 @@ bool home_assistant_printing() {
     const bool enabled = ha_config.enabled && ha_configured(ha_config) && ha_entities_selected(ha_config);
     portEXIT_CRITICAL(&ha_lock);
     return enabled && WiFi.status() == WL_CONNECTED && status.connected && status.sampled &&
-           millis() - status.received < HA_FRESH_MS &&
-           !strcmp(status.stage, "printing") && !strcmp(status.print_status, "running");
+           millis() - status.received < ha_fresh_ms(status.stage, status.print_status) &&
+           ha_printing_state(status.stage, status.print_status);
 }
 
 /**
@@ -1167,8 +1386,9 @@ FanPrintSample home_assistant_fan_state() {
     const bool enabled = ha_config.enabled;
     const auto state = ha_status.fan_print;
     const uint32_t received = ha_status.fan_print_received;
+    const uint32_t fresh_ms = ha_fresh_ms(ha_status.stage, ha_status.print_status);
     portEXIT_CRITICAL(&ha_lock);
-    const bool fresh = enabled && WiFi.status() == WL_CONNECTED && millis() - received < HA_FRESH_MS;
+    const bool fresh = enabled && WiFi.status() == WL_CONNECTED && millis() - received < fresh_ms;
     return {.state = fresh ? state : FanPrintState::Unavailable, .generation = generation};
 }
 
@@ -1185,14 +1405,17 @@ void home_assistant_append_status(JsonObject out) {
     const bool selected = ha_entities_selected(ha_config);
     const bool filament_selected = ha_config.filament_entity[0];
     const bool enabled = ha_config.enabled;
+    const bool push = ha_source_is_push(ha_config);
     portEXIT_CRITICAL(&ha_lock);
     const uint32_t now = millis(), age = now - status.received;
     const bool connected = enabled && WiFi.status() == WL_CONNECTED && status.connected;
-    const bool fresh = connected && status.sampled && age < HA_FRESH_MS;
-    const bool filament_fresh = filament_selected && fresh && now - status.filament.received < HA_FRESH_MS;
+    const uint32_t fresh_ms = ha_fresh_ms(status.stage, status.print_status);
+    const bool fresh = connected && status.sampled && age < fresh_ms;
+    const bool filament_fresh = filament_selected && fresh && now - status.filament.received < fresh_ms;
     JsonObject ha = out["home_assistant"].to<JsonObject>();
     ha["configured"] = configured;
     if (configured) {
+        ha["source"] = push ? "push" : "poll";
         ha["selected"] = selected;
         ha["filament_selected"] = filament_selected;
         ha["enabled"] = enabled;
@@ -1292,10 +1515,10 @@ void home_assistant_init() {
 
 /**
  * 启动 Home Assistant 后台网络任务
- * 配置完整时创建任务，创建失败原因写入状态快照供网页显示
+ * 根据已保存配置和状态来源按需创建任务，停用或推送模式不保留后台任务
  */
 void home_assistant_start() {
-    ha_start_worker();
+    ha_sync_worker();
 }
 
 /**
@@ -1311,6 +1534,11 @@ bool home_assistant_reset() {
     if (++ha_connection_generation == 0) ++ha_connection_generation;
     ha_status = HaStatus();
     portEXIT_CRITICAL(&ha_lock);
+    if (ha_entity_mutex && xSemaphoreTake(ha_entity_mutex, 0) == pdTRUE) {
+        ha_entity_page = HaEntityPage();
+        xSemaphoreGive(ha_entity_mutex);
+    }
+    ha_sync_worker();
     return true;
 }
 
@@ -1320,14 +1548,15 @@ bool home_assistant_reset() {
  * 通道控制地址使用芯片唯一标识，避免地址变化后控制到另一台设备
  */
 void home_assistant_register_routes(WebServer &server) {
-    server.on("/api/home-assistant", HTTP_GET, [&server]() { handle_ha_get(server); });
-    server.on("/api/home-assistant", HTTP_POST, [&server]() { handle_ha_save(server); });
-    server.on("/api/home-assistant/selection", HTTP_POST, [&server]() { handle_ha_selection(server); });
-    server.on("/api/home-assistant/entities", HTTP_GET, [&server]() { handle_ha_entities(server); });
-    server.on("/api/home-assistant/channels", HTTP_GET, [&server]() { handle_ha_channels(server); });
+    server.on("/api/home-assistant", HTTP_GET, [&server] { handle_ha_get(server); });
+    server.on("/api/home-assistant", HTTP_POST, [&server] { handle_ha_save(server); });
+    server.on("/api/home-assistant/selection", HTTP_POST, [&server] { handle_ha_selection(server); });
+    server.on("/api/home-assistant/entities", HTTP_GET, [&server] { handle_ha_entities(server); });
+    server.on("/api/home-assistant/state", HTTP_POST, [&server] { handle_ha_state(server); });
+    server.on("/api/home-assistant/channels", HTTP_GET, [&server] { handle_ha_channels(server); });
     const String ha_base = "/api/home-assistant/channels/" + ha_device_id();
-    server.on((ha_base + "/motor").c_str(), HTTP_POST, [&server]() { handle_ha_motor(server); });
-    server.on((ha_base + "/timeout").c_str(), HTTP_POST, [&server]() { handle_ha_timeout(server); });
+    server.on((ha_base + "/motor").c_str(), HTTP_POST, [&server] { handle_ha_motor(server); });
+    server.on((ha_base + "/timeout").c_str(), HTTP_POST, [&server] { handle_ha_timeout(server); });
 }
 
 #endif

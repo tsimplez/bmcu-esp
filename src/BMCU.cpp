@@ -72,6 +72,7 @@ enum class PrinterFeedState : uint8_t {
 // 缓冲微动的防抖及网页停车互锁状态
 struct BufferSwitch {
     uint32_t changed_at = 0;
+    uint32_t active_since_ms = 0;      // 触发稳定后的延迟起点
     uint32_t feed_started_ms = 0;       // 本轮缓冲补料电机开始时刻
     int8_t raw = -1;                    // -1 输入不可用，0 已恢复，1 已触发
     int8_t last_state = -1;             // 已确认状态：-1 未建立基线，0 恢复，1 触发
@@ -1438,7 +1439,7 @@ void check_microswitch_status() {
 
 /**
  * 轮询一个已配置的缓冲微动输入并处理停车
- * 每轮最多读取一个通道，限制额外的 I2C 事务；触发需防抖，读到恢复或无效立即停车
+ * 每轮最多读取一个通道，限制额外的 I2C 事务；触发需防抖，稳定触发后按配置延迟补料，读到恢复或无效立即停车
  * 防抖后的状态在恢复与触发之间切换时写入日志，首次有效读数只建立基线
  * 网页停止或补料超时后的互锁仅在有效的恢复电平稳定后清除，不因扩展器掉线而解锁
  */
@@ -1459,7 +1460,10 @@ static void sample_buffer_switch() {
             sw.changed_at = now;
         }
         const bool stable = now - sw.changed_at >= MSW_DEBOUNCE_MS;
+        const bool was_active = sw.active;
         sw.active = raw == 1 && stable;
+        if (sw.active && !was_active) sw.active_since_ms = now;
+        else if (!sw.active) sw.active_since_ms = 0;
         if (stable && raw >= 0 && raw != sw.last_state) {
             if (sw.last_state >= 0)
                 LOG_MAIN("[buffer] 通道 %d 缓冲微动%s", channel + 1, raw == 1 ? "触发" : "恢复");
@@ -1494,7 +1498,7 @@ static bool buffer_feed_channel_allowed(const int channel, const int using_chann
 
 /**
  * 在优先动作和队列处理后，尝试使用空闲电机为持续触发的缓冲微动补料
- * 不排队，启动前复核输入；仅通道正在使用且为在线模式或自动模式检测到有料时补料，离开使用、离线、自动无料、局域网换料或输入芯片离线仅停止缓冲来源的动作，不干扰其他来源
+ * 不排队，启动前复核输入并等待配置的延迟；仅通道正在使用且为在线模式或自动模式检测到有料时补料，离开使用、离线、自动无料、局域网换料或输入芯片离线仅停止缓冲来源的动作，不干扰其他来源
  * 单次连续运行最多 50 秒，超时停止电机、记录错误并等待缓冲微动电平恢复后再允许重新触发
  */
 static void service_buffer_feed() {
@@ -1509,7 +1513,8 @@ static void service_buffer_feed() {
             ch.buffer_switch.active = false;
             ch.buffer_switch.raw = -1;
         }
-        if (lan_busy || !ch.buffer_switch.active || !buffer_feed_channel_allowed(channel, using_channel)) {
+        if (lan_busy || !ch.buffer_switch.active || !buffer_feed_channel_allowed(channel, using_channel) ||
+            now - ch.buffer_switch.active_since_ms < static_cast<uint32_t>(BUFFER_SWITCH_DELAY_MS)) {
             if (ch.motor.source == MOTOR_BUFFER_SWITCH) {
                 motorCmd(channel, 0);
                 ch.buffer_switch.feed_started_ms = 0;

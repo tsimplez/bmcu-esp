@@ -49,6 +49,10 @@
       .header-top{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;margin-bottom:4px}
       .header-top h1{min-width:0;overflow-wrap:anywhere}
       #hdr{color:var(--dim);font-weight:400;font-size:12px;white-space:nowrap}
+      .header-wifi{display:inline-flex;align-items:center;gap:4px;color:var(--ok);font-size:12px;white-space:nowrap}
+      .header-wifi svg{width:16px;height:14px;fill:currentColor}
+      .header-wifi rect{opacity:.25}
+      .header-wifi rect.active{opacity:1}
       .header-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
       .header-links a{padding:2px 8px;border:1px solid var(--button-line);border-radius:999px;background:var(--button);color:var(--dim);font-size:12px;line-height:1.5;text-decoration:none;white-space:nowrap}
       .header-links a:hover{background:var(--hover);color:var(--fg)}
@@ -328,6 +332,16 @@
     <div class="printer-summary hint">
         <span id="printer" role="status">正在读取打印机状态…</span>
         <small id="hdr">-</small>
+        <span id="header-wifi" class="header-wifi hide">
+            <span id="header-wifi-name"></span>
+            <span id="header-wifi-rssi"></span>
+            <svg aria-hidden="true" viewBox="0 0 20 16">
+                <rect x="1" y="10" width="3" height="5" rx=".5"/>
+                <rect x="6" y="7" width="3" height="8" rx=".5"/>
+                <rect x="11" y="4" width="3" height="11" rx=".5"/>
+                <rect x="16" y="1" width="3" height="14" rx=".5"/>
+            </svg>
+        </span>
         <button type="button" id="open-data-preferences" class="data-summary" aria-haspopup="dialog" aria-controls="ui-preferences"
                 aria-live="polite" aria-atomic="true" title="打开网页通信设置">
             <span id="data-state-label"></span>
@@ -537,6 +551,40 @@
                 <div class="hint">五通微动与通道接线独立保存，按另一张卡片已保存的接线校验冲突</div>
             </div>
         </div>
+        <div class="card io-config" id="parameter-config">
+            <h2>参数配置</h2>
+            <div class="row">
+                <label for="auto-ms">微动辅助进料</label>
+                <select id="auto-ms" name="auto_ms" disabled onchange="PARAM_DIRTY = true">
+                    <option value="0">关闭</option>
+                    <option value="1000">1s</option>
+                    <option value="3000">3s</option>
+                    <option value="5000">5s</option>
+                    <option value="8000">8s</option>
+                    <option value="10000">10s</option>
+                </select>
+            </div>
+            <div class="row" style="margin-top:10px">
+                <label for="parameter-feed-switch-level">进料微动触发电平</label>
+                <select id="parameter-feed-switch-level" disabled onchange="PARAM_DIRTY = true">
+                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
+                </select>
+            </div>
+            <div class="row" style="margin-top:10px">
+                <label for="buffer-switch-delay-ms">缓冲微动延迟（毫秒）</label>
+                <input id="buffer-switch-delay-ms" type="number" min="0" max="29999" step="1" value="500" required disabled oninput="PARAM_DIRTY = true">
+                <label for="parameter-buffer-switch-level">缓冲微动触发电平</label>
+                <select id="parameter-buffer-switch-level" disabled onchange="PARAM_DIRTY = true">
+                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
+                </select>
+            </div>
+            <div class="hint">微动辅助进料仅在自动模式下由无料变有料时触发；缓冲微动稳定触发后等待设定延迟再补料，设为 0 毫秒表示立即补料</div>
+            <div class="hint">两个触发电平分别对全部通道生效；缓冲微动选“无”时不补料，仅当前使用通道在在线或自动模式检测到有料时才会补料，选择高电平触发时请确认空闲输入可靠拉低</div>
+            <div class="row" style="margin-top:10px">
+                <button id="save-parameters" class="primary" onclick="saveParameterConfig()" disabled>保存参数配置</button>
+                <span id="parameter-state" class="hint" role="status">参数未加载</span>
+            </div>
+        </div>
         <div class="card io-config" id="io-config-box">
             <h2>通道配置</h2>
             <div class="row">
@@ -547,16 +595,7 @@
                     <option>3</option>
                     <option>4</option>
                 </select>
-                <label for="io-feed-switch-level">进料微动触发电平</label>
-                <select id="io-feed-switch-level" disabled onchange="IO_DIRTY = CHANNEL_IO_DIRTY = true">
-                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
-                </select>
-                <label for="io-buffer-switch-level">缓冲微动触发电平</label>
-                <select id="io-buffer-switch-level" disabled onchange="IO_DIRTY = CHANNEL_IO_DIRTY = true">
-                    <option value="0">低电平（LOW）</option><option value="1">高电平（HIGH）</option>
-                </select>
             </div>
-            <div class="hint">两个电平设置分别对全部通道生效。缓冲微动选「无」时不补料；仅当该通道正在使用，且状态为在线或自动模式检测到有料时，触发才让对应电机正转，电平恢复后停止。选择高电平触发时，请确认空闲输入可靠拉低</div>
             <div class="hint" id="ams-hint">每个 AMS 对应 4 个通道；新增通道请先在下方配置引脚，再保存</div>
             <div class="hint">修改电机模式或接线前请停止电机；括号内显示用途或限制，灰色选项不可分配，⚠ 表示启动或接口复用风险</div>
             <div class="row" style="margin-top:10px">
@@ -835,9 +874,16 @@
                         <input id="ha-token" type="password" maxlength="511" placeholder="粘贴 HA 长期访问令牌"
                                autocomplete="new-password" aria-describedby="ha-token-hint" disabled>
                     </label>
+                    <label class="ha-wide" for="ha-source">状态获取方式
+                        <select id="ha-source" disabled>
+                            <option value="poll">主动轮询</option>
+                            <option value="push">HA 推送</option>
+                        </select>
+                    </label>
                 </div>
                 <div class="hint" id="ha-token-hint">令牌仅在填写时发送，已保存的令牌不会回显；留空保留原令牌</div>
                 <div class="hint">先保存设备可访问的 HA 地址和令牌，再从下方列表选择打印机实体</div>
+                <div class="hint">主动轮询按打印状态调整间隔：未打印 10 秒、打印中 3 秒；HA 推送需在 HA 中安装 BMCU-ESP 集成</div>
                 <div class="hint">HTTPS 示例：https://ha.example.com，需使用与域名匹配的受信任证书，并允许设备通过 NTP 校时</div>
                 <div class="row" style="margin-top:12px">
                     <button id="ha-save" type="submit" class="primary" disabled>保存连接并获取实体</button>
@@ -1003,16 +1049,6 @@
                     </label>
                     <div id="motor-limit-hint" class="hint"></div>
                 </div>
-                <label>微动辅助进料
-                    <select id="auto-ms" name="auto_ms">
-                        <option value="0">关闭</option>
-                        <option value="1000">1s</option>
-                        <option value="3000">3s</option>
-                        <option value="5000">5s</option>
-                        <option value="8000">8s</option>
-                        <option value="10000">10s</option>
-                    </select>
-                </label>
                 <label>手动进退料时间
                     <select id="manual-ms" name="manual_ms">
                         <option value="300">300ms</option>
@@ -1185,7 +1221,7 @@
     tab.forEach((n) => $('t-' + n).classList.toggle('hide', n !== name))
     const bs = document.querySelectorAll('nav button');
     for (let i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].getAttribute('data-tab') === name)
-    if ((name === 'status' || name === 'settings') && !IO_DIRTY) loadPara()
+    if ((name === 'status' || name === 'settings') && !IO_DIRTY && !PARAM_DIRTY) loadPara()
     if (name === 'fans' && !fanDirty) loadFanSettings()
     if ($('ha-card').closest('#t-' + name) && !haConfigLoaded) loadHomeAssistant()
     refreshHall()
@@ -1558,7 +1594,7 @@
    * 应用状态快照并刷新页面
    * @param {Object} d 设备的完整状态
    * @param {number} requestedAt 本帧采样对应的浏览器时间下界，用于隔离操作前状态和估算退料截止
-   * 同步电机、局域网配对、485 接线及测试进度、HA、传感器、项目、设备双栈地址和 WiFi 指示灯开关
+   * 同步电机、局域网配对、485 接线及测试进度、HA、传感器、项目、设备双栈地址、标题中的 WiFi 信息和指示灯开关
    * 首次收到 WiFi 已连接的状态时按设置延迟 30 秒自动检查更新
    */
   const applyStatusPacket = (d, requestedAt) => {
@@ -1620,6 +1656,16 @@
     showSensorValue('s-bmp-temp', env.bmp_temp, ' ℃')
     showSensorValue('s-bmp-press', env.pressure, ' hPa')
     UI.setText($('hdr'), (d.mode === 'AP' ? '配网中 ' : '') + d.ip)
+    const headerWifi = $('header-wifi'), signalBars = headerWifi.querySelectorAll('rect')
+    if (d.mode === 'STA' && d.wifi_connected && d.ssid) {
+      const rssi = Number(d.rssi), bars = !Number.isFinite(rssi) ? 0 : rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -75 ? 2 : rssi >= -85 ? 1 : 0
+      $('header-wifi-name').textContent = d.ssid
+      $('header-wifi-rssi').textContent = Number.isFinite(rssi) ? rssi + ' dBm' : ''
+      signalBars.forEach((bar, index) => bar.classList.toggle('active', index < bars))
+      headerWifi.classList.remove('hide')
+    } else {
+      headerWifi.classList.add('hide')
+    }
     $('b1').classList.toggle('on', d.buslog == 1)
     $('b0').classList.toggle('on', d.buslog == 0)
     renderMotorControls()
@@ -1641,6 +1687,7 @@
    */
   const markStatusOffline = () => {
     statusAt = 0
+    $('header-wifi').classList.add('hide')
     renderRs485Test()
     updateProjectControls()
     updateOtaControls()
@@ -1728,10 +1775,11 @@
    */
   const renderHomeAssistant = () => {
     const ha = S?.home_assistant, deviceFresh = statusAt > 0 && performance.now() - statusAt < 4000
+    const push = ha?.source === 'push'
     const configured = !!ha?.configured, fresh = deviceFresh && ha?.selected && ha?.enabled && ha?.connected && ha?.fresh
     $('ha-summary').classList.toggle('hide', !configured)
     const unavailable = !deviceFresh ? '设备未连接' : ha?.error ? '读取异常' : !ha?.selected ? '等待选择实体' : !ha?.enabled ? '已停用' :
-            !ha?.connected ? '等待连接' : '状态已过期'
+            push && !ha?.connected ? '等待 HA 推送' : !ha?.connected ? '等待连接' : '状态已过期'
     UI.setText($('ha-stage'), fresh ? homeAssistantStateText(HA_STAGE_NAMES, ha.stage) : unavailable)
     UI.setText($('ha-print-status'), fresh ? homeAssistantStateText(HA_PRINT_STATUS_NAMES, ha.print_status) : unavailable)
     const filament = fresh ? ha.extruder_filament : null, filamentStatus = $('ha-filament-status')
@@ -1741,7 +1789,7 @@
     UI.setAttr($('ha-summary'), 'title', fresh ? 'HA 当前阶段：' + (ha.stage || 'unknown') + ' · 打印状态：' + (ha.print_status || 'unknown') : ha?.error || unavailable)
     for (const id of ['ha-stage', 'ha-print-status']) $(id).style.color = fresh ? 'var(--fg)' : 'var(--dim)'
     const busy = haConfigLoading || haConfigSaving || haSelectionSaving
-    for (const id of ['ha-enabled', 'ha-url', 'ha-token'])
+    for (const id of ['ha-enabled', 'ha-url', 'ha-token', 'ha-source'])
       $(id).disabled = !haConfigLoaded || busy
     $('ha-url').required = true
     $('ha-token').required = !haTokenSet
@@ -1752,13 +1800,16 @@
     printerSelect.disabled = selectionBlocked || !haEntitiesComplete || printerSelect.options.length <= 1
     for (const picker of HA_ENTITY_PICKERS) $('ha-' + picker.key + '-select').disabled = selectionBlocked
     $('ha-selection-save').disabled = selectionBlocked || !haSelection.stage || !haSelection.status
-    $('ha-entities-refresh').disabled = selectionBlocked || haEntitiesLoading
+    $('ha-entities-refresh').disabled = selectionBlocked || haEntitiesLoading || !$('ha-enabled').checked
     const connection = $('ha-connection-state')
     UI.setText(connection, !ha ? '等待设备提供 HA 状态' : !configured ? '尚未配置 Home Assistant' :
             !deviceFresh ? '设备连接中断，HA 状态未更新' : ha.error ? ha.error :
                     !ha.selected ? 'HA 连接已保存，等待选择当前阶段和打印状态实体' :
-                            !ha.enabled ? 'Home Assistant 状态读取已停用' : !ha.connected ? '正在连接 Home Assistant…' : !ha.fresh ? 'HA 状态已过期，正在重新读取' :
-                            '已连接 Home Assistant' + (Number.isFinite(ha.age_ms) && ha.age_ms >= 0 ? ' · ' + Math.floor(ha.age_ms / 1000) + ' 秒前更新' : ''))
+                            !ha.enabled ? 'Home Assistant 状态读取已停用' : push ?
+                                    (!ha.connected ? '等待 HA 推送' : !ha.fresh ? 'HA 推送状态已过期' :
+                                            '已收到 HA 推送' + (Number.isFinite(ha.age_ms) && ha.age_ms >= 0 ? ' · ' + Math.floor(ha.age_ms / 1000) + ' 秒前更新' : '')) :
+                                    (!ha.connected ? '正在连接 Home Assistant…' : !ha.fresh ? 'HA 状态已过期，正在重新读取' :
+                                            '已连接 Home Assistant' + (Number.isFinite(ha.age_ms) && ha.age_ms >= 0 ? ' · ' + Math.floor(ha.age_ms / 1000) + ' 秒前更新' : '')))
     connection.classList.toggle('error', configured && (!deviceFresh || !!ha?.error))
   }
   /**
@@ -1915,6 +1966,11 @@
    */
   const loadHomeAssistantEntities = async (refresh = false) => {
     if (!haConnectionConfigured || haConfigDirty || haConfigLoading || haConfigSaving || haSelectionSaving || otaBusy) return
+    if (!$('ha-enabled').checked) {
+      UI.setText($('ha-entities-state'), '请先启用 Home Assistant')
+      $('ha-entities-state').classList.add('error')
+      return
+    }
     cancelHomeAssistantEntities()
     const request = haEntitiesRequest, generation = haGeneration, collected = new Map(), started = performance.now()
     let offset = 0, first = true
@@ -2028,7 +2084,8 @@
       const {response, data} = await apiJson('/api/home-assistant', {signal: ac.signal, cache: 'no-store'})
       if (!response.ok) throw Error(data.msg || '读取 HA 配置失败')
       if (typeof data.enabled !== 'boolean' || typeof data.token_set !== 'boolean' || typeof data.configured !== 'boolean' ||
-              typeof data.url !== 'string' || !Number.isInteger(data.generation) || data.generation < 1) throw Error('HA 配置响应不完整')
+              typeof data.url !== 'string' || (data.source !== 'poll' && data.source !== 'push') ||
+              !Number.isInteger(data.generation) || data.generation < 1) throw Error('HA 配置响应不完整')
       const sourceChanged = haConfigLoaded && haConnectionUrl !== data.url
       if (data.generation !== haGeneration || sourceChanged) {
         haEntities = new Map()
@@ -2042,6 +2099,7 @@
         $('ha-enabled').checked = data.configured ? data.enabled : true
         $('ha-url').value = data.url
         $('ha-token').value = ''
+        $('ha-source').value = data.source
         haConfigDirty = false
       }
       const savedSelection = {}
@@ -2068,7 +2126,8 @@
       renderHomeAssistantPickers()
       renderHomeAssistant()
     }
-    if (loaded && refreshEntities && haConnectionConfigured && !haConfigDirty) loadHomeAssistantEntities(forceRefresh)
+    if (loaded && refreshEntities && haConnectionConfigured && $('ha-enabled').checked && !haConfigDirty)
+      loadHomeAssistantEntities(forceRefresh)
     return loaded
   }
   /**
@@ -2094,7 +2153,8 @@
     renderHomeAssistant()
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 8000)
     try {
-      const token = $('ha-token').value.trim(), body = new URLSearchParams({enabled: $('ha-enabled').checked ? '1' : '0', url, token})
+      const token = $('ha-token').value.trim()
+      const body = new URLSearchParams({enabled: $('ha-enabled').checked ? '1' : '0', url, token, source: $('ha-source').value})
       const {response, data} = await apiJson('/api/home-assistant', {
         method: 'POST', signal: ac.signal, headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: body.toString()
       })
@@ -2176,6 +2236,7 @@
   initHomeAssistantPickers()
   $('ha-form').addEventListener('submit', saveHomeAssistant)
   $('ha-form').addEventListener('input', markHomeAssistantDirty)
+  $('ha-source').addEventListener('change', markHomeAssistantDirty)
   $('ha-selection-form').addEventListener('submit', saveHomeAssistantSelection)
 
   // 只记录正在发送的请求；运行状态和并发限制以固件为准
@@ -3843,6 +3904,8 @@
   let IO_DIRTY = false;
   let CHANNEL_IO_DIRTY = false
   let TOTAL_SWITCH_DIRTY = false
+  let PARAM_DIRTY = false
+  let PARAM_SAVING = false
   // 当前通道表使用的草稿模式，勾选变化时先采集旧表再重绘
   let IO_RENDERED_CLUTCH = false
   // 保存期间锁定接线草稿，避免响应重绘覆盖新修改
@@ -3988,15 +4051,29 @@
     updateIoWarnings()
   }
   /**
-   * 渲染电机模式、两类通道微动触发电平、离合时序、五通参数和所有通道接线
+   * 渲染独立的进料和缓冲参数卡片
+   * @param {Object} d 包含辅助进料、两类微动电平及缓冲延迟的 API 数据
+   * 只更新已保存基线，避免通道接线草稿与参数卡片互相覆盖
+   */
+  const renderParameterConfig = (d) => {
+    $('auto-ms').value = String(d.auto_ms ?? 8000)
+    $('parameter-feed-switch-level').value = String(d.io?.microswitch_active_level ?? 0)
+    $('buffer-switch-delay-ms').value = String(d.buffer_switch_delay_ms ?? 500)
+    $('parameter-buffer-switch-level').value = String(d.io?.buffer_switch_active_level ?? 0)
+    for (const id of ['auto-ms', 'parameter-feed-switch-level', 'buffer-switch-delay-ms', 'parameter-buffer-switch-level'])
+      $(id).disabled = false
+    $('save-parameters').disabled = false
+    PARAM_DIRTY = false
+    UI.setText($('parameter-state'), '参数已加载')
+    $('parameter-state').classList.remove('error')
+  }
+  /**
+   * 渲染电机模式、离合时序、五通参数和所有通道接线
    * @param {Object} d 包含通道数量和引脚配置的 API 数据
    * 两种模式都显示全部主控 GPIO，霍尔仅允许可用 ADC；普通模式提供进退料交换，重建控件后检查生效模式的冲突
    */
   const renderIoConfig = (d) => {
     IO_CHANNELS = d.channels || 0
-    $('io-feed-switch-level').value = String(d.io?.microswitch_active_level ?? 0)
-    $('io-buffer-switch-level').value = String(d.io?.buffer_switch_active_level ?? 0)
-    $('io-feed-switch-level').disabled = $('io-buffer-switch-level').disabled = false
     IO_RENDERED_CLUTCH = Number(d.io?.clutch_enabled) === 1
     $('io-clutch-enabled').checked = IO_RENDERED_CLUTCH
     $('io-clutch-enabled').disabled = false
@@ -4084,7 +4161,7 @@
     updateIoWarnings()
   }
   /**
-   * 采集当前通道表、进料与缓冲微动电平、离合和五通补料及暂停参数到页面草稿
+   * 采集当前通道表、离合和五通补料及暂停参数到页面草稿
    * 保留隐藏的五通间隔和未启用接线，供预览切换模式、调整数量和保存复用
    */
   const captureIoDraft = () => {
@@ -4094,8 +4171,6 @@
     io.clutch ??= Array(16).fill(255)
     io.microswitch ??= Array(16).fill(255)
     io.buffer_switch ??= Array(16).fill(255)
-    io.microswitch_active_level = $('io-feed-switch-level').value
-    io.buffer_switch_active_level = $('io-buffer-switch-level').value
     io.hall ??= Array(16).fill(255)
     io.switch_pin = $('io-switch').value
     io.shared_motor ??= [255, 255]
@@ -4201,7 +4276,49 @@
     }
   }
   /**
-   * 保存 AMS 数量、通道微动电平、电机模式、离合时序及通道接线
+   * 保存独立的进料和缓冲参数
+   * @return {Promise<void>} 保存流程完成的 Promise
+   * 只提交参数配置卡片字段，不调用通道接线接口；成功后同步当前通道草稿中的微动电平
+   */
+  const saveParameterConfig = async () => {
+    const button = $('save-parameters')
+    if (PARAM_SAVING || button.disabled) return
+    const delay = $('buffer-switch-delay-ms').value
+    const valid = ['0', '1'].includes($('parameter-feed-switch-level').value) &&
+            ['0', '1'].includes($('parameter-buffer-switch-level').value) &&
+            /^\d+$/.test(delay) && Number(delay) >= 0 && Number(delay) <= 29999
+    const state = $('parameter-state')
+    if (!valid) {
+      UI.setText(state, '请检查进料电平、缓冲电平和缓冲延迟')
+      state.classList.add('error')
+      return
+    }
+    const controls = document.querySelectorAll('#parameter-config :is(input, select, button)')
+    controls.forEach(el => { el.disabled = true })
+    PARAM_SAVING = true
+    try {
+      const body = new URLSearchParams({
+        auto_ms: $('auto-ms').value,
+        io_microswitch_active_level: $('parameter-feed-switch-level').value,
+        buffer_switch_delay_ms: delay,
+        io_buffer_switch_active_level: $('parameter-buffer-switch-level').value
+      })
+      if (await postSettings('/api/parameters', body.toString(), false)) {
+        if (IO_DRAFT?.io) {
+          IO_DRAFT.io.microswitch_active_level = $('parameter-feed-switch-level').value
+          IO_DRAFT.io.buffer_switch_active_level = $('parameter-buffer-switch-level').value
+        }
+        PARAM_DIRTY = false
+        UI.setText(state, '参数配置已保存')
+        state.classList.remove('error')
+      }
+    } finally {
+      PARAM_SAVING = false
+      controls.forEach(el => { el.disabled = false })
+    }
+  }
+  /**
+   * 保存 AMS 数量、电机模式、离合时序及通道接线
    * @return {Promise<void>} 保存流程完成的 Promise
    * 只提交每个通道配置卡片字段并锁定其控件；保留待保存的五通微动草稿
    */
@@ -4214,7 +4331,6 @@
     }
     captureIoDraft()
     const io = IO_DRAFT.io, body = new URLSearchParams({ams: $('p-ams').value,
-      io_microswitch_active_level: io.microswitch_active_level, io_buffer_switch_active_level: io.buffer_switch_active_level,
       io_clutch_enabled: io.clutch_enabled,
       io_clutch_active_level: io.clutch_active_level, io_clutch_engage_ms: io.clutch_engage_ms,
       io_clutch_release_ms: io.clutch_release_ms})
@@ -4447,7 +4563,7 @@
       if (!response.ok) throw Error(d.msg || '读取设置失败')
       const clutch = Number(d.io?.clutch_enabled) === 1
       for (const [key, value] of Object.entries({motor_limit: clutch ? 1 : (d.motor_limit ?? d.effective_motor_limit ?? 1),
-        auto_ms: d.auto_ms ?? 1000, manual_ms: d.manual_ms ?? 300,
+        manual_ms: d.manual_ms ?? 300,
         feed_stop_delay_ms: d.feed_stop_delay_ms ?? 1000, feed_stop_interval_ms: d.feed_stop_interval_ms ?? 0})) {
         const el = form.elements.namedItem(key), text = String(value)
         if (el.tagName === 'SELECT') {
@@ -4535,6 +4651,7 @@
       CHANNEL_IO_DIRTY = false
       TOTAL_SWITCH_DIRTY = false
       renderAmsIdentities(d)
+      if (!PARAM_DIRTY) renderParameterConfig(d)
       renderIoConfig(d)
       if (!wiringOnly) {
         $('u-otaurl').value = d.otaurl || ''

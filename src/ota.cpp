@@ -997,12 +997,12 @@ static void handle_ota_options_save(WebServer &server) {
  * @param server Web 服务对象
  */
 void ota_register_routes(WebServer &server) {
-    server.on("/api/ota/options", HTTP_POST, [&server]() { handle_ota_options_save(server); });
-    server.on("/api/ota/check", HTTP_POST, [&server]() { handle_ota_check(server); });
-    server.on("/api/ota/check", HTTP_GET, [&server]() { handle_ota_check(server); });
-    server.on("/api/ota/pull", HTTP_POST, [&server]() { handle_ota_pull(server); });
-    server.on("/api/ota/upload", HTTP_POST, [&server]() { handle_ota_upload_done(server); },
-              [&server]() { handle_ota_upload(server); });
+    server.on("/api/ota/options", HTTP_POST, [&server] { handle_ota_options_save(server); });
+    server.on("/api/ota/check", HTTP_POST, [&server] { handle_ota_check(server); });
+    server.on("/api/ota/check", HTTP_GET, [&server] { handle_ota_check(server); });
+    server.on("/api/ota/pull", HTTP_POST, [&server] { handle_ota_pull(server); });
+    server.on("/api/ota/upload", HTTP_POST, [&server] { handle_ota_upload_done(server); },
+              [&server] { handle_ota_upload(server); });
 }
 
 #endif

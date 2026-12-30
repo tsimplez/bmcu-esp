@@ -1383,7 +1383,7 @@ static void write_channel_pins(JsonObject out, const char *key, const int32_t *p
 
 /**
  * 处理设置读取请求，单独返回主控保留脚及用途供网页展示，不改变可分配引脚列表
- * 输出动作时长、进料停止延迟及间隔、五通压下电平、补料方式、间隔及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线、缓冲微动引脚及两类微动电平；返回已保存的访问码供设置页直接显示
+ * 输出动作时长、进料停止延迟及间隔、缓冲微动延迟、五通压下电平、补料方式、间隔及暂停超时、AMS 身份、通道模式、霍尔检测、局域网参数、两种电机接线、缓冲微动引脚及两类微动电平；返回已保存的访问码供设置页直接显示
  */
 static void handle_settings_get() {
     JsonDocument doc;
@@ -1392,6 +1392,7 @@ static void handle_settings_get() {
     doc["ams"] = AMS_COUNT;
     doc["manual_ms"] = MANUAL_PULSE_MS;
     doc["auto_ms"] = AUTO_LOAD_MS;
+    doc["buffer_switch_delay_ms"] = BUFFER_SWITCH_DELAY_MS;
     doc["feed_stop_delay_ms"] = FEED_STOP_DELAY_MS;
     doc["feed_stop_interval_ms"] = FEED_STOP_INTERVAL_MS;
     doc["total_switch_active_level"] = TOTAL_SWITCH_ACTIVE_LEVEL;
@@ -2004,6 +2005,36 @@ static bool settings_motor_limit_allowed(const int channels, const int limit) {
 }
 
 /**
+ * 保存进料和缓冲微动参数
+ * 只提交参数配置卡片中的辅助进料时长、两类微动触发电平及缓冲触发延迟，不修改通道接线
+ */
+static void handle_parameter_save() {
+    SettingsData candidate = settings_snapshot();
+    int remaining = server.args();
+    if (!remaining || !parse_settings_numbers({
+        {"auto_ms", candidate.auto_load_ms, 0, MAX_PULSE_MS - 1},
+        {"io_microswitch_active_level", candidate.io_config.microswitch_active_level, LOW, HIGH},
+        {"buffer_switch_delay_ms", candidate.buffer_switch_delay_ms, 0, MAX_PULSE_MS - 1},
+        {"io_buffer_switch_active_level", candidate.io_config.buffer_switch_active_level, LOW, HIGH},
+    }, remaining) || remaining)
+        return reply_settings(400, "参数配置字段或数值无效");
+    if (candidate.auto_load_ms != AUTO_LOAD_MS ||
+        candidate.buffer_switch_delay_ms != BUFFER_SWITCH_DELAY_MS ||
+        candidate.io_config.microswitch_active_level != IO_CONFIG.microswitch_active_level ||
+        candidate.io_config.buffer_switch_active_level != IO_CONFIG.buffer_switch_active_level) {
+        if (!persist_settings(candidate)) return;
+        const bool level_changed = candidate.io_config.microswitch_active_level != IO_CONFIG.microswitch_active_level ||
+                                   candidate.io_config.buffer_switch_active_level != IO_CONFIG.buffer_switch_active_level;
+        AUTO_LOAD_MS = candidate.auto_load_ms;
+        BUFFER_SWITCH_DELAY_MS = candidate.buffer_switch_delay_ms;
+        IO_CONFIG.microswitch_active_level = candidate.io_config.microswitch_active_level;
+        IO_CONFIG.buffer_switch_active_level = candidate.io_config.buffer_switch_active_level;
+        if (level_changed) BMCU_apply_io_config();
+    }
+    reply_settings(200, "参数已保存");
+}
+
+/**
  * 一次保存「通道设置」弹窗中的全局运行参数
  * 只合并本卡片的已提交字段；任一字段无效时整组不写入
  */
@@ -2090,7 +2121,7 @@ static bool parse_channel_wiring(IoConfig &io, const int channels, int &remainin
 }
 
 /**
- * 保存 AMS 数量、离合与通道接线，不接收五通总微动草稿
+ * 保存 AMS 数量、离合与通道接线；微动触发电平由参数配置接口保存，兼容旧页面的可选提交
  * 变更引脚或扩充通道须空闲；仅缩减数量时保留剩余通道的动作，并由主循环处理停用通道
  */
 static void handle_channel_wiring_save() {
@@ -2103,10 +2134,11 @@ static void handle_channel_wiring_save() {
         {"io_clutch_active_level", io.clutch_active_level, LOW, HIGH},
         {"io_clutch_engage_ms", io.clutch_engage_ms, 0, MAX_CLUTCH_DELAY_MS},
         {"io_clutch_release_ms", io.clutch_release_ms, 0, MAX_CLUTCH_DELAY_MS},
+    }, remaining) || !parse_settings_numbers({
         {"io_microswitch_active_level", io.microswitch_active_level, LOW, HIGH},
         {"io_buffer_switch_active_level", io.buffer_switch_active_level, LOW, HIGH},
-    }, remaining) || !parse_channel_wiring(io, candidate.ams_count * 4, remaining))
-        return reply_settings(400, "请提交完整的通道接线和触发电平");
+    }, remaining, false) || !parse_channel_wiring(io, candidate.ams_count * 4, remaining))
+        return reply_settings(400, "请提交完整的通道接线");
     const int channels = candidate.ams_count * 4;
     const bool rewired = memcmp(&io, &IO_CONFIG, sizeof(io)) != 0;
     if (rewired || candidate.ams_count != AMS_COUNT) {
@@ -2679,6 +2711,7 @@ static void setup_routes() {
     server.on("/api/fans/status", HTTP_GET, handle_fans_status);
     server.on("/api/channel/mode", HTTP_POST, []() { web_config_save_channel_setting(false); });
     server.on("/api/channel/timeout", HTTP_POST, []() { web_config_save_channel_setting(true); });
+    server.on("/api/parameters", HTTP_POST, handle_parameter_save);
     server.on("/api/channel/options", HTTP_POST, handle_channel_options_save);
     server.on("/api/channel/wiring", HTTP_POST, handle_channel_wiring_save);
     server.on("/api/total-switch", HTTP_POST, handle_total_switch_save);

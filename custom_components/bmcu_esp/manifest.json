@@ -5,6 +5,6 @@
   "config_flow": true,
   "documentation": "https://github.com/tsimplez/bmcu-esp",
   "iot_class": "local_polling",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "zeroconf": ["_bmcu-esp._tcp.local."]
 }

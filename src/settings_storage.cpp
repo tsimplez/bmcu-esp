@@ -20,6 +20,8 @@ int AMS_COUNT = hal_default_project_preset().ams;
 int MANUAL_PULSE_MS = DEFAULT_MANUAL_PULSE_MS;
 // 微动由无料变有料后的辅助进料时长，单位毫秒；0 表示关闭
 int AUTO_LOAD_MS = DEFAULT_AUTO_LOAD_MS;
+// 缓冲微动触发后等待进料的延迟，单位毫秒
+int BUFFER_SWITCH_DELAY_MS = DEFAULT_BUFFER_SWITCH_DELAY_MS;
 // 打印机进料结束后的总延迟，单位毫秒；0 表示立即停车
 int FEED_STOP_DELAY_MS = DEFAULT_FEED_STOP_DELAY_MS;
 int FEED_STOP_INTERVAL_MS = DEFAULT_FEED_STOP_INTERVAL_MS;
@@ -119,6 +121,7 @@ constexpr size_t LEGACY_REPEAT_RECORD_SIZE = 992;
 constexpr size_t LEGACY_CLUTCH_IO_END = 692; // 离合版旧布局的 IO 结束位置，也是 I2C 字段的起点
 constexpr size_t CHANNEL_SWITCH_IO_SIZE = sizeof(IoConfig::buffer_switch) + 2 * sizeof(int32_t);
 constexpr size_t LEGACY_BUFFER_RECORD_SIZE = LEGACY_REPEAT_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE;
+constexpr size_t LEGACY_CURRENT_RECORD_SIZE = LEGACY_BUFFER_RECORD_SIZE + sizeof(int32_t);
 constexpr size_t SETTINGS_READ_CAPACITY = sizeof(SettingsData) > LEGACY_NAMED_RECORD_SIZE
                                               ? sizeof(SettingsData) : LEGACY_NAMED_RECORD_SIZE;
 #if defined(ARDUINO_ARCH_ESP32)
@@ -132,7 +135,8 @@ static_assert(offsetof(SettingsData, checksum) == 144 &&
               offsetof(SettingsData, total_switch_pause_timeout_s) == LEGACY_CLUTCH_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE &&
               offsetof(SettingsData, total_switch_repeat) == LEGACY_PAUSE_RECORD_SIZE + CHANNEL_SWITCH_IO_SIZE &&
               offsetof(SettingsData, feed_stop_interval_ms) == LEGACY_BUFFER_RECORD_SIZE &&
-              sizeof(SettingsData) == LEGACY_BUFFER_RECORD_SIZE + sizeof(int32_t), "与历史设置共用的记录布局发生变化");
+              offsetof(SettingsData, buffer_switch_delay_ms) == LEGACY_CURRENT_RECORD_SIZE &&
+              sizeof(SettingsData) == LEGACY_CURRENT_RECORD_SIZE + sizeof(int32_t), "与历史设置共用的记录布局发生变化");
 struct LegacyFormat {
     uint32_t magic;
     size_t size;
@@ -280,11 +284,14 @@ void copy_legacy_clutch(const uint8_t *bytes, const size_t size, SettingsData &o
  * @param out 使用当前默认值初始化的候选设置
  * @param padded 是否允许固定 Flash 扇区的全 0xFF 尾部填充
  * @return 找到原格式且完整 CRC 正确时返回 true，否则保留候选和原始记录
- * 先按原布局验证，再迁移字段；兼容同魔数不同长度和早期序列号对齐，保留已有缓冲微动与五通补料设置，缺失的进料停止间隔保持默认值，不执行写入
+ * 先按原布局验证，再迁移字段；兼容同魔数不同长度和早期序列号对齐，保留已有缓冲微动与五通补料设置，缺失的缓冲微动延迟和进料停止间隔保持默认值，不执行写入
  */
 bool settings_migrate_record(const uint8_t *bytes, const size_t length, SettingsData &out, const bool padded = false) {
     if (!bytes) return false;
-    if (constexpr size_t checksum = offsetof(SettingsData, checksum); matches_format(bytes, length, 0x53415437, LEGACY_BUFFER_RECORD_SIZE, checksum, padded)) {
+    if (constexpr size_t checksum = offsetof(SettingsData, checksum);
+        matches_format(bytes, length, SETTINGS_MAGIC_NUMBER, LEGACY_CURRENT_RECORD_SIZE, checksum, padded)) {
+        memcpy(&out, bytes, LEGACY_CURRENT_RECORD_SIZE);
+    } else if (matches_format(bytes, length, 0x53415437, LEGACY_BUFFER_RECORD_SIZE, checksum, padded)) {
         memcpy(&out, bytes, LEGACY_BUFFER_RECORD_SIZE);
     } else if (matches_format(bytes, length, 0x53415436, LEGACY_REPEAT_RECORD_SIZE, checksum, padded)) {
         copy_legacy_clutch(bytes, LEGACY_REPEAT_RECORD_SIZE, out);
@@ -443,7 +450,7 @@ bool settings_lan_config_valid(const LanAmsConfig &config, const bool require_cr
 /**
  * 校验并应用设置到运行期变量
  * @param data 从存储或快照得到的设置
- * 逐项检查范围后更新全局配置；各 AMS 身份、霍尔检测、五通总微动和局域网配置独立校验，保留未启用通道的配置
+ * 逐项检查范围后更新全局配置；各 AMS 身份、霍尔检测、五通总微动、缓冲微动延迟和局域网配置独立校验，保留未启用通道的配置
  * 通道模式越界时恢复为自动模式，退料超时越界时只恢复对应通道的项目默认值
  * I2C 仅由 SDA/SCL 决定；升级后不可用接线只清理相关字段，保留已有有效参数及原始存储记录
  */
@@ -464,6 +471,8 @@ static void apply_settings_values(const SettingsData& data) {
                           ? data.manual_pulse_ms : DEFAULT_MANUAL_PULSE_MS;
     AUTO_LOAD_MS = data.auto_load_ms >= 0 && data.auto_load_ms < MAX_PULSE_MS
                        ? data.auto_load_ms : DEFAULT_AUTO_LOAD_MS;
+    BUFFER_SWITCH_DELAY_MS = data.buffer_switch_delay_ms >= 0 && data.buffer_switch_delay_ms < MAX_PULSE_MS
+                                 ? data.buffer_switch_delay_ms : DEFAULT_BUFFER_SWITCH_DELAY_MS;
     FEED_STOP_DELAY_MS = data.feed_stop_delay_ms >= 0 && data.feed_stop_delay_ms < MAX_PULSE_MS
                             ? data.feed_stop_delay_ms : DEFAULT_FEED_STOP_DELAY_MS;
     FEED_STOP_INTERVAL_MS = data.feed_stop_interval_ms >= 0 && data.feed_stop_interval_ms < MAX_PULSE_MS
@@ -606,8 +615,15 @@ static bool load_settings_record(SettingsData &data, bool &empty, FanConfigs *fa
 #endif
 #if defined(ARDUINO_ARCH_ESP32)
     if (stored_size > SETTINGS_READ_CAPACITY) {
-        const size_t tail = stored_size - sizeof(data);
-        const size_t count = tail / sizeof(FanConfig);
+        size_t base_size = sizeof(data);
+        size_t tail = stored_size - base_size;
+        size_t count = tail / sizeof(FanConfig);
+        if (!count || count > FAN_CONFIG_CAPACITY || tail % sizeof(FanConfig)) {
+            base_size = LEGACY_CURRENT_RECORD_SIZE;
+            if (stored_size <= base_size) return false;
+            tail = stored_size - base_size;
+            count = tail / sizeof(FanConfig);
+        }
         if (!count || count > FAN_CONFIG_CAPACITY || tail % sizeof(FanConfig)) return false;
         const std::unique_ptr<uint8_t[]> bytes(new (std::nothrow) uint8_t[stored_size]);
         if (!bytes) return false;
@@ -617,10 +633,10 @@ static bool load_settings_record(SettingsData &data, bool &empty, FanConfigs *fa
         if (fans) {
             fans->entries.reset(new (std::nothrow) FanConfig[count]);
             if (!fans->entries) return false;
-            memcpy(fans->entries.get(), bytes.get() + sizeof(data), tail);
+            memcpy(fans->entries.get(), bytes.get() + base_size, tail);
             fans->count = count;
         }
-        memcpy(&data, bytes.get(), sizeof(data));
+        memcpy(&data, bytes.get(), min(base_size, sizeof(data)));
         return true;
     }
 #else
@@ -635,6 +651,27 @@ static bool load_settings_record(SettingsData &data, bool &empty, FanConfigs *fa
         for (size_t i = 0; i < length; ++i) if (bytes[i] != 0xFF) { empty = false; break; }
         if (empty) return false;
     }
+#if defined(ARDUINO_ARCH_ESP32)
+    // 兼容新增字段前已保存的带风扇记录；小路数风扇记录长度可能仍低于读取缓冲上限
+    if (stored_size > sizeof(data)) {
+        for (const size_t base_size : {sizeof(data), LEGACY_CURRENT_RECORD_SIZE}) {
+            if (stored_size <= base_size) continue;
+            const size_t tail = stored_size - base_size;
+            const size_t count = tail / sizeof(FanConfig);
+            if (!count || count > FAN_CONFIG_CAPACITY || tail % sizeof(FanConfig) ||
+                !matches_format(bytes, length, SETTINGS_MAGIC_FANS, stored_size,
+                                offsetof(SettingsData, checksum), false)) continue;
+            if (fans) {
+                fans->entries.reset(new (std::nothrow) FanConfig[count]);
+                if (!fans->entries) return false;
+                memcpy(fans->entries.get(), bytes + base_size, tail);
+                fans->count = count;
+            }
+            memcpy(&data, bytes, min(base_size, sizeof(data)));
+            return true;
+        }
+    }
+#endif
     if (matches_format(bytes, length, SETTINGS_MAGIC_NUMBER, sizeof(data), offsetof(SettingsData, checksum), padded)) {
         memcpy(&data, bytes, sizeof(data));
         return true;
@@ -683,7 +720,7 @@ void settings_load_from_flash() {
 /**
  * 生成当前设置快照
  * @return 包含所有运行期设置及 CRC32 的 SettingsData
- * 收集当前生效参数、全部 AMS 身份、霍尔检测、五通总微动、局域网和接线配置；I2C 只存两根引脚，计算 checksum 后返回副本
+ * 收集当前生效参数、缓冲微动延迟、全部 AMS 身份、霍尔检测、五通总微动、局域网和接线配置；I2C 只存两根引脚，计算 checksum 后返回副本
  */
 SettingsData settings_snapshot() {
     SettingsData data = {};
@@ -695,6 +732,7 @@ SettingsData settings_snapshot() {
     data.ams_count = AMS_COUNT;
     data.manual_pulse_ms = MANUAL_PULSE_MS;
     data.auto_load_ms = AUTO_LOAD_MS;
+    data.buffer_switch_delay_ms = BUFFER_SWITCH_DELAY_MS;
     data.feed_stop_delay_ms = FEED_STOP_DELAY_MS;
     data.feed_stop_interval_ms = FEED_STOP_INTERVAL_MS;
     data.total_switch_active_level = TOTAL_SWITCH_ACTIVE_LEVEL;
@@ -747,7 +785,7 @@ bool settings_save_to_flash() {
  * @param wiring_error 可选的接线错误说明
  * @param fans_override 可选的候选风扇列表，空指针使用当前配置
  * @return true 表示写入成功且回读完全一致
- * 校验逐通道退料超时、进料停止延迟和间隔、全部霍尔检测、五通总微动、局域网参数和风扇接线并重算魔数和 CRC，不修改运行期设置
+ * 校验逐通道退料超时、缓冲微动延迟、进料停止延迟和间隔、全部霍尔检测、五通总微动、局域网参数和风扇接线并重算魔数和 CRC，不修改运行期设置
  */
 bool settings_save_snapshot(const SettingsData &candidate, String *wiring_error, const FanConfigs *fans_override) {
     if (!io_config_clutch_valid(candidate.io_config)) return false;
@@ -768,7 +806,8 @@ bool settings_save_snapshot(const SettingsData &candidate, String *wiring_error,
              &bus)) ||
         !io_config_validate(candidate.io_config, channels, wiring_error, &bus))
         return false;
-    if (candidate.feed_stop_delay_ms < 0 || candidate.feed_stop_delay_ms >= MAX_PULSE_MS ||
+    if (candidate.buffer_switch_delay_ms < 0 || candidate.buffer_switch_delay_ms >= MAX_PULSE_MS ||
+        candidate.feed_stop_delay_ms < 0 || candidate.feed_stop_delay_ms >= MAX_PULSE_MS ||
         candidate.feed_stop_interval_ms < 0 || candidate.feed_stop_interval_ms >= MAX_PULSE_MS) return false;
     if ((candidate.total_switch_active_level != LOW && candidate.total_switch_active_level != HIGH) ||
         candidate.total_switch_feed_ms <= 0 || candidate.total_switch_feed_ms >= MAX_PULSE_MS ||
@@ -835,6 +874,7 @@ void settings_reset_to_defaults() {
     AMS_COUNT = preset.ams;
     MANUAL_PULSE_MS = DEFAULT_MANUAL_PULSE_MS;
     AUTO_LOAD_MS = DEFAULT_AUTO_LOAD_MS;
+    BUFFER_SWITCH_DELAY_MS = DEFAULT_BUFFER_SWITCH_DELAY_MS;
     FEED_STOP_DELAY_MS = DEFAULT_FEED_STOP_DELAY_MS;
     FEED_STOP_INTERVAL_MS = DEFAULT_FEED_STOP_INTERVAL_MS;
     TOTAL_SWITCH_ACTIVE_LEVEL = DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL;
@@ -913,8 +953,9 @@ void settings_log_all() {
                  AMS_VERSION[ams][0], AMS_VERSION[ams][1], AMS_VERSION[ams][2], AMS_VERSION[ams][3]);
     }
     LOG_MAIN("[settings] AMS 数量=%d，手动进退料点动时长=%dms", AMS_COUNT, MANUAL_PULSE_MS);
-    LOG_MAIN("[settings] 通道微动触发电平：进料=%s，缓冲=%s",
-             IO_CONFIG.microswitch_active_level == HIGH ? "HIGH" : "LOW", IO_CONFIG.buffer_switch_active_level == HIGH ? "HIGH" : "LOW");
+    LOG_MAIN("[settings] 通道微动触发电平：进料=%s，缓冲=%s，缓冲延迟=%dms",
+             IO_CONFIG.microswitch_active_level == HIGH ? "HIGH" : "LOW", IO_CONFIG.buffer_switch_active_level == HIGH ? "HIGH" : "LOW",
+             BUFFER_SWITCH_DELAY_MS);
     LOG_MAIN("[settings] 电磁离合=%s，同时运行电机上限=%d", IO_CONFIG.clutch_enabled ? "已启用" : "已关闭",
              IO_CONFIG.clutch_enabled ? 1 : MOTOR_LIMIT);
     if (IO_CONFIG.clutch_enabled)

@@ -24,6 +24,7 @@ extern int CHANNEL_MODE[16];       // 16个通道的状态模式
 extern int AMS_COUNT;              // 唯一的数量设置（1-4），每个 AMS 对应 4 个通道
 extern int MANUAL_PULSE_MS;        // 手动进退料点动时长（毫秒）
 extern int AUTO_LOAD_MS;           // 微动辅助进料时长（毫秒，0=关闭）
+extern int BUFFER_SWITCH_DELAY_MS; // 缓冲微动触发后的进料延迟（毫秒）
 extern int FEED_STOP_DELAY_MS;     // 打印机进料结束后的总延迟（毫秒，0=立即停车）
 extern int FEED_STOP_INTERVAL_MS;  // 延迟内每段进料和停顿的时长（毫秒，0=连续进料）
 extern int TOTAL_SWITCH_ACTIVE_LEVEL; // 五通总微动压下电平（LOW/HIGH）
@@ -98,6 +99,7 @@ struct SettingsData {
     int32_t total_switch_repeat; // 0 为压下补料一次，1 为压住间歇补料
     int32_t total_switch_interval_ms; // 间歇补料两轮之间的停机时长（毫秒）
     int32_t feed_stop_interval_ms;  // 延迟内每段进料和停顿的时长（毫秒，0=连续进料）
+    int32_t buffer_switch_delay_ms; // 缓冲微动触发后的进料延迟（毫秒）
 };
 
 // 已发布布局按原长度与 CRC 校验后迁移，保留原始记录直到用户保存
@@ -129,6 +131,7 @@ constexpr bool settings_pullback_timeout_valid(const int seconds) {
 constexpr int DEFAULT_AMS_COUNT = 1; // 首次启动、恢复默认和无效设置的回退值
 #define DEFAULT_MANUAL_PULSE_MS     10000  // 手动点动默认时长（毫秒）
 #define DEFAULT_AUTO_LOAD_MS        8000 // 微动辅助进料默认时长（毫秒）
+#define DEFAULT_BUFFER_SWITCH_DELAY_MS 500 // 缓冲微动触发后的进料延迟默认时长（毫秒）
 #define DEFAULT_FEED_STOP_DELAY_MS  1000 // 进料停止延迟默认时长（毫秒）
 constexpr int DEFAULT_FEED_STOP_INTERVAL_MS = 0;
 constexpr int DEFAULT_TOTAL_SWITCH_ACTIVE_LEVEL = LOW;
@@ -144,7 +147,7 @@ constexpr int MAX_TOTAL_SWITCH_PAUSE_TIMEOUT_S = 3600;
 #define DEFAULT_AMS_VERSION_PATCH   0    // 默认 AMS 版本 C 段
 #define DEFAULT_AMS_VERSION_BUILD   0    // 默认 AMS 版本 D 段
 
-// 点动、通道/五通辅助进料、进料停止延迟及间隔的时长上限（毫秒）：必须小于 30 秒
+// 点动、通道/缓冲微动辅助进料、进料停止延迟及间隔的时长上限（毫秒）：必须小于 30 秒
 #define MAX_PULSE_MS                30000
 
 #define RS485_MODE_RXTX             1   // 只用 RXD/TXD，不驱动 DE（模块自动收发方向）
