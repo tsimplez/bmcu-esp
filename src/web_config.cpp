@@ -723,6 +723,7 @@ static void append_sta_ipv6(JsonObject out, const bool connected) {
  * wifi_connected 表示设备实际的 WiFi STA 连接状态，ip 保持 IPv4，ipv6 和 ipv6_link_local 随地址分配更新
  * mdns 保留配置名称，mdns_active 返回重名避让后的实际名称，离线或尚未读取时为空
  * bus 返回当前生效的 RX/TX/DE 引脚和 485 模块测试状态
+ * filament_meters 按启用的全局通道顺序返回累计耗材长度，单位为米
  * filament_colors 按启用的全局通道顺序返回记录中的 #RRGGBB，供网页以不透明圆点显示
  * filament_alpha 按相同顺序返回 0-255 的 A 分量，0 为完全透明，255 为不透明
  * buffer_switch 按通道返回缓冲微动状态：-2 未配置，-1 输入不可用或等待采样，0 恢复，1 触发
@@ -812,6 +813,8 @@ static void status_json(JsonObject out) {
     // 每个通道的微动开关状态：1=有料 0=无料 -1=该通道没有微动开关
     auto fl = out["fl"].to<JsonArray>();
     for (int i = 0; i < BMCU_motor_count(); i++) fl.add(BMCU_channel_filament_state(i));
+    auto filament_meters = out["filament_meters"].to<JsonArray>();
+    for (int i = 0; i < BMCU_motor_count(); i++) filament_meters.add(get_filament_meters(i));
     auto buffer_switch = out["buffer_switch"].to<JsonArray>();
     for (int i = 0; i < BMCU_motor_count(); i++)
         buffer_switch.add(IO_CONFIG.buffer_switch[i] == PIN_NONE ? -2 : BMCU_buffer_switch_state(i));
