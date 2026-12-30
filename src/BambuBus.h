@@ -57,8 +57,21 @@ extern void BambuBus_save_run();
 
 extern bool BambuBus_recent_activity(uint32_t quiet_ms);
 
+/**
+ * 设置是否暂停 BambuBus 回复
+ * @param paused true 时不向打印机发送 RS485 数据，false 时恢复回复
+ * 状态只保存在运行内存中，重启后自动恢复回复；接收和日志继续工作
+ */
+void BambuBus_set_manual_paused(bool paused);
+
+/**
+ * 查询是否已手动暂停 BambuBus 回复
+ * @return 当前运行期间是否暂停向打印机发送 RS485 数据
+ */
+bool BambuBus_manual_paused();
+
 #if defined(ARDUINO_ARCH_ESP32)
-enum class BambuBusRs485TestStart : uint8_t { accepted, unconfigured, already_running, bus_active };
+enum class BambuBusRs485TestStart : uint8_t { accepted, unconfigured, already_running, bus_active, communication_paused };
 
 struct BambuBusRs485TestStatus {
     const char *state;

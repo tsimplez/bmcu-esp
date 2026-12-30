@@ -756,6 +756,7 @@ static void status_json(JsonObject out) {
     bus["rx"] = BUS_RX;
     bus["tx"] = BUS_TX;
     bus["de"] = BUS_DE;
+    bus["paused"] = BambuBus_manual_paused();
     JsonObject test = bus["test"].to<JsonObject>();
     test["state"] = test_state;
     test["sent"] = test_sent;
@@ -1687,8 +1688,28 @@ static void handle_bus_save() {
 }
 
 /**
+ * 设置是否暂停向打印机发送 BambuBus 回复
+ * 接收和日志继续工作；状态仅在本次运行期间有效，重启后自动恢复
+ */
+static void handle_bus_pause() {
+    if (!io_config_bus_enabled()) {
+        server.send(409, "application/json", Json::message(false, "未配置有线 485 通信"));
+        return;
+    }
+    if (!server.hasArg("paused") || !valid_number("paused", 0, 1)) {
+        server.send(400, "application/json", Json::message(false, "暂停状态无效"));
+        return;
+    }
+    const bool paused = server.arg("paused") == "1";
+    BambuBus_set_manual_paused(paused);
+    server.send(200, "application/json", paused
+        ? "{\"ok\":true,\"paused\":true}"
+        : "{\"ok\":true,\"paused\":false}");
+}
+
+/**
  * 接收已确认的 485 模块测试请求
- * 测试由主循环执行，已受理返回 202，未配置有线接线、已有测试或总线有活动时返回 409
+ * 测试由主循环执行，已受理返回 202，未配置有线接线、已有测试、总线有活动或通信已暂停时返回 409
  */
 static void handle_rs485_test() {
     switch (BambuBus_start_rs485_test()) {
@@ -1703,6 +1724,9 @@ static void handle_rs485_test() {
             return;
         case BambuBusRs485TestStart::bus_active:
             server.send(409, "application/json", Json::message(false, "检测到总线活动，请先断开和打印机连接"));
+            return;
+        case BambuBusRs485TestStart::communication_paused:
+            server.send(409, "application/json", Json::message(false, "请先恢复 485 通信"));
             return;
     }
 }
@@ -2722,6 +2746,7 @@ static void setup_routes() {
     server.on("/api/projects", HTTP_GET, handle_projects_get);
     server.on("/api/projects", HTTP_POST, handle_project_save);
     server.on("/api/bus", HTTP_POST, handle_bus_save);
+    server.on("/api/bus/pause", HTTP_POST, handle_bus_pause);
     server.on("/api/bus/test", HTTP_POST, handle_rs485_test);
     server.on("/api/lan/channel", HTTP_POST, handle_lan_channel);
     server.on("/api/lan/cancel", HTTP_POST, handle_lan_cancel);

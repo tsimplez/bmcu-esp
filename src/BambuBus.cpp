@@ -743,6 +743,8 @@ static uint8_t packge_send_buf[BUS_FRAME_CAPACITY];
 static bool TX_IDLE = true;
 // 当前请求预占发送槽，直到全部回复及日志完成；防止重入时消费下一帧
 static bool bus_request_active = false;
+// 手动暂停期间仍接收并记录报文，但不向打印机发送任何 RS485 数据；重启后自动清零
+static bool bus_manual_paused = false;
 // 发送完成时间参与后台保存的静默判断
 static uint32_t last_bus_tx_ms = 0;
 static bool bus_tx_seen = false;
@@ -756,10 +758,10 @@ static int bus_tx_context_type = -1;
  * @param data 待发送数据
  * @param length 数据长度
  * 先占用固定发送槽并复制报文、保存日志类型，再同步发送；TX 日志完成后才释放缓冲
- * 主循环预占请求后调用，未配置有线接线、忙状态或超出缓冲容量时拒绝写入，避免覆盖在途帧
+ * 主循环预占请求后调用；手动暂停、未配置有线接线、忙状态或超出缓冲容量时拒绝写入，避免覆盖在途帧
  */
 void send_uart(const unsigned char *data, const uint16_t length) {
-    if (!io_config_bus_enabled()) return;
+    if (bus_manual_paused || !io_config_bus_enabled()) return;
     if (!TX_IDLE || !data || !length || length > sizeof(packge_send_buf)) return;
     TX_IDLE = false;
     if (data != packge_send_buf) memmove(packge_send_buf, data, length);
@@ -2283,11 +2285,12 @@ namespace {
 
 /**
  * 提交一次 485 模块发送测试
- * @return 已受理、未配置有线接线、正在测试或总线有活动
+ * @return 已受理、未配置有线接线、正在测试、总线有活动或通信已暂停
  * 总线静默时记录测试起点，由主循环发送第一组数据
  */
 BambuBusRs485TestStart BambuBus_start_rs485_test() {
     if (!io_config_bus_enabled()) return BambuBusRs485TestStart::unconfigured;
+    if (bus_manual_paused) return BambuBusRs485TestStart::communication_paused;
     if (rs485_test.state == Rs485TestState::running) return BambuBusRs485TestStart::already_running;
     if (BambuBus_recent_activity(1000u)) return BambuBusRs485TestStart::bus_active;
 
@@ -2343,6 +2346,29 @@ static void run_rs485_test(const uint32_t now, const bool received_frame) {
     ++rs485_test.sent;
 }
 #endif
+
+/**
+ * 设置是否暂停 BambuBus 回复
+ * @param paused true 时不向打印机发送 RS485 数据，false 时恢复回复
+ * 接收与日志保持运行；暂停期间中止正在执行的 485 模块测试，重启后状态自动恢复
+ */
+void BambuBus_set_manual_paused(const bool paused) {
+    if (bus_manual_paused == paused) return;
+    bus_manual_paused = paused;
+#if defined(ARDUINO_ARCH_ESP32)
+    if (paused && rs485_test.state == Rs485TestState::running)
+        finish_rs485_test(false, "中止，手动暂停 485 通信");
+#endif
+    LOG_MAIN("[bus] 手动%s 485 通信", paused ? "暂停" : "恢复");
+}
+
+/**
+ * 查询是否已手动暂停 BambuBus 回复
+ * @return 当前运行期间是否暂停向打印机发送 RS485 数据
+ */
+bool BambuBus_manual_paused() {
+    return bus_manual_paused;
+}
 
 /**
  * 获取报文类型名称

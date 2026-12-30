@@ -72,6 +72,11 @@
         .header-actions button.icon-button{width:32px;height:32px}
       }
       .printer-summary{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
+      .printer-status{padding:0;border:0;border-radius:0;background:none;font:inherit;text-align:left}
+      .printer-status:disabled{opacity:1;cursor:default}
+      .printer-status:not(:disabled){cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px}
+      .printer-status:not(:disabled):hover{background:none;color:var(--acc)!important}
+      .printer-status:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
       button.data-summary{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px 4px;max-width:100%;min-height:28px;padding:2px 8px;border-radius:999px;color:var(--dim);font-size:inherit}
       #data-mode-label,#data-state{color:var(--fg)}
       .ha-summary{display:inline-flex;gap:4px 14px;flex-wrap:wrap;overflow-wrap:anywhere}
@@ -330,7 +335,7 @@
         </div>
     </div>
     <div class="printer-summary hint">
-        <span id="printer" role="status">正在读取打印机状态…</span>
+        <button type="button" id="printer" class="printer-status" aria-live="polite" aria-atomic="true" disabled onclick="openBusLog()">正在读取打印机状态…</button>
         <small id="hdr">-</small>
         <span id="header-wifi" class="header-wifi hide">
             <span id="header-wifi-name"></span>
@@ -773,12 +778,14 @@
                             <h3 id="log-title-1">BambuBus 报文</h3>
                             <span id="log-rs485-io" class="hint">正在读取总线配置…</span>
                         </div>
+                        <button id="btn-bus-pause" type="button" onclick="toggleBusPause()" disabled>暂停 485 通信</button>
                         <button id="btn-rs485-test" type="button" onclick="startRs485Test()" disabled>485 模块测试</button>
                         <button id="btn-buscap" onclick="startBusCapture()">抓取 30 秒</button>
                         <button aria-label="清空 BambuBus 日志" onclick="clearLog(1)">清空</button>
                         <button aria-label="下载 BambuBus 日志" onclick="downloadLog(1)">下载</button>
                     </div>
                     <div id="rs485-test-status" class="hint" role="status"></div>
+                    <div class="hint">暂停时继续接收和记录报文，但不回复打印机；重启后自动恢复通信</div>
                     <div class="row log-capture-tools">
                         <span style="color:var(--dim)">BambuBus 原始报文日志</span>
                         <button id="b1" onclick="setBusLog(1)">开</button>
@@ -1578,6 +1585,25 @@
     return 'http://' + (ip.includes(':') ? '[' + ip + ']' : ip) + '/'
   }
   /**
+   * 显示打印机状态并更新手动暂停时的日志入口
+   * 有线通信暂停时显示停止状态并允许点击进入 BambuBus 日志；其他状态仅显示连接结果
+   */
+  const renderPrinterStatus = () => {
+    const printer = $('printer'), paused = S?.bus?.paused === true
+    UI.setText(printer, paused ? '已手动停止和485通信' : ['等待打印机连接', '打印机在线', '打印机离线'][S?.printer] || '打印机状态未知')
+    printer.style.color = paused ? 'var(--warn)' : S?.printer === 1 ? 'var(--ok)' : S?.printer === 2 ? 'var(--err)' : 'var(--dim)'
+    printer.disabled = !paused
+  }
+  /**
+   * 从手动暂停状态打开 BambuBus 日志
+   * 切换到日志页并选中 BambuBus 报文面板
+   */
+  const openBusLog = () => {
+    if (S?.bus?.paused !== true) return
+    showTab('logs')
+    showLog('bus')
+  }
+  /**
    * 更新运行状态中的地址链接，无访问地址时仅显示文字
    * @param {string} id 链接元素的 ID
    * @param {string} text 显示地址或状态提示
@@ -1599,14 +1625,16 @@
    */
   const applyStatusPacket = (d, requestedAt) => {
     if (!d || !Array.isArray(d.motors) || !Number.isInteger(d.channels)) throw Error('状态数据格式不完整')
+    if (busPauseStatusAfter && requestedAt < busPauseStatusAfter && S?.bus && d.bus)
+      d.bus.paused = S.bus.paused
+    else if (requestedAt >= busPauseStatusAfter) busPauseStatusAfter = 0
     S = d
     statusAt = performance.now()
     if (requestedAt >= rs485TestStatusAfter) rs485TestStatusAfter = 0
     renderRs485Test()
     syncPullbackTests(requestedAt)
     syncProjectCurrent(d.project)
-    UI.setText($('printer'), ['等待打印机连接', '打印机在线', '打印机离线'][d.printer] || '打印机状态未知')
-    $('printer').style.color = d.printer === 1 ? 'var(--ok)' : d.printer === 2 ? 'var(--err)' : 'var(--dim)'
+    renderPrinterStatus()
     UI.setText($('s-mode'), d.mode === 'AP' ? 'AP 配网热点' : 'STA 已联网')
     setStatusAddress('s-ip', d.ip || '-', ipUrl(d.ip))
     setStatusAddress('s-ipv6', d.ipv6 || '-', ipUrl(d.ipv6))
@@ -5266,7 +5294,7 @@
   }
 
   // ---------- 日志 ----------
-  let rs485TestPending = false, rs485TestStatusAfter = 0
+  let rs485TestPending = false, rs485TestStatusAfter = 0, busPausePending = false, busPauseStatusAfter = 0
   const rs485TestLabels = {
     running: '485 模块测试中',
     completed: '485 模块测试完成',
@@ -5287,13 +5315,51 @@
     UI.setText($('log-rs485-io'), pins)
 
     const test = bus?.test, starting = rs485TestPending || rs485TestStatusAfter > 0
+    const paused = bus?.paused === true
     const label = rs485TestLabels[test?.state]
-    $('btn-rs485-test').disabled = !configured || !statusAt || !test || starting || test.state === 'running'
+    const pauseButton = $('btn-bus-pause')
+    UI.setText(pauseButton, paused ? '恢复 485 通信' : '暂停 485 通信')
+    pauseButton.disabled = !configured || !statusAt || busPausePending || otaBusy
+    $('btn-rs485-test').disabled = !configured || !statusAt || !test || starting || paused || test.state === 'running'
     let message = ''
     if (configured && !statusAt) message = '状态待确认'
     else if (starting && test?.state !== 'running') message = '正在启动 485 模块测试…'
     else if (label) message = label + ' · 已发送 ' + test.sent + '/' + test.total
     UI.setText($('rs485-test-status'), message)
+  }
+  /**
+   * 暂停或恢复 BambuBus 对打印机的 RS485 回复
+   * 接收和日志保持运行；暂停状态只在本次运行期间有效
+   * @return {Promise<void>} 通信状态切换请求处理完成的 Promise
+   */
+  const toggleBusPause = async () => {
+    const button = $('btn-bus-pause')
+    if (button.disabled || otaBusy || busPausePending) return
+    const paused = S?.bus?.paused !== true
+    busPausePending = true
+    renderRs485Test()
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
+    try {
+      const {response, data} = await apiJson('/api/bus/pause', {
+        method: 'POST', body: new URLSearchParams({paused: paused ? '1' : '0'}), signal: controller.signal
+      })
+      if (!response.ok || !data.ok) {
+        toast(data.msg || '切换 485 通信状态失败')
+        return
+      }
+      if (S?.bus) S.bus.paused = paused
+      busPauseStatusAfter = performance.now()
+      renderPrinterStatus()
+      toast(paused ? '已暂停 485 通信，仍可查看接收日志' : '已恢复 485 通信')
+    } catch (error) {
+      console.error('切换 485 通信状态失败', error)
+      toast('无法确认 485 通信状态，请查看设备状态')
+    } finally {
+      clearTimeout(timer)
+      busPausePending = false
+      renderRs485Test()
+    }
   }
   /**
    * 确认断开打印机后提交一次 485 模块发送测试
