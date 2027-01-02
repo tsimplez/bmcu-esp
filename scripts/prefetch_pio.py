@@ -4,6 +4,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from aria2c import ARIA2C
 from platformio.platform.factory import PlatformFactory
 from platformio.registry.mirror import RegistryFileMirrorIterator
 
@@ -27,7 +28,7 @@ def prefetch(platform, name):
     print(f"下载 {name} ({file['size'] / 1024 ** 2:.1f} MB)")
     temp = dest.with_suffix(".part")
     subprocess.run([
-        "aria2c", "-x8", "-s8", "--file-allocation=none", "--auto-file-renaming=false",
+        ARIA2C, "-x8", "-s8", "--file-allocation=none", "--auto-file-renaming=false",
         "--timeout=30", "--max-tries=3", "--retry-wait=3", "--summary-interval=30",
         f"--checksum=sha-256={checksum}", "-d", str(temp.parent), "-o", temp.name, url,
     ], check=True, timeout=900)
