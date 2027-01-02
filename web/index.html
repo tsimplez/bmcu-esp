@@ -882,9 +882,16 @@
     <div id="t-ha" class="hide">
         <div class="card" id="ha-card">
             <h2>Home Assistant</h2>
-            <div>打印机状态读取：<a href="https://github.com/greghesp/ha-bambulab">Bambu Lab 集成</a> · 通道按钮与退料时间：<a href="https://github.com/tsimplez/bmcu-esp#home-assistant-通道控制">BMCU-ESP 集成安装说明</a></div>
-            <form id="ha-form">
-                <label class="ha-enable"><input id="ha-enabled" type="checkbox" checked disabled>启用 Home Assistant 状态读取与通道控制</label>
+            <div class="row">
+                <label class="ha-enable"><input id="ha-controls" type="checkbox" role="switch" disabled>启用 HA 通道控制</label>
+                <a href="https://github.com/tsimplez/bmcu-esp/blob/main/docs/home-assistant.md">BMCU-ESP 集成安装说明</a>
+            </div>
+            <div class="hint">开关自动保存，请仅在可信局域网中开启。HA 可自动发现设备，也可输入 BMCU 的 IP 添加，无需填写 HA 地址和令牌</div>
+            <form id="ha-form" class="ha-step">
+                <div class="row">
+                    <label class="ha-enable"><input id="ha-enabled" type="checkbox" disabled>启用打印机状态读取</label>
+                    <a href="https://github.com/greghesp/ha-bambulab">Bambu Lab 集成</a>
+                </div>
                 <div class="ha-fields">
                     <label class="ha-wide" for="ha-url">HA 地址（HTTP 或 HTTPS）
                         <input id="ha-url" type="url" maxlength="191" placeholder="http://homeassistant.local:8123"
@@ -903,7 +910,7 @@
                 </div>
                 <div class="hint" id="ha-token-hint">令牌仅在填写时发送，已保存的令牌不会回显；留空保留原令牌</div>
                 <div class="hint">先保存设备可访问的 HA 地址和令牌，再从下方列表选择打印机实体</div>
-                <div class="hint">主动轮询按打印状态调整间隔：未打印 10 秒、打印中 3 秒；HA 推送需在 HA 中安装 BMCU-ESP 集成</div>
+                <div class="hint">主动轮询间隔为未打印 10 秒、打印中 3 秒。HA 推送需要开启通道控制并在 HA 中添加 BMCU-ESP 集成</div>
                 <div class="hint">HTTPS 示例：https://ha.example.com，需使用与域名匹配的受信任证书，并允许设备通过 NTP 校时</div>
                 <div class="row" style="margin-top:12px">
                     <button id="ha-save" type="submit" class="primary" disabled>保存连接并获取实体</button>
@@ -911,8 +918,8 @@
                 </div>
                 <div id="ha-config-state" class="hint" role="status">进入本页后读取配置</div>
             </form>
-            <div id="ha-connection-state" class="hint" role="status">尚未配置 Home Assistant</div>
-            <form id="ha-selection-form" class="ha-step">
+            <div id="ha-connection-state" class="hint" role="status">尚未配置打印机状态读取</div>
+            <form id="ha-selection-form" class="ha-step hide">
                 <div class="row">
                     <h3>选择打印机实体</h3>
                     <span class="spacer"></span>
@@ -1858,7 +1865,7 @@
   const homeAssistantStateText = (names, value) => typeof value !== 'string' || !value ? '等待状态' :
           Object.prototype.hasOwnProperty.call(names, value) ? names[value] : value
   /**
-   * 刷新 HA 阶段、打印状态、已选耗材实体和连接信息
+   * 刷新独立的通道开关、HA 阶段、打印状态、已选耗材实体和连接信息
    * 顶部仅在已配置时显示，耗材实体未选时不显示，过期或读取失败时不沿用旧读数
    */
   const renderHomeAssistant = () => {
@@ -1866,7 +1873,7 @@
     const push = ha?.source === 'push'
     const configured = !!ha?.configured, fresh = deviceFresh && ha?.selected && ha?.enabled && ha?.connected && ha?.fresh
     $('ha-summary').classList.toggle('hide', !configured)
-    const unavailable = !deviceFresh ? '设备未连接' : ha?.error ? '读取异常' : !ha?.selected ? '等待选择实体' : !ha?.enabled ? '已停用' :
+    const unavailable = !deviceFresh ? '设备未连接' : ha?.error ? '读取异常' : !ha?.enabled ? '已停用' : !ha?.selected ? '等待选择实体' :
             push && !ha?.connected ? '等待 HA 推送' : !ha?.connected ? '等待连接' : '状态已过期'
     UI.setText($('ha-stage'), fresh ? homeAssistantStateText(HA_STAGE_NAMES, ha.stage) : unavailable)
     UI.setText($('ha-print-status'), fresh ? homeAssistantStateText(HA_PRINT_STATUS_NAMES, ha.print_status) : unavailable)
@@ -1877,23 +1884,27 @@
     UI.setAttr($('ha-summary'), 'title', fresh ? 'HA 当前阶段：' + (ha.stage || 'unknown') + ' · 打印状态：' + (ha.print_status || 'unknown') : ha?.error || unavailable)
     for (const id of ['ha-stage', 'ha-print-status']) $(id).style.color = fresh ? 'var(--fg)' : 'var(--dim)'
     const busy = haConfigLoading || haConfigSaving || haSelectionSaving
-    for (const id of ['ha-enabled', 'ha-url', 'ha-token', 'ha-source'])
-      $(id).disabled = !haConfigLoaded || busy
-    $('ha-url').required = true
-    $('ha-token').required = !haTokenSet
-    $('ha-save').disabled = !haConfigLoaded || busy || otaBusy
+    $('ha-controls').disabled = !haConfigLoaded || busy || otaBusy
+    $('ha-enabled').disabled = !haConfigLoaded || busy
+    const reading = $('ha-enabled').checked
+    for (const id of ['ha-url', 'ha-token', 'ha-source']) $(id).disabled = !haConfigLoaded || busy || !reading
+    $('ha-url').required = reading
+    $('ha-token').required = reading && !haTokenSet
+    $('ha-save').disabled = !haConfigLoaded || busy || otaBusy || (!reading && !haConnectionConfigured)
+    UI.setText($('ha-save'), reading ? '保存连接并获取实体' : '保存状态读取设置')
     $('ha-reload').disabled = busy || otaBusy
-    const selectionBlocked = !haConfigLoaded || !haConnectionConfigured || busy || haConfigDirty || otaBusy
+    $('ha-selection-form').classList.toggle('hide', !reading)
+    const selectionBlocked = !haConfigLoaded || !haConnectionConfigured || !reading || busy || haConfigDirty || otaBusy
     const printerSelect = $('ha-printer-select')
     printerSelect.disabled = selectionBlocked || !haEntitiesComplete || printerSelect.options.length <= 1
     for (const picker of HA_ENTITY_PICKERS) $('ha-' + picker.key + '-select').disabled = selectionBlocked
     $('ha-selection-save').disabled = selectionBlocked || !haSelection.stage || !haSelection.status
-    $('ha-entities-refresh').disabled = selectionBlocked || haEntitiesLoading || !$('ha-enabled').checked
+    $('ha-entities-refresh').disabled = selectionBlocked || haEntitiesLoading
     const connection = $('ha-connection-state')
-    UI.setText(connection, !ha ? '等待设备提供 HA 状态' : !configured ? '尚未配置 Home Assistant' :
+    UI.setText(connection, !ha ? '等待设备提供 HA 状态' : !configured ? '尚未配置打印机状态读取' :
             !deviceFresh ? '设备连接中断，HA 状态未更新' : ha.error ? ha.error :
-                    !ha.selected ? 'HA 连接已保存，等待选择当前阶段和打印状态实体' :
-                            !ha.enabled ? 'Home Assistant 状态读取已停用' : push ?
+                    !ha.enabled ? 'Home Assistant 状态读取已停用' :
+                            !ha.selected ? 'HA 连接已保存，等待选择当前阶段和打印状态实体' : push ?
                                     (!ha.connected ? '等待 HA 推送' : !ha.fresh ? 'HA 推送状态已过期' :
                                             '已收到 HA 推送' + (Number.isFinite(ha.age_ms) && ha.age_ms >= 0 ? ' · ' + Math.floor(ha.age_ms / 1000) + ' 秒前更新' : '')) :
                                     (!ha.connected ? '正在连接 Home Assistant…' : !ha.fresh ? 'HA 状态已过期，正在重新读取' :
@@ -2055,7 +2066,7 @@
   const loadHomeAssistantEntities = async (refresh = false) => {
     if (!haConnectionConfigured || haConfigDirty || haConfigLoading || haConfigSaving || haSelectionSaving || otaBusy) return
     if (!$('ha-enabled').checked) {
-      UI.setText($('ha-entities-state'), '请先启用 Home Assistant')
+      UI.setText($('ha-entities-state'), '请先启用打印机状态读取')
       $('ha-entities-state').classList.add('error')
       return
     }
@@ -2141,20 +2152,21 @@
   }
   /**
    * 标记 HA 配置草稿并刷新控件
-   * 有未保存连接修改时暂停实体列表读取，避免使用旧连接继续选择
+   * 有未保存连接修改时暂停实体列表读取，停用时不再提示获取实体
    */
   const markHomeAssistantDirty = () => {
     haConfigDirty = true
     cancelHomeAssistantEntities()
     UI.setText($('ha-entities-state'), '连接修改尚未保存，保存后重新获取实体列表')
     $('ha-entities-state').classList.remove('error')
-    UI.setText($('ha-config-state'), '连接配置尚未保存，请先保存连接再选择实体')
+    UI.setText($('ha-config-state'), $('ha-enabled').checked ? '连接配置尚未保存，请先保存连接再选择实体' :
+            haConnectionConfigured ? '保存后停用状态读取，保留连接和实体选择' : '')
     $('ha-config-state').classList.remove('error')
     renderHomeAssistantPickers()
     renderHomeAssistant()
   }
   /**
-   * 读取 HA 已保存连接与实体选择
+   * 读取 HA 通道控制开关、已保存连接与实体选择
    * @param {Object} options 草稿保留和列表刷新选项
    * @return {Promise<boolean>} 配置是否成功读取
    * 默认保留两份独立草稿；连接地址改变时清除旧来源的选择，令牌不回显
@@ -2171,7 +2183,8 @@
     try {
       const {response, data} = await apiJson('/api/home-assistant', {signal: ac.signal, cache: 'no-store'})
       if (!response.ok) throw Error(data.msg || '读取 HA 配置失败')
-      if (typeof data.enabled !== 'boolean' || typeof data.token_set !== 'boolean' || typeof data.configured !== 'boolean' ||
+      if (typeof data.controls_enabled !== 'boolean' || typeof data.enabled !== 'boolean' ||
+              typeof data.token_set !== 'boolean' || typeof data.configured !== 'boolean' ||
               typeof data.url !== 'string' || (data.source !== 'poll' && data.source !== 'push') ||
               !Number.isInteger(data.generation) || data.generation < 1) throw Error('HA 配置响应不完整')
       const sourceChanged = haConfigLoaded && haConnectionUrl !== data.url
@@ -2181,10 +2194,11 @@
         haPreferredPrinter = ''
       }
       haGeneration = data.generation
+      $('ha-controls').checked = data.controls_enabled
       haConnectionConfigured = data.configured
       haConnectionUrl = data.url
       if (!preserveDrafts || !haConfigDirty) {
-        $('ha-enabled').checked = data.configured ? data.enabled : true
+        $('ha-enabled').checked = data.enabled
         $('ha-url').value = data.url
         $('ha-token').value = ''
         $('ha-source').value = data.source
@@ -2219,7 +2233,31 @@
     return loaded
   }
   /**
-   * 保存 HA 的 HTTP 或 HTTPS 地址和可选的新令牌后获取实体列表
+   * 立即保存 HA 通道开关，失败时还原开关，不提交或覆盖状态读取草稿
+   * @return {Promise<void>} 开关保存完成的 Promise
+   */
+  const saveHomeAssistantControls = async () => {
+    const control = $('ha-controls'), enabled = control.checked
+    haConfigSaving = true
+    renderHomeAssistant()
+    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 8000)
+    try {
+      const {response, data} = await apiJson('/api/home-assistant/controls', {
+        method: 'POST', signal: ac.signal, body: new URLSearchParams({enabled: enabled ? '1' : '0'})
+      })
+      if (!response.ok || !data.ok) throw Error(data.msg || '保存 HA 配置失败')
+      toast(enabled ? 'HA 通道控制已开启' : 'HA 通道控制已关闭')
+    } catch (error) {
+      control.checked = !enabled
+      toast(error.name === 'AbortError' ? '保存请求超时，请重新读取确认结果' : error.message || '保存 HA 配置失败', 6000)
+    } finally {
+      clearTimeout(timer)
+      haConfigSaving = false
+      renderHomeAssistant()
+    }
+  }
+  /**
+   * 保存打印机状态读取设置，启用后获取实体列表，停用时保留设备已存的连接和实体
    * @param {SubmitEvent} event 配置表单提交事件
    * @return {Promise<void>} 保存请求和状态刷新完成的 Promise
    * 仅发送连接字段，空令牌保留设备已存值；成功后重新读取配置以同步连接代次和已选实体
@@ -2227,7 +2265,7 @@
   const saveHomeAssistant = async (event) => {
     event.preventDefault()
     if (haConfigSaving || haConfigLoading || haSelectionSaving || !haConfigLoaded || otaBusy) return
-    const url = $('ha-url').value.trim()
+    const enabled = $('ha-enabled').checked, url = enabled ? $('ha-url').value.trim() : haConnectionUrl
     if (url && !/^https?:\/\//.test(url)) {
       UI.setText($('ha-config-state'), '请填写以 http:// 或 https:// 开头的 HA 地址')
       $('ha-config-state').classList.add('error')
@@ -2241,8 +2279,8 @@
     renderHomeAssistant()
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 8000)
     try {
-      const token = $('ha-token').value.trim()
-      const body = new URLSearchParams({enabled: $('ha-enabled').checked ? '1' : '0', url, token, source: $('ha-source').value})
+      const token = enabled ? $('ha-token').value.trim() : ''
+      const body = new URLSearchParams(enabled ? {enabled: '1', url, token, source: $('ha-source').value} : {enabled: '0', url})
       const {response, data} = await apiJson('/api/home-assistant', {
         method: 'POST', signal: ac.signal, headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: body.toString()
       })
@@ -2322,6 +2360,7 @@
     }
   }
   initHomeAssistantPickers()
+  $('ha-controls').addEventListener('change', saveHomeAssistantControls)
   $('ha-form').addEventListener('submit', saveHomeAssistant)
   $('ha-form').addEventListener('input', markHomeAssistantDirty)
   $('ha-source').addEventListener('change', markHomeAssistantDirty)
@@ -2548,13 +2587,13 @@
     for (const ch of hallChannels.keys()) if (!active.has(ch)) hallChannels.delete(ch)
   }
   /**
-   * 按所选连接读取霍尔增量历史，离开可见状态页时取消 WebSocket 订阅
-   * @return {Promise<void>|undefined} 首包或 HTTP 请求结束的 Promise；升级、隐藏或请求在途时返回 undefined
+   * 仅在可见状态页且启用通道已配置霍尔时读取增量历史，否则取消 WebSocket 订阅
+   * @return {Promise<void>|undefined} 首包或 HTTP 请求结束的 Promise，未发起请求时返回 undefined
    * HTTP 请求带三秒超时且不重叠；两种方式共用游标补齐历史，固件负责重置过期游标
    * 旧连接和保存前的检测配置不会覆盖新数据，读取异常在控制台记录
    */
   const refreshHall = () => {
-    const active = !otaBusy && !document.hidden && TAB === 'status'
+    const active = WIRING.hasHall && !otaBusy && !document.hidden && TAB === 'status'
     if (dataMode === 'ws') {
       if (active) return requestSocketData('hall')
       if (socketRequests.hall) {
@@ -3632,7 +3671,7 @@
   /**
    * 从已生效的设置生成完整主控 GPIO 目录和各卡片的占用表，扩展脚沿用固件返回的列表
    * @param {Object} d /api/settings 响应
-   * @return {Object} 主控和扩展引脚、总线、通道、五通及风扇用途；停用通道和未启用的 DE 不占用引脚
+   * @return {Object} 主控和扩展引脚、各卡片的引脚用途及启用通道是否已配置霍尔，停用通道和未启用的 DE 不占用引脚
    */
   const pinWiring = d => {
     const io = d.io, b = d.bus, p = d.pcf, bus = {}, pcf = {}, channels = {}, fans = {}
@@ -3666,7 +3705,8 @@
       io: new Set(io.pins.map(pin => pin.id)),
       hall: new Set(io.hall_pins.map(pin => pin.id))
     }
-    return {pins, allowed, bus, pcf, channels, fans, switchPin: io.switch_pin}
+    const hasHall = io.hall?.some((pin, ch) => ch < d.channels && allowed.hall.has(pin))
+    return {pins, allowed, bus, pcf, channels, fans, hasHall, switchPin: io.switch_pin}
   }
   /**
    * 列出全部主控 GPIO 及警告，PCF8575 仅显示当前用途可选的扩展脚
