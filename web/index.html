@@ -53,10 +53,7 @@
       .header-wifi svg{width:16px;height:14px;fill:currentColor}
       .header-wifi rect{opacity:.25}
       .header-wifi rect.active{opacity:1}
-      .header-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
-      .header-links a{padding:2px 8px;border:1px solid var(--button-line);border-radius:999px;background:var(--button);color:var(--dim);font-size:12px;line-height:1.5;text-decoration:none;white-space:nowrap}
-      .header-links a:hover{background:var(--hover);color:var(--fg)}
-      .header-actions{display:flex;gap:8px;flex:none}
+      .header-actions{display:flex;gap:8px;flex:none;margin-left:auto}
       button.icon-button{display:grid;place-items:center;width:36px;height:36px;padding:0}
       .icon-button svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
       .icon-button .icon-moon,[data-theme="light"] .icon-button .icon-sun{display:none}
@@ -64,10 +61,6 @@
       @media(max-width:480px){
         .header-top{flex-wrap:nowrap;gap:6px}
         .header-top h1{flex:0 1 auto}
-        .header-links{flex:1 1 0;min-width:0;flex-wrap:nowrap;justify-content:flex-start;margin-left:0;overflow-x:auto;scrollbar-width:none}
-        .header-links::-webkit-scrollbar{display:none}
-        .header-links a{padding:0;border:0;background:none;color:var(--acc);font-size:11px}
-        .header-links a:hover{background:none;color:var(--fg);text-decoration:underline}
         .header-actions{gap:4px}
         .header-actions button.icon-button{width:32px;height:32px}
       }
@@ -110,6 +103,11 @@
       nav{display:flex;gap:4px;margin-top:12px;overflow-x:auto}
       nav button{background:none;border:0;border-bottom:2px solid transparent;color:var(--dim);padding:8px 14px;font-size:14px;cursor:pointer;white-space:nowrap}
       nav button.on{color:var(--accent-fg);border-bottom-color:var(--acc)}
+      @media(max-width:640px){
+        nav{gap:2px;margin-inline:-8px}
+        nav button{flex:auto;padding:8px 2px;font-size:clamp(12px,3.6vw,14px)}
+        nav:lang(en) button{padding-inline:8px}
+      }
       main{padding:16px;max-width:920px;margin:0 auto}
       .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
       [data-layout="horizontal"] main:has(>.layout-page:not(.hide)){max-width:none}
@@ -146,6 +144,18 @@
       .spacer{flex:1}
       .hide{display:none!important}
       .hint{color:var(--dim);font-size:12px;margin-top:8px}
+      #t-about h2{font-size:16px;color:var(--fg)}
+      #t-about a{color:var(--acc);text-decoration:none}
+      #t-about b::after{content:' ↗';font-weight:400}
+      .about-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;margin-top:14px}
+      .about-links a{padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--channel-bg)}
+      .about-links a:hover{background:var(--hover);border-color:var(--acc)}
+      .about-links span{display:block;color:var(--dim);font-size:13px}
+      .donation-links{display:flex;justify-content:center;gap:4%;margin-top:16px;text-align:center}
+      .donation-links a:hover{text-decoration:underline}
+      .donation-links img{display:block;height:min(55vw,270px);border-radius:8px;margin:0 auto 6px}
+      .donation-links img:not([src]){display:none}
+      .donation-links+.hint{text-align:center}
       .fan-header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
       .fan-card h2{margin:0;overflow-wrap:anywhere}
       .fan-header .hint{grid-column:1/-1;margin:0;line-height:1.5;overflow-wrap:anywhere}
@@ -316,6 +326,7 @@
       .acts{display:flex;align-items:center;justify-content: space-around;gap:6px;min-width:110px}
       .acts button{flex-shrink:0}
       .motor-state{width:0;min-width:100%;margin-top:4px;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
+      .motor-state.warn{color:var(--warn)}
       .motor-state:empty{display:none}
   </style>
 </head>
@@ -323,12 +334,6 @@
 <header>
     <div class="header-top">
         <h1><span id="project-name" title="双击修改项目名">团子 BMCU</span><input id="project-name-input" aria-label="项目名" maxlength="128" hidden></h1>
-        <div class="header-links">
-            <a href="https://qm.qq.com/q/hrK8NNwo6Y" target="_blank" rel="noopener noreferrer">QQ 交流群</a>
-            <a href="https://github.com/tsimplez/bmcu-esp" target="_blank" rel="noopener noreferrer">GitHub</a>
-            <a href="https://b.242499.xyz/bmcu" target="_blank" rel="noopener noreferrer">文档</a>
-            <a href="https://gitee.com/tsimplez/bmcu-esp" target="_blank" rel="noopener noreferrer">Gitee</a>
-        </div>
         <div class="header-actions">
             <button type="button" id="theme-toggle" class="icon-button" aria-label="切换到深色" title="切换到深色">
                 <svg class="icon-sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
@@ -373,6 +378,7 @@
         <button data-tab="wifi">配网</button>
         <button data-tab="logs">日志</button>
         <button data-tab="ha">Home Assistant</button>
+        <button data-tab="about">关于</button>
     </nav>
     <div id="upBar" class="upBar hide">
         <span id="upBar-txt">发现新固件</span>
@@ -969,6 +975,43 @@
         </div>
     </div>
 
+    <!-- ================= 关于 ================= -->
+    <div id="t-about" class="hide">
+        <div class="card">
+            <h2>团子 BMCU-ESP</h2>
+            <div>团子 BMCU 为拓竹 3D 打印机提供自动换料功能，支持多种主板和电机，可在网页上配置引脚、调试送料通道和升级固件</div>
+            <div class="about-links">
+                <a href="https://qm.qq.com/q/hrK8NNwo6Y" target="_blank" rel="noopener noreferrer">
+                    <b>QQ 交流群</b><span>群号 1093447641 交流装机和调试经验</span>
+                </a>
+                <a href="https://b.242499.xyz/bmcu" target="_blank" rel="noopener noreferrer">
+                    <b>文档</b><span>查看物料清单、烧录教程和打印机接线说明</span>
+                </a>
+                <a href="https://github.com/tsimplez/bmcu-esp" target="_blank" rel="noopener noreferrer">
+                    <b>GitHub</b><span>浏览源码、提交问题或参与开发</span>
+                </a>
+                <a href="https://gitee.com/tsimplez/bmcu-esp" target="_blank" rel="noopener noreferrer">
+                    <b>Gitee</b><span>从国内仓库下载源码和已发布的固件</span>
+                </a>
+            </div>
+        </div>
+        <div class="card">
+            <h2>自愿捐赠，助力项目更好的发展</h2>
+            <div>给予开发、维护人员一些力所能及的鼓励</div>
+            <div class="donation-links">
+                <a href="https://cdn.242499.xyz/simple/wx.jpg" target="_blank" rel="noopener noreferrer">
+                    <img alt="微信捐赠二维码" referrerpolicy="no-referrer" onerror="this.removeAttribute('src')">
+                    <b>微信支付</b>
+                </a>
+                <a href="https://cdn.242499.xyz/simple/zfb.jpg" target="_blank" rel="noopener noreferrer">
+                    <img alt="支付宝捐赠二维码" referrerpolicy="no-referrer" onerror="this.removeAttribute('src')">
+                    <b>支付宝</b>
+                </a>
+            </div>
+            <div class="hint">二维码需联网加载，点击图片或支付方式可查看原图</div>
+        </div>
+    </div>
+
 </main>
 
 <div id="toast" class="toast"></div>
@@ -1215,28 +1258,38 @@
   }
 
   // ---------- 标签页 ----------
-  // 当前显示的标签页名称：status/wifi/settings/fans/update/logs/ha
+  const navBtns = [...document.querySelectorAll('nav button[data-tab]')]
+  // 当前显示的标签页名称
   let TAB = 'status';
+  /**
+   * 在窄屏导航栏中显示当前标签
+   */
+  const revealTab = () => document.querySelector('nav button.on').scrollIntoView({block: 'nearest', inline: 'nearest'})
   /**
    * 切换页面标签页
    * @param {string} name 标签页名称
    * 显示目标面板并保存当前标签；状态页补齐霍尔历史，其余页取消订阅，首次进入日志页启动持续收集，参数按需重载
-   * 捕获异常时在控制台输出上下文与完整异常
+   * 进入关于页时按需加载捐赠二维码，加载失败的图片下次进入时重试
    */
   const showTab = (name) => {
-    let tab = ['status', 'wifi', 'settings', 'fans', 'update', 'logs', 'ha'];
-    if (tab.indexOf(name) < 0) name = 'status'
+    if (!navBtns.some(button => button.dataset.tab === name)) name = 'status'
     TAB = name
     try {
       localStorage.setItem('bmcu-tab', name);
     } catch (e) {
       console.error('保存标签页失败', e)
     }
-    tab.forEach((n) => $('t-' + n).classList.toggle('hide', n !== name))
-    const bs = document.querySelectorAll('nav button');
-    for (let i = 0; i < bs.length; i++) bs[i].classList.toggle('on', bs[i].getAttribute('data-tab') === name)
+    for (const button of navBtns) {
+      const tab = button.dataset.tab
+      $('t-' + tab).classList.toggle('hide', tab !== name)
+      button.classList.toggle('on', tab === name)
+    }
+    revealTab()
     if ((name === 'status' || name === 'settings') && !IO_DIRTY && !PARAM_DIRTY) loadPara()
     if (name === 'fans' && !fanDirty) loadFanSettings()
+    if (name === 'about') {
+      for (const img of document.querySelectorAll('.donation-links img:not([src])')) img.src = img.parentElement.href
+    }
     if ($('ha-card').closest('#t-' + name) && !haConfigLoaded) loadHomeAssistant()
     refreshHall()
     if (name === 'status') renderHallCharts()
@@ -2308,6 +2361,7 @@
   }
   /**
    * 刷新通道卡片高亮、耗材颜色圆点与透明度、里程、缓冲状态和缓冲补料超时错误及打印机状态标签
+   * 手动停止后仍收到进料请求时，标签只显示请求，避免误认为电机正在进料
    * 根据后端模式及进料微动状态区分在线、有料和无料，同时刷新状态页的五通暂停进度及设置页的压下状态；当前使用仅高亮标签，重启恢复的通道显示等待确认，未选中时隐藏标签，状态过期时清除高亮
    * 颜色缺失或无效时显示空心圆，A 分量缺失或无效时透明度显示“—”；断连或状态过期时保留最近读数并提示“上次读取”
    * A 分量按 (255-A)/255 换算为四舍五入的透明度百分比，0% 不透明，100% 完全透明
@@ -2319,7 +2373,7 @@
     const labels = {
       using: '当前使用',
       pending: '通道等待确认',
-      feeding: '打印机进料',
+      feeding: S.motors?.[S.current_channel]?.feed_ignored ? '请求进料' : '打印机进料',
       retracting: '打印机退料',
       selected: '打印机选中'
     }
@@ -3072,6 +3126,7 @@
   }
   /**
    * 根据状态刷新电机按钮和运行提示
+   * 手动停止后打印机仍请求进料时，在对应通道空闲且状态有效时提示手动进料
    * 检测中由检测按钮提供停止入口；局域网换料期间禁止新增手动动作，缓冲补料期间可点动抢占；区分三类微动来源并显示检测时间
    */
   const renderMotorControls = () => {
@@ -3089,11 +3144,13 @@
       })
       const el = $('run' + i)
       if (!el) continue
+      const feedIgnored = !!fresh && !occupied && !testing && m.feed_ignored === true
+      el.classList.toggle('warn', feedIgnored)
       const left = Math.max(0, (m.remaining_ms || 0) - (performance.now() - statusAt))
       UI.setText(el, queued ? (sources[m.queued_source] || '') + ' · 等待' + (m.queued_dir > 0 ? '进料' : '退料') + ' · 排队第 ' + m.queue_position + ' 位' + (fresh ? '' : ' · 状态待确认') :
               running ? (sources[m.source] || '') + ' · ' + (m.dir > 0 ? '进料' : '退料') +
                       (!fresh ? ' · 状态待确认' : bufferFeeding ? ' · 等待微动恢复' : m.remaining_ms < 0 ? ' · 剩余时间未知' : left > 0 ? ' · 剩余 ' + (left / 1000).toFixed(1) + ' 秒' : ' · 等待停止确认') :
-                      '')
+                      feedIgnored ? '已手动取消打印机进料，打印机仍在请求进料，请手动点击“进料”' : '')
     }
     UI.setText($('manual-state'), fresh ? (S.lan_ams?.busy ? '局域网换料中，可停止本次换料' :
                     '运行电机 ' + S.motor_running + ' / ' + S.motor_limit + ' · 排队 ' + (S.motors || []).filter(m => m.queue_position).length + '，可继续点击其他通道') :
@@ -6415,6 +6472,7 @@
     layout.onchange = () => UI.setLayout(layout.value)
     window.addEventListener('bmcu-themechange', updateTheme)
     window.addEventListener('bmcu-languagechange', renderHallCharts)
+    window.addEventListener('bmcu-languagechange', revealTab)
     window.addEventListener('bmcu-layoutchange', renderHallCharts)
     updateTheme()
   }
@@ -6428,10 +6486,7 @@
   }
   document.getElementById('toast').onclick = toastOff
   initProjectNameEditor()
-  const navBtns = document.querySelectorAll('nav button');
-  for (let i = 0; i < navBtns.length; i++) {
-    navBtns[i].onclick = e => showTab(e.currentTarget.dataset.tab)
-  }
+  for (const button of navBtns) button.onclick = () => showTab(button.dataset.tab)
   S = {};
   // 从 localStorage 恢复上次停留的标签页，读取失败时在控制台输出异常
   let savedTab = 'status';
@@ -6456,6 +6511,7 @@
   setInterval(renderHallCharts, 1000)
   setInterval(renderChannelStatus, 200)
   window.addEventListener('resize', renderHallCharts)
+  window.addEventListener('resize', revealTab)
   document.addEventListener('visibilitychange', () => {
     refreshHall()
     if (!document.hidden) {

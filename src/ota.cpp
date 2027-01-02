@@ -319,12 +319,13 @@ namespace {
  * @param err 失败原因
  * @param resource 当前下载的资源名称
  * @param background 是否仅在后台读取清单；此时不访问运动状态或主循环看门狗
+ * @param previous_failure 上一渠道的失败说明，空串表示首次尝试
  * @return true 表示服务器返回 HTTP 200
  * 每次请求前确认 WiFi 已连接，回传连接与跳转阶段，安装时检查设备状态并喂狗
  * 连接及读取各等待至多 2 秒，失败保留 TLS 诊断
  */
 static bool ota_http_open(WebServer &server, HTTPClient &http, WiFiClient &client, const String &url, String &err, const char *resource,
-                          const bool background = false) {
+                          const bool background = false, const String &previous_failure = "") {
     http.setConnectTimeout(2000);
     http.setTimeout(2000);
     http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
@@ -332,8 +333,9 @@ static bool ota_http_open(WebServer &server, HTTPClient &http, WiFiClient &clien
     for (int redirects = 0; redirects <= 4; ++redirects) {
         if (WiFi.status() != WL_CONNECTED) { err = OTA_WIFI_REQUIRED; return false; }
         if (!background && !BMCU_can_maintain()) { err = "请先停止所有电机运动"; return false; }
-        ota_manifest_progress(server, background, redirects ? "redirect" : "connect",
-                     String(redirects ? "正在连接跳转后的服务器，获取" : "正在连接更新服务器，获取") + resource);
+        String progress = String(redirects ? "正在连接跳转后的服务器，获取" : "正在连接更新服务器，获取") + resource;
+        if (!redirects && previous_failure.length()) progress = "上一渠道检查失败：" + previous_failure + "，" + progress;
+        ota_manifest_progress(server, background, redirects ? "redirect" : "connect", progress);
         if (!background) hal_watchdog_feed();
         const int code = http.GET();
         if (!background) hal_watchdog_feed();
@@ -361,14 +363,16 @@ static bool ota_http_open(WebServer &server, HTTPClient &http, WiFiClient &clien
  * @param body 响应正文
  * @param err 错误信息
  * @param background 是否由后台版本检查任务调用
+ * @param previous_failure 上一渠道的失败说明，空串表示首次尝试
  * @return true 表示请求成功
  * 回传清单下载阶段；清单必须有长度且不超过 8 KB，避免代理错误页占满内存
  */
-static bool ota_http_get(WebServer &server, const String &url, String &body, String &err, const bool background = false) {
+static bool ota_http_get(WebServer &server, const String &url, String &body, String &err, const bool background = false,
+                         const String &previous_failure = "") {
     if (!ota_tls_memory_preflight(url, err, "版本清单")) return false;
     const OtaClientHolder client(url);
     HTTPClient http;
-    if (!ota_http_open(server, http, client.ref(), url, err, "版本清单", background)) {
+    if (!ota_http_open(server, http, client.ref(), url, err, "版本清单", background, previous_failure)) {
         http.end();
         return false;
     }
@@ -398,15 +402,17 @@ static bool ota_http_get(WebServer &server, const String &url, String &body, Str
  * @param source 内置渠道编号；-1 为自定义
  * @param err 错误信息
  * @param background 是否由后台版本检查任务调用
+ * @param previous_failure 上一渠道的失败说明，空串表示首次尝试
  * @return true 表示成功取得当前板型固件信息
  * 读取 manifest.json，回传解析阶段，提取目标平台的 url、md5、version、notes 和 size，并校验版本与 MD5 格式
  */
-static bool ota_fetch_manifest_from(WebServer &server, const String &base, const int source, String &err, const bool background = false) {
+static bool ota_fetch_manifest_from(WebServer &server, const String &base, const int source, String &err, const bool background = false,
+                                    const String &previous_failure = "") {
     g_ota_url = g_ota_md5 = g_ota_ver = g_ota_notes = g_ota_file = "";
     g_ota_size = 0;
     g_ota_source = -1;
     String body;
-    if (!ota_http_get(server, base + "/manifest.json", body, err, background)) return false;
+    if (!ota_http_get(server, base + "/manifest.json", body, err, background, previous_failure)) return false;
     ota_manifest_progress(server, background, "manifest", "正在解析版本清单并核对板型");
 
     JsonDocument manifest;
@@ -481,6 +487,7 @@ static bool ota_fetch_manifest(WebServer &server, String &err, const bool backgr
     const String base = background ? ota_check.base : ota_base();
     const int selected = ota_source_index(base);
     const int count = selected == 0 ? OTA_SOURCE_COUNT : 1;
+    String previous_failure;
     for (int i = 0; i < count; ++i) {
         if (WiFi.status() != WL_CONNECTED) {
             err = OTA_WIFI_REQUIRED;
@@ -492,7 +499,7 @@ static bool ota_fetch_manifest(WebServer &server, String &err, const bool backgr
         g_ota_progress_source = name;
         err = "";
         if (!candidate.length()) err = "还没有配置更新源地址";
-        else if (ota_fetch_manifest_from(server, candidate, source, err, background)) {
+        else if (ota_fetch_manifest_from(server, candidate, source, err, background, previous_failure)) {
             LOG_MAIN("[ota] 已选渠道: %s", name.c_str());
             return true;
         }
@@ -502,6 +509,7 @@ static bool ota_fetch_manifest(WebServer &server, String &err, const bool backgr
         }
         LOG_MAIN("[ota] 渠道 %s 检查失败: %s", name.c_str(), err.c_str());
         err = name + "：" + err;
+        previous_failure = err;
         ota_manifest_progress(server, background, "retry", "渠道检查失败：" + err + (i + 1 < count ? "，准备切换渠道" : ""));
         if (!background && !BMCU_can_maintain()) break;
     }

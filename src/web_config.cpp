@@ -728,7 +728,8 @@ static void append_sta_ipv6(JsonObject out, const bool connected) {
  * filament_alpha 按相同顺序返回 0-255 的 A 分量，0 为完全透明，255 为不透明
  * buffer_switch 按通道返回缓冲微动状态：-2 未配置，-1 输入不可用或等待采样，0 恢复，1 触发
  * buffer_timeout 按通道返回缓冲补料超时标记：1 已超时停车等待电平恢复，0 正常
- * 未配置的 HA、局域网和 I2C 只保留启用标记，空闲电机只输出空对象，减少每秒推送体积
+ * motors[i].feed_ignored 仅在有线打印机仍向当前通道重复请求已手动停止的进料时返回 true
+ * 未配置的 HA、局域网和 I2C 只保留启用标记，无提示的空闲电机只输出空对象，减少每秒推送体积
  */
 static void status_json(JsonObject out) {
     const bool wifi_connected = WiFi.status() == WL_CONNECTED;
@@ -797,8 +798,10 @@ static void status_json(JsonObject out) {
     total_switch["pause_timeout_s"] = timeout_s;
     auto motors = out["motors"].to<JsonArray>();
     for (int i = 0; i < BMCU_motor_count(); i++) {
-        const auto [direction, source, remaining_ms, queue_position, queued_direction, queued_source] = BMCU_motor_status(i);
+        const auto [direction, source, remaining_ms, queue_position, queued_direction, queued_source, feed_ignored] = BMCU_motor_status(i);
         auto motor = motors.add<JsonObject>();
+        if (feed_ignored && i == channel && !lan_enabled && strcmp(state, "feeding") == 0)
+            motor["feed_ignored"] = true;
         if (direction) {
             motor["dir"] = direction;
             motor["source"] = static_cast<int>(source);
@@ -1305,7 +1308,7 @@ static void handle_projects_get() {
 
 /**
  * 保存整套项目配置并重启
- * 只接收项目 ID，统一验证后保存候选快照；回调不改变当前接线或驱动电机
+ * 只接收项目 ID，兼容改名前的 ID，统一验证后保存候选快照；回调不改变当前接线或驱动电机
  */
 static void handle_project_save() {
     const ProjectPreset *preset = server.hasArg("id") && server.args() == 1

@@ -101,6 +101,7 @@ struct ProjectPreset {
     bool clutch_enabled = false;
     int shared_motor[2] = {PIN_NONE, PIN_NONE}; // 共享电机的进料、退料引脚
     int clutch_active_level = HIGH;
+    const char *legacy_id{}; // 改名前的项目 ID，仅用于兼容旧版网页和接入方的设置请求
 };
 
 // 大板电磁离合八色 PCB2，按电磁接口 1～8 排列，W1 单独接 GP26
@@ -126,16 +127,17 @@ static_assert(PICO_CLUTCH_8.pins.pullback_timeouts_valid(), "八色离合大板�
 // PCF8575 每片使用 0～7、10～17 偏移，起始编号为 50、70、90、110
 static constexpr ProjectPreset PROJECT_PRESETS[] = {
     {
-        .id = "esp32c3-tuanzi", .name = "esp32c3(团子 pcb 8色)", .target = "esp32c3", .ams = 2,
+        .id = "esp32c3-闪亮团子", .name = "esp32c3(闪亮团子 pcb 8色)", .target = "esp32c3", .ams = 2,
         .bus = {.rx = 10, .tx = 7, .de = 6, .mode = RS485_MODE_RXTX, .sda = 4, .scl = 5},
         .pins = {
             {.forward = 55, .backward = 54, .microswitch = 50}, {.forward = 56, .backward = 57, .microswitch = 52},
             {.forward = 60, .backward = 61, .microswitch = 67}, {.forward = 63, .backward = 62, .microswitch = 65},
             {.forward = 75, .backward = 74, .microswitch = 70}, {.forward = 76, .backward = 77, .microswitch = 72},
             {.forward = 80, .backward = 81, .microswitch = 87}, {.forward = 83, .backward = 82, .microswitch = 85}
-        }
+        },
+        .legacy_id = "esp32c3-tuanzi"
     },
-    /// esp32c3-lite
+    /// esp32c3-小小团子
     // 2	  RS485 DE    启动绑带脚，复位时建议保持高电平
     // 8、9	  电机1        启动绑带脚，GPIO9 还连接 BOOT 按键
     // 11	  未使用        固件保留
@@ -143,7 +145,7 @@ static constexpr ProjectPreset PROJECT_PRESETS[] = {
     // 18、19 I2C SCL、SDA 与原生 USB 共用
     // 20、21 电机4        与 UART0 共用，经典款存在硬件冲突风险
     {
-        .id = "esp32c3-lite", .name = "esp32c3(lite pcb 6色)", .target = "esp32c3", .ams = 2,
+        .id = "esp32c3-小小团子", .name = "esp32c3(小小团子 pcb 6色)", .target = "esp32c3", .ams = 2,
         .bus = {.rx = 6, .tx = 7, .de = 2, .mode = RS485_MODE_RXTX, .sda = 19, .scl = 18},
         .pins = {
             {.forward = 8, .backward = 9, .microswitch = PIN_NONE},
@@ -152,7 +154,8 @@ static constexpr ProjectPreset PROJECT_PRESETS[] = {
             {.forward = 20, .backward = 21, .microswitch = PIN_NONE},
             {.forward = 0, .backward = 1, .microswitch = PIN_NONE},
             {.forward = 3, .backward = 4, .microswitch = PIN_NONE}
-        }
+        },
+        .legacy_id = "esp32c3-lite"
     },
     {
         .id = "top-ams", .name = "top-ams(pcb 8色 mqtt局域网方案)", .target = "esp32c3", .ams = 2,
@@ -172,23 +175,29 @@ static constexpr ProjectPreset PROJECT_PRESETS[] = {
     },
     PICO_CLUTCH_8,
     {
-        .id = "esp32s3-tuanzi", .name = "esp32s3(团子 pcb 8色)", .target = "esp32s3", .ams = 2,
+        .id = "esp32s3-闪亮团子", .name = "esp32s3(闪亮团子 pcb 8色)", .target = "esp32s3", .ams = 2,
         .bus = {.rx = 40, .tx = 39, .de = PIN_NONE, .mode = RS485_MODE_RXTX, .sda = 47, .scl = 38},
         .pins = {
             {.forward = 55, .backward = 54, .microswitch = 50}, {.forward = 56, .backward = 57, .microswitch = 52},
             {.forward = 60, .backward = 61, .microswitch = 67}, {.forward = 63, .backward = 62, .microswitch = 65},
             {.forward = 75, .backward = 74, .microswitch = 70}, {.forward = 76, .backward = 77, .microswitch = 72},
             {.forward = 80, .backward = 81, .microswitch = 87}, {.forward = 83, .backward = 82, .microswitch = 85}
-        }
+        },
+        .legacy_id = "esp32s3-tuanzi"
     },
 };
 
+// 按项目预设展开通道接线
 void project_preset_io(const ProjectPreset &preset, IoConfig &config);
 
+// 校验目标平台、退料超时与接线冲突
 bool project_preset_validate(const ProjectPreset &preset, String *error = nullptr);
 
+// 按当前或历史 ID 查找预设，未找到时返回 nullptr
 const ProjectPreset *project_preset_find(const char *id);
 
+// 根据接线返回当前预设 ID，自定义接线返回空字符串
 const char *project_preset_match(const SettingsData &settings);
 
+// 把已校验的预设应用到候选设置，保留有效的退料超时
 void project_preset_apply(const ProjectPreset &preset, SettingsData &settings);

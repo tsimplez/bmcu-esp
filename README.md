@@ -1,15 +1,18 @@
 # 项目简介 (团子 BMCU-ESP)
+Ciallo～(∠・ω<)⌒☆ 团子大家族 Ciallo～(∠・ω<)⌒☆
+
 致力于统一 BMCU 固件(针对EPS32系列)
 - 全io可配置
 - 项目切换(允许有多个不同pcb)
 - 支持多种挤出机 tt电机 n20电机 电磁离合 以及 370电机
 - 模块的自由扩展
 
-非常欢迎大家来根据本项目做出独属于自己的 BMCU
+非常欢迎大家来根据本项目做出独属于自己的 BMCU (团子)
 
 - [qq交流群 1093447641 欢迎加入](https://qm.qq.com/q/hrK8NNwo6Y)
 - [BOM清单 https://b.242499.xyz/bmcu](https://b.242499.xyz/bmcu)
-- [pcb https://oshwhub.com/tz_simple/project_vsifmgrt](https://oshwhub.com/tz_simple/project_vsifmgrt)
+- [pcb(默认8色) 闪亮团子 https://oshwhub.com/tz_simple/project_vsifmgrt](https://oshwhub.com/tz_simple/project_vsifmgrt)
+- [pcb(默认6色) 小小团子 https://oshwhub.com/tz_simple/project_rbwzibow](https://oshwhub.com/tz_simple/project_rbwzibow)
 - [挤出机模型地址 https://makerworld.com.cn/zh/models/3120969](https://makerworld.com.cn/zh/models/3120969)
 - [github 仓库 https://github.com/tsimplez/bmcu-esp](https://github.com/tsimplez/bmcu-esp)
 - [gitee 仓库 https://gitee.com/tsimplez/bmcu-esp](https://gitee.com/tsimplez/bmcu-esp)
@@ -73,7 +76,7 @@ BMCU先不和打印机连接, 先设置打印机
 - AMS数据线（4pin公对公，原厂线序，不是延长线）
 - MX3 2*2 弯针座
 
-### 团子pcb板子（最大支持16色）
+### 闪亮团子 pcb板子（最大支持16色）
 *** 必须 ***
 - esp32（合宙esp32c3）
 - tt电机（1/48黑头单轴）

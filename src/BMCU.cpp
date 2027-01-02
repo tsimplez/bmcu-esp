@@ -97,6 +97,7 @@ struct ChannelState {
     uint32_t msw_raw_time = 0;             // 原始状态最近变化时间
     // 单字节字段集中放在末尾，减少结构体对齐填充
     PrinterFeedState printer_feed_state = PrinterFeedState::allowed;
+    bool printer_feed_ignored = false;     // 最近一次有效动作是手动停止后被忽略的重复进料
     int8_t unavailable_printer_direction = 0; // 上次因接线不可用记录的打印机方向
     bool stop_requested = false;          // 网页提交停止请求，由主循环处理
     int8_t msw_previous = -1;              // 防抖后的微动状态：-1 未知，0 无料，1 有料
@@ -721,7 +722,7 @@ bool BMCU_printer_bus_fault() {
 /**
  * 读取通道电机完整状态
  * @param motorNum 通道编号
- * @return 包含方向、来源、剩余时间及排队位置、方向和来源的 MotorStatus
+ * @return 包含方向、来源、剩余时间、排队信息和打印机重复进料被忽略标记的 MotorStatus
  * 越界通道返回默认空闲状态；等待离合稳定时保留目标方向和完整动作时长，防止上层把尚未启动的限时动作视为完成
  */
 MotorStatus BMCU_motor_status(const int motorNum) {
@@ -741,7 +742,8 @@ MotorStatus BMCU_motor_status(const int motorNum) {
     }
     const int pos = queue_position(motorNum);
     return {m.direction, m.source, remaining_ms, pos,
-            pos ? motor_queue[pos - 1].direction : 0, pos ? motor_queue[pos - 1].source : MOTOR_IDLE};
+            pos ? motor_queue[pos - 1].direction : 0, pos ? motor_queue[pos - 1].source : MOTOR_IDLE,
+            ch.printer_feed_ignored};
 }
 
 /**
@@ -768,12 +770,15 @@ void BMCU_printer_idle(const int motorNum) {
  * 登记打印机对指定通道的有效运动请求
  * @param motorNum 通道编号
  * @param feeding true 表示请求进料，false 表示已接受的非进料动作
- * 网页停止后先等待非进料动作，再等待新的进料请求；只推进恢复条件，不驱动电机或改写协议状态
+ * 网页停止后先等待非进料动作，再等待新的进料请求；仅在此期间实际收到重复进料时标记为已忽略，不驱动电机或改写协议状态
  * 普通轮询、未知组合、其他通道请求和本地停车不应调用本通道的通知
  */
 void BMCU_printer_motion_requested(const int motorNum, const bool feeding) {
     if (!is_active_channel(motorNum)) return;
-    if (auto &state = channel_state[motorNum].printer_feed_state; state == PrinterFeedState::wait_other_request && !feeding) {
+    auto &ch = channel_state[motorNum];
+    auto &state = ch.printer_feed_state;
+    ch.printer_feed_ignored = feeding && state == PrinterFeedState::wait_other_request;
+    if (state == PrinterFeedState::wait_other_request && !feeding) {
         state = PrinterFeedState::wait_feed_request;
         LOG_MAIN("[motor] 通道 %d 已收到非进料动作，等待新的打印机进料请求", motorNum + 1);
     } else if (state == PrinterFeedState::wait_feed_request && feeding) {
@@ -1213,8 +1218,8 @@ static bool autoload_blocked(const int motorNum) {
 }
 
 /**
- * 检测微动开关并触发自动进料
- * 轮询各通道微动状态，读取后检查所属扩展芯片状态并做 30ms 防抖；自动模式下由无料变有料触发辅助进料
+ * 检测微动开关并触发自动进料或停止手动退料
+ * 轮询各通道微动状态，读取后检查所属扩展芯片状态并做 30ms 防抖；自动模式下由无料变有料触发辅助进料，有料变无料时停止正在运行的手动退料
  * 按进料微动的配置电平判断有料；输入离线或读取失败时清除有料及防抖，恢复后的首次读数只建立基线；五通进料不受通道自吸设置影响，通道无料时仍停止
  */
 void check_microswitch_status() {
@@ -1256,6 +1261,10 @@ void check_microswitch_status() {
 
         const int8_t prev = ch.msw_previous;
         ch.msw_previous = raw;
+        if (prev == 1 && raw == 0 && ch.motor.source == MOTOR_MANUAL && ch.motor.direction < 0) {
+            motorCmd(i, 0);
+            LOG_MAIN("[manual] 通道 %d 进料微动变为无料，停止手动退料", i + 1);
+        }
         if (prev == 0 && raw == 1 && AUTO_LOAD_MS > 0 && ch.motor.source != MOTOR_AUTOLOAD &&
             !autoload_blocked(i) && !ch.motor.direction) {
             if (motorCmd(i, 1, MOTOR_AUTOLOAD, AUTO_LOAD_MS))

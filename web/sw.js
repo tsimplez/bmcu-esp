@@ -40,7 +40,7 @@ const navigateToConsole = async request => {
   }
   const cache = await caches.open(CACHE_NAME)
   const offline = await cache.match(OFFLINE_URL)
-  return offline || new Response('未连接到 BMCU，请连接设备所在网络后重试', {
+  return offline || new Response('未连接到团子 BMCU，请连接设备所在网络后重试', {
     status: 503,
     headers: {'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store'}
   })

@@ -68,13 +68,13 @@ bool project_preset_validate(const ProjectPreset &preset, String *error) {
 }
 
 /**
- * 按稳定 ID 查找项目
+ * 按当前或历史 ID 查找项目
  * @param id 请求中的项目 ID
  * @return 对应预设；不存在时返回 nullptr
  */
 const ProjectPreset *project_preset_find(const char *id) {
     if (id) for (const auto &preset : PROJECT_PRESETS)
-        if (strcmp(id, preset.id) == 0) return &preset;
+        if (strcmp(id, preset.id) == 0 || (preset.legacy_id && strcmp(id, preset.legacy_id) == 0)) return &preset;
     return nullptr;
 }
 

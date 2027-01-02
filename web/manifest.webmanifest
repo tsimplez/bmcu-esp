@@ -1,8 +1,8 @@
 {
   "id": "./",
   "name": "团子 BMCU",
-  "short_name": "BMCU",
-  "description": "团子 BMCU 局域网控制台",
+  "short_name": "团子 BMCU",
+  "description": "团子固件 BMCU局域网控制台",
   "lang": "zh-CN",
   "start_url": "./",
   "scope": "./",

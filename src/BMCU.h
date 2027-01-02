@@ -7,14 +7,19 @@
 extern "C" {
 #endif
 
+// 设置指示灯颜色
 void set_color(u_int8_t r, u_int8_t g, u_int8_t b, u_int8_t a);
 
+// 设置 RGB 呼吸灯的时间和次数
 void rgb_set_breath(int16_t time, uint16_t count);
 
+// 设置指定指示灯的状态
 void set_LED_state(char led, char state);
 
+// 输出调试信息，force 表示强制输出
 void debug_info(bool force);
 
+// 采样进料微动并处理自动进料和手动退料停止
 void check_microswitch_status();
 
 enum MotorSource {
@@ -34,44 +39,58 @@ struct MotorStatus {
     int queue_position; // 0=未排队，1=下一个执行
     int queued_direction; // 排队任务的目标方向：1=进料，-1=退料，0=无排队任务
     MotorSource queued_source; // 排队任务来源，便于区分打印机和手动操作
+    bool printer_feed_ignored; // 最近一次有效打印机动作是否为手动停止后被忽略的重复进料
 };
 
+// 由主循环执行或排队电机动作，cmd 为 1 进料、-1 退料、0 停止
 bool motorCmd(int motorNum, int cmd, MotorSource source = MOTOR_PRINTER, uint32_t duration_ms = 0);
 
+// 读取通道的电机运行、排队和打印机进料请求状态
 MotorStatus BMCU_motor_status(int motorNum);
 
+// 统计已占用的电机数，含等待离合稳定的动作
 int BMCU_running_count();
 
 // 当前驱动模式的有效并发上限；离合模式固定为 1
 int BMCU_motor_limit();
 
+// 停止本地运动并清除该通道的排队任务和协议动作
 void BMCU_stop_motor(int motorNum);
 
+// 提交手动停止请求，由主循环处理并保留打印机协议动作
 void BMCU_request_stop_motor(int motorNum);
 
+// 处理打印机空闲通知，取消待执行的打印机任务
 void BMCU_printer_idle(int motorNum);
 
-// 只登记该通道已接受的打印机动作，用于网页停止后等待非进料动作及新的进料请求
+// 登记已接受的打印机动作，识别手动停止后的重复进料，先收到非进料动作再收到新进料请求才恢复
 void BMCU_printer_motion_requested(int motorNum, bool feeding);
 
 // 保存新的退料超时后，同步正在运行的打印机退料动作剩余时间
 void BMCU_apply_pullback_timeout(int motorNum, uint32_t previous_timeout_ms);
 
+// 查询当前通信模式下的打印机连接故障
 bool BMCU_printer_bus_fault();
 
+// 判断是否允许维护，自动局域网换料时可允许抢占缓冲补料
 bool BMCU_can_maintain(bool allow_buffer_feed = false);
 
+// 提交限时手动进退料请求，成功入队返回 true
 bool BMCU_manual_pulse(int motorNum, int cmd, uint32_t duration_ms);
 
 // 当前驱动模式所需引脚是否完整且所属扩展芯片在线，未配置通道不能启动
 bool BMCU_channel_motor_ready(int motorNum);
 
+// 判断是否有手动动作正在运行或排队
 bool BMCU_manual_active();
 
+// 当前启用的电机通道数
 int BMCU_motor_count();
 
+// 硬件支持的最大 AMS 数量
 int BMCU_max_ams_count();
 
+// 进料微动状态，1 有料，0 无料，-1 未配置或通道无效
 int BMCU_channel_filament_state(int motorNum);
 
 // 通道缓冲微动状态：1=触发，0=恢复，-1=未配置、输入不可用或等待采样
@@ -89,15 +108,20 @@ struct BMCUTotalSwitchPauseStatus {
     int timeout_s; // 本次计时所用的超时，未计时时为当前配置值
 };
 
+// 读取五通总微动的暂停保护计时和超时设置
 BMCUTotalSwitchPauseStatus BMCU_total_switch_pause_status();
 
+// 根据通道模式刷新耗材在线状态，-1 表示所有通道
 void BMCU_apply_channel_modes(int channel = -1);
 
 // 登记接线变更，下一轮 BMCU_run() 应用到硬件
 void BMCU_apply_io_config();
 
+// 初始化电机、传感器和通道状态
 extern void BMCU_init();
+// 在主循环中处理通信、采样和电机调度
 extern void BMCU_run();
+// 根据当前有线打印机动作调度电机
 extern void BMCU_motion();
 
 #ifdef __cplusplus
