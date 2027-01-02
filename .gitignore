@@ -1,7 +1,9 @@
 .idea
 .pio
+__pycache__/
+/video/
 
-# OTA 发版产物（tools/make_ota.py 的输出）
+# 固件发布产物
 dist/
 
 compile_commands.json
